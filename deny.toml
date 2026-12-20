@@ -10,12 +10,16 @@ allow = [
     "ISC",
     "Unicode-3.0",
     "Zlib",
+    # libFuzzer, fuzz/ workspace only (ADR-009)
+    "NCSA",
 ]
 confidence-threshold = 0.9
 
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Path dev-dependencies between workspace crates (publish = false) carry no version.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"

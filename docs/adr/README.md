@@ -15,5 +15,6 @@ Daftar ADR Tahap 0 (ROADMAP.md):
 | [ADR-006](ADR-006-validasi.md) | Validasi terhadap CloudStation dan GCP | crate `validate`, metrik tetap, ambang dari baseline | diterima |
 | [ADR-007](ADR-007-lisensi.md) | Lisensi | GPL-3.0 | diterima |
 | [ADR-008](ADR-008-distribusi.md) | Distribusi Windows | zip + `.sha256` lewat `dist`, tanpa tanda tangan | diterima |
+| [ADR-009](ADR-009-test-deps.md) | Dependensi property test dan fuzzing | `proptest` (dev), `libfuzzer-sys` + cargo-fuzz (CI) | diterima |
 
 Dependensi baru juga butuh ADR singkat: lisensi, ukuran, aktivitas proyek, alternatif (AGENTS.md §5).
