@@ -23,7 +23,7 @@ Berlaku untuk kedua penerbangan (`sample1` dan `sample2`).
 
 - Tanggal: 2026-11-26 (dari nama berkas `YS-20261126-084418`; zona waktu belum dikonfirmasi).
 - Medan: terbuka.
-- Base station: `base_1`. Koordinat ada di `koordinat_base.txt`; isinya belum dipindahkan ke sini. Datum, tinggi antena, dan jenis receiver: `TODO` pemilik.
+- Base station: `base_1`, receiver Spectra (header RINEX 3.01, dikonversi GPP.DLL). Koordinat ada di `koordinat_base.txt` (tinggi geodetic/ellipsoid); isinya belum dipindahkan ke sini. Datum dan tinggi antena: `TODO` pemilik.
 
 | Berkas | Ukuran (byte) | Keterangan |
 |---|---:|---|
@@ -49,7 +49,7 @@ Angka acuan CloudStation: `TODO` (belum ada keluaran CloudStation di folder ini)
 
 - Tanggal: 2026-12-19 (dari nama berkas `YS-20261219-023708`; zona waktu belum dikonfirmasi).
 - Medan: hutan.
-- Base station: `base_2`. Koordinat ada di `koordinat_base.txt`; isinya belum dipindahkan ke sini. Datum, tinggi antena, dan jenis receiver: `TODO` pemilik.
+- Base station: `base_2`, receiver Stonex S850+ (header RINEX 3.04). Koordinat ada di `koordinat_base.txt`; isinya belum dipindahkan ke sini. **Tinggi di berkas itu orthometric**, sedangkan PPK butuh tinggi ellipsoid: `TODO` pemilik (tinggi ellipsoid atau model geoid yang dipakai). Datum dan tinggi antena: `TODO` pemilik.
 
 | Berkas | Ukuran (byte) | Keterangan |
 |---|---:|---|
