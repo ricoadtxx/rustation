@@ -1,7 +1,7 @@
 # Hasil spike: membaca `.sbg` dan mendekode IMU_SHORT
 
 - Tanggal: 2026-12-20
-- Branch: `spike/parse-sbg` (commit `6cab5e1`, tidak di-merge)
+- Branch: `spike/parse-sbg` (commit `e44c2ef`, tidak di-merge)
 - Kode: crate `spike/sbg/` hanya dengan std, tanpa dependensi. Ditulis dari [sbgecom.md](sbgecom.md) (dokumentasi publik), tanpa membaca kode pustaka sbgECom.
 - Exit criterion Tahap 0 #4: **terpenuhi**.
 
