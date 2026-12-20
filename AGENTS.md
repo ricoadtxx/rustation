@@ -35,6 +35,7 @@ Bagian bertanda `TODO` diisi setelah riset (Tahap 0) dan ADR selesai. Jangan men
 ## 4. Struktur repo
 Crate workspace rencana (nama paket `rustation-<crate>`):
 ```
+time/        tipe waktu GPST, model jam perangkat → GPST, toleransi numerik terpusat
 parse/       pembaca .sbg, .hesai, .ys, dan kalibrasi .profile/.camera
 gnss/        pembungkus convbin/RTKLIB, UBX → RINEX, konfigurasi PPK
 ins/         filter INS, smoother RTS, penulis SBET dan smrmsg

@@ -20,7 +20,7 @@ Isi zip: CLI (`convbin.exe`, `rnx2rtkp.exe`, `pos2kml.exe`, `crx2rnx.exe`), apli
 ## Uji `convbin`
 
 Langkah:
-1. Aliran GPS1_RAW (msg 31) dari `.sbg` disambung menjadi satu berkas, memakai opsi `--gps-raw` pada spike (`spike/parse-sbg`, commit `08adc3b`). Kedua berkas diawali `B5 62`, sinkronisasi UBX.
+1. Aliran GPS1_RAW (msg 31) dari `.sbg` disambung menjadi satu berkas, memakai opsi `--gps-raw` pada spike (`spike/parse-sbg`, commit `08adc3b`; branch kemudian dihapus, kode kini di `parse/src/sbg/`). Kedua berkas diawali `B5 62`, sinkronisasi UBX.
 2. `convbin.exe -r ubx -v 3.04 -od -os -o <n>.obs -n <n>.nav <n>.ubx`
 
 Hasil (hanya ringkasan; koordinat perkiraan di header tidak dicatat):

@@ -9,7 +9,7 @@ Ringkasan berbahasa Inggris dan exit criteria lengkap ada di [ROADMAP.md](../../
 | 1. Setiap ADR diterima atau ditunda pemilik | selesai (2026-12-20) | [docs/adr/](../adr/README.md) |
 | 2. ADR-000 memuat perbedaan konkret dari prototipe | selesai | [ADR-000](../adr/ADR-000-strategi.md) |
 | 3. Penerbangan uji di `data/` + angka acuan CloudStation di MANIFEST | sebagian: sample1 (terbuka) dan sample2 (hutan) ada; angka acuan belum | keluaran CloudStation dari pemilik |
-| 4. Spike membaca `.sbg` dan mendekode IMU | selesai | [spike-sbg.md](../research/spike-sbg.md), branch `spike/parse-sbg` |
+| 4. Spike membaca `.sbg` dan mendekode IMU | selesai | [spike-sbg.md](../research/spike-sbg.md), kode kini di `parse/src/sbg/` (branch spike dihapus) |
 | 5. Keputusan RTKLIB tercatat di ADR-002 | selesai; `convbin` dan `rnx2rtkp` terverifikasi | [ADR-002](../adr/ADR-002-rtklib.md) |
 
 Pekerjaan lanjutan (status ADR dan `TODO` AGENTS.md §1, §3, §13 sudah diperbarui 2026-12-20):
@@ -26,7 +26,7 @@ Urutan mengikuti ROADMAP.md. Setiap langkah diukur terhadap baseline langkah seb
 
 ### Langkah 1: Parser dan CLI
 1. `parse::sbg`: frame sbgECom (dari spike), UTC_TIME, IMU_SHORT, EKF_NAV, EKF_EULER (32 B), EVENT_C, aliran GPS1_RAW. Property test dan fuzzing. Selesai 2026-12-20: `rustation_parse::sbg` ([parse/SPEC.md](../../parse/SPEC.md)), `proptest` dan cargo-fuzz ([ADR-009](../adr/ADR-009-test-deps.md)), job CI `fuzz`.
-2. Modul waktu: tipe GPST, model jam dari UTC_TIME, wrap, leap second. Diuji pada kedua penerbangan.
+2. Modul waktu: tipe GPST, model jam dari UTC_TIME, wrap, leap second. Diuji pada kedua penerbangan. Selesai 2026-12-20: crate `rustation-time` ([time/SPEC.md](../../time/SPEC.md)).
 3. `parse::hesai`: header dan paket XT32M2X, triple return, filter derau jarak dekat.
 4. `parse::ys`: TLV dan salinan sbgECom.
 5. `parse::calib`: `.profile` dan `.camera`, plus penimpaan oleh pengaturan pengguna.

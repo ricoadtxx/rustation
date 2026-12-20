@@ -314,11 +314,19 @@ version = "0.1.0-dev"
 dependencies = [
  "proptest",
  "rustation-testdata",
+ "rustation-time",
 ]
 
 [[package]]
 name = "rustation-testdata"
 version = "0.1.0-dev"
+
+[[package]]
+name = "rustation-time"
+version = "0.1.0-dev"
+dependencies = [
+ "proptest",
+]
 
 [[package]]
 name = "rustation-validate"

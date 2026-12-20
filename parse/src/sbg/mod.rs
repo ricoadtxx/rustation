@@ -1,6 +1,6 @@
 //! Reader for `.sbg` files: sbgECom frames (`FF 5A MSG CLASS LEN PAYLOAD CRC 33`) and the
 //! typed messages the pipeline needs. Timestamps stay in device microseconds
-//! ([`DeviceTimeUs`]); conversion to GPST belongs to the time module.
+//! ([`DeviceTimeUs`]); conversion to GPST is done by `rustation-time`.
 
 mod frame;
 mod message;
