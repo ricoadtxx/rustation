@@ -28,7 +28,7 @@ Urutan mengikuti ROADMAP.md. Setiap langkah diukur terhadap baseline langkah seb
 1. `parse::sbg`: frame sbgECom (dari spike), UTC_TIME, IMU_SHORT, EKF_NAV, EKF_EULER (32 B), EVENT_C, aliran GPS1_RAW. Property test dan fuzzing. Selesai 2026-12-20: `rustation_parse::sbg` ([parse/SPEC.md](../../parse/SPEC.md)), `proptest` dan cargo-fuzz ([ADR-009](../adr/ADR-009-test-deps.md)), job CI `fuzz`.
 2. Modul waktu: tipe GPST, model jam dari UTC_TIME, wrap, leap second. Diuji pada kedua penerbangan. Selesai 2026-12-20: crate `rustation-time` ([time/SPEC.md](../../time/SPEC.md)).
 3. `parse::hesai`: header dan paket XT32M2X, triple return, filter derau jarak dekat. Selesai 2026-12-20: `rustation_parse::hesai` ([parse/SPEC.md](../../parse/SPEC.md), riset [hesai.md](../research/hesai.md)).
-4. `parse::ys`: TLV dan salinan sbgECom.
+4. `parse::ys`: TLV dan salinan sbgECom. Selesai 2026-12-20: `rustation_parse::ys` (header dan lever arm antena GNSS; riset [ys.md](../research/ys.md)).
 5. `parse::calib`: `.profile` dan `.camera`, plus penimpaan oleh pengaturan pengguna.
 6. `rustation info` untuk setiap format.
 

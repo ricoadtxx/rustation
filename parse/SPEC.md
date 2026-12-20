@@ -43,7 +43,17 @@ Modul `rustation_parse::hesai` (berkas `.hesai`: header YellowScan 389 B lalu pa
   - `leap_seconds` (GPST - UTC) diambil dari `ClockModel::report()` milik `.sbg` penerbangan yang sama.
 - Galat: `HesaiError::{Io { offset, source }, ShortHeader { len }}`, `PacketError { offset, reason }`; keduanya `Display` + `Error`.
 
+Modul `rustation_parse::ys` (berkas `.ys`: pembuka `YS-FILE\0` + versi u16, header TLV, lalu salinan aliran sbgECom; format di `docs/research/ys.md`). Hanya header yang dibaca.
+
+- `MAGIC`, `GNSS_LEVER_ARM_TAG` (0x0C).
+- `YsHeader::parse(&[u8]) -> Result<YsHeader, YsError>` atas awal berkas (pemanggil membaca <= 64 KiB). Record `00 | tag | len u16 | nilai` dibaca selama byte berikutnya 0x00; byte pertama yang bukan 0x00 (atau akhir masukan) menjadi `body_offset`. Aturan ini mengandaikan body tidak diawali 0x00; pada data uji body selalu diawali record `01 07`. Record terpotong, magic salah, tag 0x0C ganda, atau tag 0x0C yang bukan 48 B dengan tiga f64 pertama finit menghasilkan galat.
+- `YsHeader { version, tags: Vec<(u8, u16)>, gnss_lever_arm: Option<GnssLeverArm>, body_offset }`. `tags` hanya inventaris (tag, panjang); nilai teks tidak diekspos.
+- `GnssLeverArm { xyz_m: [f64; 3] }`: tiga f64 pertama tag 0x0C, meter. Frame diasumsikan mengikuti `leverArmPrimary` SBG (badan IMU), dikonfirmasi di langkah INS. Tiga sudut sesudahnya tidak diekspos.
+- `YsError { offset, reason }`, `Display` + `Error`; `reason` tidak pernah memuat nilai header.
+- Body: pemanggil seek ke `body_offset` lalu memakai `sbg::FrameReader`. Record `01 07` (10 B) terhitung byte terlewat.
+
 ## Invariant
+- Nilai teks header `.ys` (berisi nomor seri) dan lever arm tidak pernah dicetak atau di-log; `Debug` `GnssLeverArm` tersamar dan tes hanya mencetak jumlah.
 - Pembacaan streaming; berkas 7 GB tidak dimuat utuh ke memori.
 - Setiap galat menyebut berkas dan offset byte; tanpa `unwrap`, `expect`, atau panic di jalur data.
 - Setiap byte masuk ke frame valid atau dihitung sebagai byte terlewat (format `.sbg` terbukti 100% frame pada data uji, lihat `docs/research/spike-sbg.md`).
