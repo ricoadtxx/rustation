@@ -1,6 +1,6 @@
 # ADR-002 — Integrasi RTKLIB untuk PPK
 
-- Status: diterima (2026-12-20). Verifikasi: rilis dan `convbin` lulus ([rtklib-verifikasi.md](../research/rtklib-verifikasi.md)); `rnx2rtkp` belum
+- Status: diterima (2026-12-20). Verifikasi: rilis, `convbin`, dan `rnx2rtkp` berjalan pada kedua penerbangan ([rtklib-verifikasi.md](../research/rtklib-verifikasi.md)); kebenaran fix sample2 menunggu SBET CloudStation
 - Tanggal: 2026-12-20
 - Pengambil keputusan: pemilik
 

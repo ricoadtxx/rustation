@@ -6,3 +6,6 @@
 - convbin -r ubx -v 3.04 -od -os: sample1 1711 epoch, sample2 1996 epoch, 0 flag, 6 sistem dua frekuensi, SNR ada. Epoch x.39–x.40 s.
 - Belum: rnx2rtkp dengan base + SNR mask (butuh koordinat base dari koordinat_base.txt, jangan dibaca ke konteks).
 - Berkas kerja di scratchpad (rtklib-dl, rtklib-bin, rtk-work), tidak masuk git.
+- rnx2rtkp (conf dari f9p_ppk.conf + pengaturan prototipe, gloarmode=off sementara): fix sample1 99,82/99,53% (tanpa/SNR35), sample2 90,03/97,24%.
+- Konsistensi antar-varian: sample1 |dU| maks 4 cm; sample2 38 epoch |dU|>10 cm (maks 2,7 m) → ada fix salah, perlu SBET CloudStation.
+- koordinat_base sample2 = tinggi orthometric → pakai header RINEX untuk sample2; MANIFEST minta tinggi ellipsoid.
