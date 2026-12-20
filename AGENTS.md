@@ -12,7 +12,7 @@ Bagian bertanda `TODO` diisi setelah riset (Tahap 0) dan ADR selesai. Jangan men
 - Strategi: proyek Rust baru dari nol (ADR-000). Prototipe Python lama ada di luar repo ini; ia hanya prior art. Tidak ada target paritas dan tidak ada golden file darinya. Fitur masuk hanya lewat milestone di `ROADMAP.md`.
 - Kebenaran dasar bersifat eksternal: keluaran CloudStation pada penerbangan yang sama, titik kontrol (GCP), dan dokumentasi format vendor.
 - Clean-room: jangan salin kode, SDK, aset, atau biner milik vendor atau CloudStation. Format dipahami dari dokumentasi publik dan data uji.
-- Status: Tahap 0 (riset dan ADR selesai; menunggu angka acuan CloudStation). Belum ada kode di `main`.
+- Status: v0.1 langkah 0 (scaffold workspace). Tahap 0 menunggu angka acuan CloudStation (exit #3).
 
 ## 2. Prinsip (urutan prioritas)
 1. Benar dan presisi sebelum cepat. Kesalahan kecil di waktu, frame koordinat, atau tanda sudut merusak seluruh point cloud.
@@ -115,7 +115,7 @@ Ukur dampak, jangan percaya klaim: catat baris kode (`tokei`), jumlah dependensi
 - Lint/format: `cargo fmt --all --check` dan `cargo clippy --workspace --all-targets -- -D warnings`
 - Gerbang lokal sebelum commit (sama dengan CI): fmt, clippy di atas, lalu `cargo test --workspace --locked` dan versi `--release`, dengan `RUSTATION_REQUIRE_DATA=1`. CI tidak punya `data/`; ia hanya menjalankan tes dari `tests/`.
 - CLI: `cargo run -p rustation-cli -- info <file>`
-- Test dengan data sampel: `RUSTATION_DATA` menunjuk folder `data/` (set di `.claude/settings.local.json`, tidak di-commit). Tes memakai `testdata::data_file("hutan/<berkas>")`; bila data tidak ada, tes dilewati, kecuali `RUSTATION_REQUIRE_DATA=1` yang menjadikannya gagal. Perintah (PowerShell): `$env:RUSTATION_REQUIRE_DATA = "1"; cargo test --workspace --locked`
+- Test dengan data sampel: `RUSTATION_DATA` menunjuk folder `data/` (set di `.claude/settings.local.json`, tidak di-commit). Tes memakai `testdata::data_file("sample2/<berkas>")` (nama folder dan jenis medan di `data/MANIFEST.md`); bila data tidak ada, tes dilewati, kecuali `RUSTATION_REQUIRE_DATA=1` yang menjadikannya gagal. Perintah (PowerShell): `$env:RUSTATION_REQUIRE_DATA = "1"; cargo test --workspace --locked`
 - Cuplikan fixture untuk CI: `rustation extract --from <t0> --to <t1>` (`TODO`: perintah belum ada).
 - Benchmark: `TODO`
 - Validasi terhadap CloudStation/GCP: `TODO` (perintah di crate `validate`)

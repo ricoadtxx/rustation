@@ -1,0 +1,14 @@
+[package]
+name = "rustation-geo"
+description = "RUSTATION: georeferensi, strip adjustment, crs, dan gcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

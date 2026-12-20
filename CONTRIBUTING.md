@@ -7,7 +7,7 @@ Thanks for helping with RUSTATION. The full project rules are in [AGENTS.md](AGE
 ```bash
 git clone https://github.com/ricoadtxx/rustation.git
 cd rustation
-cargo build --workspace          # the toolchain installs itself from rust-toolchain.toml (pinned at scaffold, ADR-001)
+cargo build --workspace          # the toolchain (1.100.1) installs itself from rust-toolchain.toml
 cargo run -p rustation-cli -- info <file>
 ```
 
