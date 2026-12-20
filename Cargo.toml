@@ -26,6 +26,7 @@ publish = false
 # Dependencies approved in the ADRs (las, nalgebra, egui) are added here when a crate first uses them.
 [workspace.dependencies]
 proptest = "1.12"
+yaml-rust2 = { version = "0.13", default-features = false }
 
 # No panics on the data path (AGENTS.md §6, ADR-001). Opted into by the data-path crates only.
 [workspace.lints.clippy]
