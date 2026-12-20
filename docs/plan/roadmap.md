@@ -1,0 +1,51 @@
+# Rencana rinci: Tahap 0 dan v0.1
+
+Ringkasan berbahasa Inggris dan exit criteria lengkap ada di [ROADMAP.md](../../ROADMAP.md). Dokumen ini memecah pekerjaan menjadi tugas sesi dan mencatat statusnya. Setiap tugas mengikuti alur AGENTS.md §8. Tugas yang lebih dari satu sesi dipecah dulu.
+
+## Tahap 0 — Riset dan ADR
+
+| Exit criterion | Status | Bukti / yang ditunggu |
+|---|---|---|
+| 1. Setiap ADR diterima atau ditunda pemilik | selesai (2026-12-20) | [docs/adr/](../adr/README.md) |
+| 2. ADR-000 memuat perbedaan konkret dari prototipe | selesai | [ADR-000](../adr/ADR-000-strategi.md) |
+| 3. Penerbangan uji di `data/` + angka acuan CloudStation di MANIFEST | sebagian: sample1 (terbuka) dan sample2 (hutan) ada; angka acuan belum | keluaran CloudStation dari pemilik |
+| 4. Spike membaca `.sbg` dan mendekode IMU | selesai | [spike-sbg.md](../research/spike-sbg.md), branch `spike/parse-sbg` |
+| 5. Keputusan RTKLIB tercatat di ADR-002 | selesai (verifikasi biner menyusul) | [ADR-002](../adr/ADR-002-rtklib.md) |
+
+Pekerjaan lanjutan (status ADR dan `TODO` AGENTS.md §1, §3, §13 sudah diperbarui 2026-12-20):
+- Verifikasi ADR-002: unduh RTKLIB-EX 2.5.1, catat hash, jalankan `convbin` dan `rnx2rtkp` pada sample1 dan sample2.
+- Isi angka acuan CloudStation di `data/MANIFEST.md`.
+
+## v0.1 — Pecahan tugas
+
+Urutan mengikuti ROADMAP.md. Setiap langkah diukur terhadap baseline langkah sebelumnya.
+
+### Langkah 0: Scaffold (1 sesi)
+- Workspace Cargo sesuai ADR-001, `rust-toolchain.toml`, crate kosong dengan `SPEC.md`, crate `testdata` (helper `data_file` dan `RUSTATION_REQUIRE_DATA`), workflow CI `ci` (fmt, clippy, test debug dan release) di Windows.
+- `cargo-deny` masuk setelah ADR-007 diputuskan.
+
+### Langkah 1: Parser dan CLI
+1. `parse::sbg`: frame sbgECom (dari spike), UTC_TIME, IMU_SHORT, EKF_NAV, EKF_EULER (32 B), EVENT_C, aliran GPS1_RAW. Property test dan fuzzing.
+2. Modul waktu: tipe GPST, model jam dari UTC_TIME, wrap, leap second. Diuji pada kedua penerbangan.
+3. `parse::hesai`: header dan paket XT32M2X, triple return, filter derau jarak dekat.
+4. `parse::ys`: TLV dan salinan sbgECom.
+5. `parse::calib`: `.profile` dan `.camera`, plus penimpaan oleh pengaturan pengguna.
+6. `rustation info` untuk setiap format.
+
+### Langkah 2: Irisan end-to-end pertama
+- Georeferensi dengan trajektori EKF real-time, `lasio` (PDRF 6/LAZ). Uji ADR-003 (CRS, determinisme, streaming).
+- `validate`: perbandingan cloud-to-cloud dengan LAS CloudStation sebagai baseline.
+
+### Langkah 3: GNSS dan PPK
+- `gnss`: GPS1_RAW → UBX → RINEX (`convbin`), konfigurasi `rnx2rtkp` bertipe, SNR mask per frekuensi, parser `.pos`, ringkasan fix %.
+
+### Langkah 4: Trajektori sendiri (SBET)
+- Putuskan bagian B ADR-004 (desain filter) berdasarkan prototipe filter, lalu INS + smoother RTS, penulis SBET dan smrmsg, laporan.
+- `validate`: trajektori vs SBET CloudStation.
+
+### Langkah 5: Strip adjustment dan GCP
+### Langkah 6: Pewarnaan
+### Langkah 7: Aplikasi desktop dan paket Windows
+- Spike `spike/gui-pointcloud` sebelum GUI dikerjakan (syarat ADR-005). ADR bahasa UI dan mekanisme teks pesan dibuat sebelum string UI pertama.
+
+Langkah 5–7 dipecah menjadi tugas sesi saat langkah 4 selesai.
