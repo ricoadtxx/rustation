@@ -1,6 +1,6 @@
 # ADR-002 — Integrasi RTKLIB untuk PPK
 
-- Status: diterima (2026-12-20); verifikasi biner RTKLIB-EX masih harus dijalankan
+- Status: diterima (2026-12-20). Verifikasi: rilis dan `convbin` lulus ([rtklib-verifikasi.md](../research/rtklib-verifikasi.md)); `rnx2rtkp` belum
 - Tanggal: 2026-12-20
 - Pengambil keputusan: pemilik
 
