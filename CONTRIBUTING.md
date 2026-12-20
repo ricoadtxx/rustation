@@ -5,9 +5,9 @@ Thanks for helping with RUSTATION. The full project rules are in [AGENTS.md](AGE
 ## Getting started
 
 ```bash
-git clone <repository URL>        # TODO: set after the repository is created
+git clone https://github.com/ricoadtxx/rustation.git
 cd rustation
-cargo build --workspace          # the toolchain installs itself from rust-toolchain.toml (TODO: pin at scaffold)
+cargo build --workspace          # the toolchain installs itself from rust-toolchain.toml (pinned at scaffold, ADR-001)
 cargo run -p rustation-cli -- info <file>
 ```
 
@@ -41,7 +41,7 @@ Take an issue labelled `help wanted` or `good first issue`, and comment on it be
 6. **Judge quality with numbers.** Compare against CloudStation output and GCP on the same flights, not by looking at a viewer. Record the result in the PR when you touch the trajectory, georeferencing or colors.
 7. **Clean-room.** Format knowledge comes from public documentation and test data. Never copy code, SDKs, assets or binaries from the sensor vendor, CloudStation or other proprietary software. No proprietary or paid dependencies.
 8. **No field data in git.** Raw flights, GCP and client data stay out of the repository. Sample flights live in `data/` outside git (only `data/MANIFEST.md` is committed); only small fixtures in `tests/` are committed.
-9. **Licensing.** The license is `TODO` (ADR-007). By contributing you agree your contribution is licensed under the project license once it is set.
+9. **Licensing.** The project is licensed under GPL-3.0 (`GPL-3.0-only`, see [LICENSE](LICENSE) and ADR-007). By contributing you agree your contribution is licensed under GPL-3.0.
 
 ## Before you open a pull request
 

@@ -1,6 +1,6 @@
 # ADR-006 — Validasi terhadap CloudStation dan GCP
 
-- Status: usulan
+- Status: diterima (2026-12-20)
 - Tanggal: 2026-12-20
 - Pengambil keputusan: pemilik
 

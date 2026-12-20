@@ -1,6 +1,6 @@
 # ADR-002 — Integrasi RTKLIB untuk PPK
 
-- Status: usulan
+- Status: diterima (2026-12-20); verifikasi biner RTKLIB-EX masih harus dijalankan
 - Tanggal: 2026-12-20
 - Pengambil keputusan: pemilik
 

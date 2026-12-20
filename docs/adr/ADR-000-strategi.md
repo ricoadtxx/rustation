@@ -1,6 +1,6 @@
 # ADR-000 — Strategi proyek dan perbedaan dari prototipe
 
-- Status: usulan
+- Status: diterima (2026-12-20)
 - Tanggal: 2026-12-20
 - Pengambil keputusan: pemilik
 

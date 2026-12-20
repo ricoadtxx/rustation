@@ -1,6 +1,6 @@
 # ADR-005 — Framework GUI
 
-- Status: usulan
+- Status: diterima (2026-12-20), dengan syarat spike penampil lulus
 - Tanggal: 2026-12-20
 - Pengambil keputusan: pemilik
 

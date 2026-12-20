@@ -69,4 +69,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and workflow, and [ROADMAP.md](
 
 ## License
 
-`TODO` (ADR-007). The license file will be added to the repository root once the decision is made.
+GPL-3.0 (`GPL-3.0-only`). See [LICENSE](LICENSE) and [ADR-007](docs/adr/ADR-007-lisensi.md). Bundled RTKLIB-EX is BSD-2-Clause; its notice ships with releases.

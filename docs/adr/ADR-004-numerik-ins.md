@@ -1,6 +1,6 @@
 # ADR-004 — Aljabar linear dan desain filter INS
 
-- Status: usulan (bagian A); bagian B diusulkan untuk ditunda
+- Status: bagian A diterima (2026-12-20); bagian B ditunda ke awal v0.1 langkah 4
 - Tanggal: 2026-12-20
 - Pengambil keputusan: pemilik
 

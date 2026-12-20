@@ -4,15 +4,15 @@ Sumber kebenaran tunggal. CLAUDE.md dan GEMINI.md hanya mengimpor file ini.
 Bagian bertanda `TODO` diisi setelah riset (Tahap 0) dan ADR selesai. Jangan menebak nilainya.
 
 ## 1. Proyek
-- Nama: **RUSTATION** (identifier: `rustation`). Lisensi: `TODO` (ADR-007).
+- Nama: **RUSTATION** (identifier: `rustation`). Lisensi: GPL-3.0 (`GPL-3.0-only`, ADR-007).
 - Tujuan: aplikasi desktop dan CLI yang mengubah data lapangan LiDAR UAV YellowScan (Qube 240, Hesai XT32M2X) menjadi point cloud LAS/LAZ yang terkoreksi: parser, trajektori (PPK + INS), georeferensi, strip adjustment, dan pewarnaan RGB dari foto udara.
-- Platform: Windows lebih dulu. Satu basis kode. Platform dev utama: `TODO`.
+- Platform: Windows lebih dulu. Satu basis kode. Platform dev utama: Windows x86_64, MSVC (ADR-001).
 - Pelaksana: 1 manusia (pemilik, pengambil keputusan) + agen AI. Penguji beta: seorang surveyor (v0.1).
 - Lingkup v0.1: seluruh alur dari file mentah sampai LAS berwarna, lewat CLI dan aplikasi desktop (ROADMAP.md). Kualitas warna lanjutan masuk v0.2.
 - Strategi: proyek Rust baru dari nol (ADR-000). Prototipe Python lama ada di luar repo ini; ia hanya prior art. Tidak ada target paritas dan tidak ada golden file darinya. Fitur masuk hanya lewat milestone di `ROADMAP.md`.
 - Kebenaran dasar bersifat eksternal: keluaran CloudStation pada penerbangan yang sama, titik kontrol (GCP), dan dokumentasi format vendor.
 - Clean-room: jangan salin kode, SDK, aset, atau biner milik vendor atau CloudStation. Format dipahami dari dokumentasi publik dan data uji.
-- Status: Tahap 0 (riset dan ADR). Belum ada kode.
+- Status: Tahap 0 (riset dan ADR selesai; menunggu angka acuan CloudStation). Belum ada kode di `main`.
 
 ## 2. Prinsip (urutan prioritas)
 1. Benar dan presisi sebelum cepat. Kesalahan kecil di waktu, frame koordinat, atau tanda sudut merusak seluruh point cloud.
@@ -23,13 +23,13 @@ Bagian bertanda `TODO` diisi setelah riset (Tahap 0) dan ADR selesai. Jangan men
 
 ## 3. Stack
 - Bahasa: Rust (ADR-001), Cargo workspace.
-- PPK: RTKLIB dibungkus, tidak ditulis ulang. Proses eksternal atau FFI diputuskan di ADR-002.
-- LAS/LAZ: `TODO` (ADR-003).
-- Numerik filter INS (aljabar linear): `TODO` (ADR-004).
-- GUI: `TODO` (ADR-005).
+- PPK: RTKLIB-EX 2.5.1 (rtklibexplorer) dibungkus sebagai proses eksternal (`convbin`, `rnx2rtkp`), tidak ditulis ulang (ADR-002).
+- LAS/LAZ: crate `las` dengan fitur `laz-parallel`, hanya dipakai di `lasio` (ADR-003).
+- Numerik filter INS (aljabar linear): `nalgebra` (ADR-004 A). Desain filter: ADR-004 B, ditunda ke v0.1 langkah 4.
+- GUI: egui/eframe, dengan syarat spike penampil point cloud lulus (ADR-005).
 - Validasi: CloudStation dan GCP (ADR-006).
 - CRS: `TODO` (belum ada ADR; wajib sebelum v0.2 selesai).
-- Distribusi: installer atau executable Windows (ADR-008).
+- Distribusi: zip + `.sha256` lewat `dist` di GitHub Actions, tanpa tanda tangan untuk v0.1 (ADR-008). Toolchain dikunci di `rust-toolchain.toml` (ADR-001).
 - Build/CI: GitHub Actions (Windows wajib hijau; OS lain `TODO`). Workflow `ci` untuk fmt, clippy, test.
 
 ## 4. Struktur repo
@@ -148,7 +148,7 @@ Usulan awal; pemilik boleh mengubahnya.
 - Main selalu hijau. Tidak ada push langsung ke main.
 - PR: ringkasan 3–5 baris, risiko, test yang ditambah, hasil benchmark atau perbandingan CloudStation/GCP bila relevan.
 - Perubahan yang terlihat pengguna dicatat di `CHANGELOG.md` bagian versi berikut.
-- Rilis: versi di `[workspace.package]` `Cargo.toml`. Mekanisme tag dan workflow biner: `TODO` (ADR-008). Pemilik yang mempublikasikan.
+- Rilis: versi di `[workspace.package]` `Cargo.toml`. Mekanisme: tag `vX.Y.Z` memicu workflow rilis `dist` yang membangun zip + `.sha256` (ADR-008). Pemilik yang mempublikasikan.
 
 ## 14. Checkpoint manusia
 Wajib persetujuan manusia sebelum: menambah dependensi, mengubah pengaturan RTKLIB yang tervalidasi, mengubah sistem waktu atau konvensi frame/sudut, mengubah desain filter INS, mengubah format keluaran (SBET, LAS), mengubah API publik, mengubah toleransi numerik, menghapus test, perubahan lisensi, membuat atau mendorong tag rilis, atau menghapus branch. Review manusia rutin: tiap akhir fase + tiap 2 minggu baca ulang SPEC.md crate inti.

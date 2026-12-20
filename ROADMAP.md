@@ -8,8 +8,8 @@ RUSTATION is built in milestones. A milestone is done when its exit criteria are
 - **v0.1 is the whole pipeline, up to colorization.** The first release is an application (CLI and desktop app) that takes raw flight files to a corrected, colored LAS. It is built in the internal steps listed under v0.1, each one measured against the result of the step before it.
 - This is a new design, not a port. An earlier Python prototype exists outside this repository; it is prior art and a source of lessons, nothing more. There is no parity target, no golden files from it, and no promise to carry its features over. A feature enters this project only through a milestone below.
 - Ground truth is external: CloudStation output on the same flights, survey control points (GCP), and the sensor vendor's documented formats.
-- RTKLIB is not ours. The proposal is to wrap it as the PPK engine instead of rewriting it ([ADR-002](docs/adr/ADR-002-rtklib.md)). Changing that needs the owner's approval.
-- Open before any public release: the license and the license check of third-party components ([ADR-007](docs/adr/ADR-007-lisensi.md)).
+- RTKLIB is not ours. It is wrapped as the PPK engine instead of being rewritten ([ADR-002](docs/adr/ADR-002-rtklib.md)). Changing that needs the owner's approval.
+- License: GPL-3.0 ([ADR-007](docs/adr/ADR-007-lisensi.md)). Open before any public release: the license check of third-party components.
 
 ## Milestones
 
@@ -17,11 +17,11 @@ RUSTATION is built in milestones. A milestone is done when its exit criteria are
 ADRs for the strategy and what this design does differently from the prototype (ADR-000), language and Cargo workspace layout (ADR-001), RTKLIB integration, external process or FFI (ADR-002), LAS/LAZ library (ADR-003), linear algebra and numerics for the INS filter (ADR-004), GUI framework (ADR-005), validation against CloudStation and GCP (ADR-006), license (ADR-007), Windows distribution (ADR-008).
 
 Exit criteria:
-- [ ] Each ADR above is accepted or explicitly deferred by the owner.
-- [ ] ADR-000 lists the concrete differences from the prototype (`TODO`: owner to define).
+- [x] Each ADR above is accepted or explicitly deferred by the owner (2026-12-20).
+- [x] ADR-000 lists the concrete differences from the prototype.
 - [ ] Test flights are chosen and stored in `data/` (outside git): at least one open-sky flight and one forest flight (multipath). `data/MANIFEST.md` lists each flight with its CloudStation reference values.
-- [ ] A spike reads one `.sbg` file in Rust and decodes its IMU samples.
-- [ ] RTKLIB decision recorded: external process or FFI (ADR-002).
+- [x] A spike reads one `.sbg` file in Rust and decodes its IMU samples ([results](docs/research/spike-sbg.md)).
+- [x] RTKLIB decision recorded: external process (ADR-002).
 
 ### v0.1 — Full pipeline and app, up to colorization
 From raw files to a corrected, colored LAS 1.4 (point format 7) or LAZ, through the `rustation` CLI and a desktop app. Built in this order; later steps are measured against the baseline of the earlier ones.

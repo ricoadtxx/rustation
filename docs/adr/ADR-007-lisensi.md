@@ -1,6 +1,6 @@
 # ADR-007 — Lisensi proyek
 
-- Status: usulan (menunggu pilihan pemilik)
+- Status: diterima (2026-12-20): GPL-3.0
 - Tanggal: 2026-12-20
 - Pengambil keputusan: pemilik
 
@@ -26,15 +26,21 @@ Fakta yang memengaruhi pilihan:
 
 ## Keputusan
 
-Dipilih pemilik. Setelah dipilih, perubahan berikut dibuat dalam satu PR:
-- berkas `LICENSE` (atau `LICENSE-MIT` dan `LICENSE-APACHE`) di root;
-- `license` di `[workspace.package]`;
-- AGENTS.md §1, README, dan CONTRIBUTING diperbarui;
-- `cargo-deny` di CI untuk memeriksa lisensi dependensi;
-- berkas notice pihak ketiga (dibangkitkan `cargo-about`) ditambah notice RTKLIB di arsip rilis.
+Pemilik memilih **opsi E: GPL-3.0** (SPDX `GPL-3.0-only`). Teks lisensi ada di berkas `LICENSE` di root repo, diambil dari GitHub licenses API (`licenses/gpl-3.0`).
+
+Konsekuensi pilihan ini:
+- Semua turunan RUSTATION yang didistribusikan harus tetap terbuka dengan GPL-3.0.
+- Dependensi permisif (MIT, Apache-2.0, BSD-2) tetap boleh dipakai. Apache-2.0 cocok dengan GPL-3.0.
+- Slint (cadangan GUI, ADR-005) menjadi bisa dipakai gratis lewat cabang GPL-3.0-nya.
+- GPL-3.0 adalah lisensi OSI, jadi syarat lisensi SignPath Foundation (ADR-008) tetap terpenuhi.
+- Relisensi di kemudian hari butuh persetujuan semua kontributor.
+
+Perubahan yang dibuat atau masih harus dibuat:
+- selesai: berkas `LICENSE` di root; AGENTS.md §1, README, dan CONTRIBUTING diperbarui;
+- saat scaffold: `license = "GPL-3.0-only"` di `[workspace.package]`, dan `cargo-deny` di CI dengan daftar lisensi yang diizinkan;
+- saat rilis: berkas notice pihak ketiga (dibangkitkan `cargo-about`) ditambah notice RTKLIB di arsip rilis.
 
 ## Pertanyaan untuk pemilik
 
-- Opsi A–E mana yang dipilih?
 - Siapa pemegang hak cipta: pribadi atau badan? Ini menentukan baris `Copyright` dan kelayakan penandatanganan kode.
 - Apakah kontribusi luar akan diterima? Kalau ya, apakah perlu DCO?

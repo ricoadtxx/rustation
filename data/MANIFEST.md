@@ -10,7 +10,7 @@ Lokasi folder ini di mesin dev diberikan lewat `RUSTATION_DATA` (lihat AGENTS.md
 
 ## Kalibrasi sensor (`calibration/`)
 
-Unit sensor: `<serial>`.
+Unit sensor: serial disamarkan (`<serial>`). Serial pemindai dianggap sensitif dan tidak ditulis di repo.
 
 | Berkas | Ukuran (byte) | Keterangan |
 |---|---:|---|
