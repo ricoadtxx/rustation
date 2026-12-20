@@ -27,3 +27,10 @@ path = "fuzz_targets/hesai_packets.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ys_header"
+path = "fuzz_targets/ys_header.rs"
+test = false
+doc = false
+bench = false

@@ -43,5 +43,6 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install nightly --profile minimal
       - run: cargo +nightly install cargo-fuzz --locked
-      - run: cargo +nightly fuzz run sbg_frames -- -max_total_time=30
-      - run: cargo +nightly fuzz run hesai_packets -- -max_total_time=30
+      - run: cargo +nightly fuzz run sbg_frames -- -max_total_time=20
+      - run: cargo +nightly fuzz run hesai_packets -- -max_total_time=20
+      - run: cargo +nightly fuzz run ys_header -- -max_total_time=20
