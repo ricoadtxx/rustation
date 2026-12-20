@@ -1,0 +1,22 @@
+[package]
+name = "rustation-parse-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "GPL-3.0-only"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rustation-parse = { path = "../parse" }
+
+[workspace]
+
+[[bin]]
+name = "sbg_frames"
+path = "fuzz_targets/sbg_frames.rs"
+test = false
+doc = false
+bench = false

@@ -1,4 +1,5 @@
 [workspace]
+exclude = ["fuzz"]
 resolver = "3"
 members = [
     "parse",
@@ -23,6 +24,7 @@ publish = false
 
 # Dependencies approved in the ADRs (las, nalgebra, egui) are added here when a crate first uses them.
 [workspace.dependencies]
+proptest = "1.12"
 
 # No panics on the data path (AGENTS.md §6, ADR-001). Opted into by the data-path crates only.
 [workspace.lints.clippy]

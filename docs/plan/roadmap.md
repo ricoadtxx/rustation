@@ -25,7 +25,7 @@ Urutan mengikuti ROADMAP.md. Setiap langkah diukur terhadap baseline langkah seb
 - `cargo-deny` (lisensi, bans, sumber) berjalan di CI sebagai job Linux, karena action-nya berbasis Docker.
 
 ### Langkah 1: Parser dan CLI
-1. `parse::sbg`: frame sbgECom (dari spike), UTC_TIME, IMU_SHORT, EKF_NAV, EKF_EULER (32 B), EVENT_C, aliran GPS1_RAW. Property test dan fuzzing.
+1. `parse::sbg`: frame sbgECom (dari spike), UTC_TIME, IMU_SHORT, EKF_NAV, EKF_EULER (32 B), EVENT_C, aliran GPS1_RAW. Property test dan fuzzing. Selesai 2026-12-20: `rustation_parse::sbg` ([parse/SPEC.md](../../parse/SPEC.md)), `proptest` dan cargo-fuzz ([ADR-009](../adr/ADR-009-test-deps.md)), job CI `fuzz`.
 2. Modul waktu: tipe GPST, model jam dari UTC_TIME, wrap, leap second. Diuji pada kedua penerbangan.
 3. `parse::hesai`: header dan paket XT32M2X, triple return, filter derau jarak dekat.
 4. `parse::ys`: TLV dan salinan sbgECom.
