@@ -28,6 +28,21 @@ Catatan: EKF_EULER berukuran 32 B pada firmware Qube 240 (terukur) dan 40 B menu
 
 Galat: `SbgError::Io { offset, source }` untuk kegagalan baca; `DecodeError { msg, offset, expected, got }` untuk panjang payload yang tidak cocok dengan layout (tidak pernah panic).
 
+Modul `rustation_parse::hesai` (berkas `.hesai`: header YellowScan 389 B lalu paket XT32M2X 820 B tanpa sisa; format di `docs/research/hesai.md`). Keluaran polar di frame sensor; Kartesius dan konvensi frame diputuskan di `geo`.
+
+- Konstanta `HEADER_LEN` (389), `PACKET_LEN` (820), `DEFAULT_MIN_RANGE_M` (0,5; jarak ukur minimum manual), `CHANNELS` (32), `BLOCKS` (6).
+- `AngleTable`: elevasi dan offset azimut per channel (milidrajat dari header byte 133..389). `new(elevation_mdeg, azimuth_offset_mdeg)`, `elevation_rad(ch)` dan `azimuth_offset_rad(ch)` (channel 1..=32, `None` di luar itu). `Debug` disamarkan (`AngleTable { .. }`): kalibrasi per unit bersifat sensitif.
+- `Packet::parse(&[u8], offset: u64) -> Result<Packet, PacketError>`: memvalidasi panjang 820, SOP `EE FF`, versi 6.1, 32 channel, 6 blok, satuan jarak 5 mm, mode return dikenal, pecahan detik <= 999 999 us. `Packet { offset, return_mode, motor_rpm, utc: UtcDateTime, udp_seq, blocks: [Block; 6] }`, `Block { azimuth_cdeg, channels: [Channel; 32] }`, `Channel { distance_raw, reflectivity }`. Tanggal paket (tahun = byte + 1900) diperlakukan sebagai UTC.
+- `ReturnMode` (7 mode: 0x33, 0x37, 0x38, 0x39, 0x3B, 0x3C, 0x3D): `from_code`, `code`, `blocks_per_group()` (1, 2, atau 3 blok berazimut sama per firing), `block_kind(i) -> Option<ReturnKind>` (First, Last, Strongest).
+- `HesaiReader<R: Read>`: `new` (galat `ShortHeader` bila < 389 B), `angles()`, `next_packet() -> Result<Option<Packet>, HesaiError>`, `stats() -> &ReadStats`, dan `Iterator` (berhenti setelah galat pertama). Streaming. Stride tetap 820, jadi paket rusak dihitung (`bad_packets`) lalu dilewati tanpa resync; ekor terpotong masuk `truncated_bytes`.
+- `ReadStats { packets, bad_packets, truncated_bytes, seq_gaps, seq_lost }`. Urutan UDP antar paket valid: selisih melilit (u32) sebagai bilangan bertanda; 1 normal; d > 1 menambah satu `seq_gaps` dan d - 1 ke `seq_lost`; 0 atau mundur menambah `seq_gaps` saja.
+- `Packet::returns(&AngleTable, leap_seconds, min_range_m) -> Result<Vec<LidarReturn>, PacketError>` (galat hanya bila tanggal paket bukan UTC valid). Per grup firing per channel: buang jarak 0; gabungkan jarak mentah yang sama persis (label First/Last/Strongest di-OR, reflektivitas maksimum); buang < `min_range_m`; urutkan menurut jarak; `return_number` 1..k, `number_of_returns` k. Urutan keluaran: grup firing, channel, `return_number`.
+- `LidarReturn { time: GpsTime, range_m, azimuth_rad ([0, 2pi)), elevation_rad, reflectivity, channel (1..=32), return_number, number_of_returns, first, last, strongest }`.
+  - Waktu = `GpsTime::from_utc(utc, leap)` + awal blok + offset channel. Awal blok: single `-50 x (5 - i)` us untuk blok i; dual `-50 x (2 - i/2)`; triple `-50 x (1 - i/3)`. Offset channel `6,0 + 2,888 x ((n - 1) mod 16)` us, dihitung dalam nanodetik bilangan bulat. Satuan us pada tabel manual adalah asumsi.
+  - Azimut = azimut blok + offset channel + rpm x 6 deg/s x offset channel. Arah putar (azimut naik) terbukti pada kedua penerbangan sampel. Derajat dikonversi ke radian di batas ini saja.
+  - `leap_seconds` (GPST - UTC) diambil dari `ClockModel::report()` milik `.sbg` penerbangan yang sama.
+- Galat: `HesaiError::{Io { offset, source }, ShortHeader { len }}`, `PacketError { offset, reason }`; keduanya `Display` + `Error`.
+
 ## Invariant
 - Pembacaan streaming; berkas 7 GB tidak dimuat utuh ke memori.
 - Setiap galat menyebut berkas dan offset byte; tanpa `unwrap`, `expect`, atau panic di jalur data.
@@ -35,6 +50,9 @@ Galat: `SbgError::Io { offset, source }` untuk kegagalan baca; `DecodeError { ms
 - Layout pesan divalidasi dari panjang terukur, bukan hanya dokumentasi (EKF_EULER = 32 B pada firmware Qube 240).
 - Lintang dan bujur dalam radian di seluruh tipe; derajat hanya di batas I/O.
 - Property test dan fuzzing untuk setiap parser.
+- Header `.hesai`: pembuka byte 0..133 (teks model/nomor seri) tidak dibaca dan tidak diekspos. Tabel sudut dibaca dan tersedia lewat getter `AngleTable` (dibutuhkan `geo`), tetapi nilainya tidak pernah dicetak atau di-log: `Debug` tersamar, tes hanya mencetak jumlah. `LidarReturn` juga tidak dicetak massal, karena elevasinya berasal dari tabel.
+- `Packet::parse` menolak tanggal mustahil dan azimut >= 360°. Tanggal valid tetapi salah (UTC virtual sebelum lock GNSS, mis. 2000-01-01) tetap lolos; pemanggil membuang return di luar rentang waktu `.sbg`.
+- `min_range_m` harus finit.
 
 ## Non-goals
 - Menulis format sensor.

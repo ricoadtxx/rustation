@@ -93,6 +93,18 @@ impl UtcDateTime {
     }
 }
 
+impl GpsTime {
+    /// GPST of a UTC date and time: UTC + `leap_seconds` (GPST - UTC). Err when the date is invalid.
+    pub fn from_utc(utc: &UtcDateTime, leap_seconds: i64) -> Result<GpsTime, &'static str> {
+        let ns = utc.epoch_ns()?;
+        leap_seconds
+            .checked_mul(NS_PER_S)
+            .and_then(|l| ns.checked_add(l))
+            .map(GpsTime::from_ns)
+            .ok_or("leap seconds out of range")
+    }
+}
+
 /// One pairing of device time with the device's own UTC and GPS time of week.
 /// Only points that passed the status check belong here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -414,6 +426,25 @@ mod tests {
         let m = ClockModel::fit(&[t]).unwrap();
         assert_eq!(m.report().leap_seconds, 18);
         assert_eq!(m.gps(7_000_000), GpsTime::from_week_tow_ms(1930, 18_000));
+    }
+
+    #[test]
+    fn from_utc_2017() {
+        let mut u = UtcDateTime {
+            year: 2017,
+            month: 1,
+            day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            nanosecond: 0,
+        };
+        assert_eq!(
+            GpsTime::from_utc(&u, 18),
+            Ok(GpsTime::from_week_tow_ms(1930, 18_000))
+        );
+        u.month = 13;
+        assert!(GpsTime::from_utc(&u, 18).is_err());
     }
 
     #[test]
