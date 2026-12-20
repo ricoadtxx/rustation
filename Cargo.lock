@@ -311,6 +311,11 @@ version = "0.1.0-dev"
 [[package]]
 name = "rustation-cli"
 version = "0.1.0-dev"
+dependencies = [
+ "rustation-parse",
+ "rustation-testdata",
+ "rustation-time",
+]
 
 [[package]]
 name = "rustation-geo"

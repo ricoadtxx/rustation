@@ -1,10 +1,128 @@
-use std::process::Command;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
-fn rustation(arg: &str) -> std::process::Output {
+use rustation_parse::sbg::crc16;
+
+/// Written into every synthetic calibration file; must never reach stdout or stderr.
+const SENTINEL: &str = "12.3456789";
+const SERIAL_NAME: &str = "SECRETSERIAL_x";
+
+fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_rustation"))
-        .arg(arg)
+        .args(args)
         .output()
         .expect("run rustation")
+}
+
+fn rustation(arg: &str) -> Output {
+    run(&[arg])
+}
+
+fn text(out: &Output) -> (String, String) {
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rustation-cli-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create scratch dir");
+    dir
+}
+
+fn path_arg(p: &Path) -> &str {
+    p.to_str().expect("utf-8 path")
+}
+
+fn sbg_frame(msg: u8, payload: &[u8]) -> Vec<u8> {
+    let mut f = vec![0xFF, 0x5A, msg, 0];
+    f.extend((payload.len() as u16).to_le_bytes());
+    f.extend(payload);
+    let crc = crc16(&f[2..]);
+    f.extend(crc.to_le_bytes());
+    f.push(0x33);
+    f
+}
+
+/// Two IMU_SHORT frames and a garbage byte.
+fn sbg_bytes() -> Vec<u8> {
+    let imu = |t: u32| {
+        let mut p = t.to_le_bytes().to_vec();
+        p.extend([0u8; 28]);
+        sbg_frame(44, &p)
+    };
+    let mut d = vec![7];
+    d.extend(imu(100));
+    d.extend(imu(5100));
+    d
+}
+
+fn ys_bytes() -> Vec<u8> {
+    let mut d = b"YS-FILE\0".to_vec();
+    d.extend(1u16.to_le_bytes());
+    let mut arm: Vec<u8> = [4.56789f64, 0.5, 0.25]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    arm.extend([0u8; 24]);
+    for (tag, value) in [(0x00u8, b"abc".to_vec()), (0x0C, arm)] {
+        d.push(0);
+        d.push(tag);
+        d.extend((value.len() as u16).to_le_bytes());
+        d.extend(value);
+    }
+    d.extend(sbg_bytes());
+    d
+}
+
+fn profile_yaml() -> String {
+    let mut s = format!(
+        "name: n\nserial-number: {SERIAL_NAME}\ncalibration:\n  selected: mounting-parameters-per-beam\n  \
+         mounting-parameters:\n    boresights: [{SENTINEL}, 2.0, 3.0]\n    lever-arms: [0.1, 0.2, 0.3]\n  \
+         mounting-parameters-per-beam:\n"
+    );
+    for k in 0..32 {
+        s.push_str(&format!(
+            "    {k}:\n      boresights: [{SENTINEL}, 0.5, -0.25]\n      lever-arms: [0.01, 0.02, 0.3]\n"
+        ));
+    }
+    s
+}
+
+fn camera_yaml() -> String {
+    format!(
+        "cameras:\n  - image-size: {{width: 3280, height: 2464}}\n    intrinsic-parameters:\n      \
+         camera-model-type: RadialTangential\n      f: {SENTINEL}\n      px: 1.5\n      py: 2.5\n      s: 0.0\n      \
+         a: 1.0\n      k1: -0.1\n      k2: 0.01\n      k3: 0.0\n      t1: 0.001\n      t2: -0.002\n    \
+         mounting-parameters:\n      boresights: [90.0, 0.5, -1.0]\n      lever-arms: [0.0, 0.1, -0.2]\n    \
+         time-offset: {SENTINEL}\n"
+    )
+}
+
+/// Flight folder with sbg, ys, and calibration whose file names hold a fake serial.
+fn flight_folder(name: &str) -> PathBuf {
+    let dir = scratch(name);
+    fs::write(dir.join("YS-20260101-000000.sbg"), sbg_bytes()).unwrap();
+    fs::write(dir.join("YS-20260101-000000.ys"), ys_bytes()).unwrap();
+    let lidar = dir.join("calibration/LiDAR");
+    let camera = dir.join("calibration/Camera");
+    fs::create_dir_all(&lidar).unwrap();
+    fs::create_dir_all(&camera).unwrap();
+    fs::write(lidar.join(format!("{SERIAL_NAME}.profile")), profile_yaml()).unwrap();
+    fs::write(camera.join(format!("{SERIAL_NAME}.camera")), camera_yaml()).unwrap();
+    dir
+}
+
+fn assert_no_secrets(out: &Output) {
+    let (o, e) = text(out);
+    for (what, s) in [("stdout", o), ("stderr", e)] {
+        assert!(!s.contains("12.3456"), "{what} holds a calibration value");
+        assert!(!s.contains("4.56789"), "{what} holds the lever arm");
+        assert!(!s.contains("SECRETSERIAL"), "{what} holds the serial");
+    }
 }
 
 #[test]
@@ -23,4 +141,176 @@ fn unknown_argument_fails_with_usage() {
     let out = rustation("--no-such-flag");
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("usage:"));
+}
+
+#[test]
+fn info_usage_errors_exit_2() {
+    let dir = scratch("usage");
+    let sbg = dir.join("a.sbg");
+    fs::write(&sbg, sbg_bytes()).unwrap();
+    let yaml = dir.join("o.yaml");
+    fs::write(&yaml, "").unwrap();
+    let unknown = dir.join("a.xyz");
+    fs::write(&unknown, "x").unwrap();
+    let (sbg, yaml, unknown) = (path_arg(&sbg), path_arg(&yaml), path_arg(&unknown));
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["info"],
+        vec!["info", unknown],
+        vec!["info", "noextension"],
+        vec!["info", sbg, "--overrides", yaml],
+        vec!["info", sbg, "--overrides"],
+        vec!["info", sbg, sbg],
+        vec!["info", sbg, "--bogus"],
+        vec!["info", "--overrides", yaml],
+    ];
+    for args in cases {
+        let out = run(&args);
+        assert_eq!(out.status.code(), Some(2), "args {args:?}");
+        assert!(text(&out).1.contains("usage:"));
+    }
+}
+
+#[test]
+fn info_missing_or_corrupt_file_exits_1() {
+    let dir = scratch("corrupt");
+    let missing = dir.join("missing.sbg");
+    let bad_ys = dir.join("bad.ys");
+    fs::write(&bad_ys, b"not a ys file").unwrap();
+    let bad_profile = dir.join("bad.profile");
+    fs::write(&bad_profile, "calibration: [1").unwrap();
+    let short_hesai = dir.join("short.hesai");
+    fs::write(&short_hesai, [0u8; 10]).unwrap();
+    for p in [missing, bad_ys, bad_profile, short_hesai] {
+        let out = run(&["info", path_arg(&p)]);
+        assert_eq!(out.status.code(), Some(1), "{:?}", p.extension());
+        assert!(out.stdout.is_empty());
+        assert!(text(&out).1.starts_with("error:"));
+    }
+}
+
+#[test]
+fn info_sbg_file_prints_counts() {
+    let dir = scratch("sbg");
+    let sbg = dir.join("a.sbg");
+    fs::write(&sbg, sbg_bytes()).unwrap();
+    let out = run(&["info", path_arg(&sbg)]);
+    assert!(out.status.success());
+    let (o, _) = text(&out);
+    assert!(o.contains("[sbg]"));
+    assert!(o.contains("frames: 2\n"));
+    assert!(o.contains("skipped_bytes: 1\n"));
+    assert!(o.contains("clock: error:"));
+    assert!(o.contains("imu_span: none"));
+}
+
+#[test]
+fn info_ys_file_hides_lever_arm() {
+    let dir = scratch("ys");
+    let ys = dir.join("a.ys");
+    fs::write(&ys, ys_bytes()).unwrap();
+    let out = run(&["info", path_arg(&ys)]);
+    assert!(out.status.success());
+    let (o, _) = text(&out);
+    assert!(o.contains("version: 1\n") && o.contains("tags: 2\n"));
+    assert!(o.contains("lever_arm: present\n"));
+    assert!(o.contains("[ys body]") && o.contains("frames: 2\n"));
+    assert_no_secrets(&out);
+}
+
+#[test]
+fn calibration_files_show_summary_without_values() {
+    let dir = scratch("cal");
+    let profile = dir.join(format!("{SERIAL_NAME}.profile"));
+    fs::write(&profile, profile_yaml()).unwrap();
+    let camera = dir.join(format!("{SERIAL_NAME}.camera"));
+    fs::write(&camera, camera_yaml()).unwrap();
+
+    let out = run(&["info", path_arg(&profile)]);
+    assert!(out.status.success());
+    let (o, _) = text(&out);
+    assert!(o.contains("lidar_selected: per-beam\n") && o.contains("lidar_beams: 32\n"));
+    assert!(o.contains("overrides: none\n"));
+    assert_no_secrets(&out);
+
+    let out = run(&["info", path_arg(&camera)]);
+    assert!(out.status.success());
+    assert!(
+        text(&out)
+            .0
+            .contains("camera_0: 3280x2464 RadialTangential\n")
+    );
+    assert_no_secrets(&out);
+
+    // a calibration error names a key path, never a value or the file
+    let bad = dir.join(format!("{SERIAL_NAME}-bad.profile"));
+    fs::write(
+        &bad,
+        profile_yaml().replace("per-beam\n", "per-beam-typo\n"),
+    )
+    .unwrap();
+    let out = run(&["info", path_arg(&bad)]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).1.contains("calibration.selected"));
+    assert_no_secrets(&out);
+}
+
+#[test]
+fn folder_with_overrides() {
+    let dir = flight_folder("folder");
+    let yaml = dir.join("o.yaml");
+    fs::write(
+        &yaml,
+        "lidar:\n  calibration:\n    selected: mounting-parameters\n",
+    )
+    .unwrap();
+
+    let out = run(&["info", path_arg(&dir)]);
+    assert!(out.status.success());
+    let (o, _) = text(&out);
+    for want in [
+        "[sbg]",
+        "[hesai]\nfile: missing\n",
+        "[ys]",
+        "lidar: calibration/LiDAR/*.profile\n",
+        "camera: calibration/Camera/*.camera\n",
+        "lidar_selected: per-beam\n",
+        "overrides: none\n",
+    ] {
+        assert!(o.contains(want), "missing line {want:?}");
+    }
+    assert_no_secrets(&out);
+
+    let out = run(&["info", path_arg(&dir), "--overrides", path_arg(&yaml)]);
+    assert!(out.status.success());
+    let (o, _) = text(&out);
+    assert!(o.contains("overrides: applied\n"));
+    assert!(o.contains("lidar_selected: global\n"));
+    assert_no_secrets(&out);
+
+    // a bad override file is a read/parse error, not usage
+    fs::write(&yaml, "lidr: 1\n").unwrap();
+    let out = run(&["info", path_arg(&dir), "--overrides", path_arg(&yaml)]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).1.contains("lidr"));
+}
+
+#[test]
+fn folder_with_two_files_of_one_kind_fails() {
+    let dir = flight_folder("two");
+    fs::write(dir.join("other.sbg"), sbg_bytes()).unwrap();
+    let out = run(&["info", path_arg(&dir)]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).1.contains("more than one *.sbg"));
+}
+
+#[cfg(windows)]
+#[test]
+fn non_unicode_argument_is_a_usage_error() {
+    use std::os::windows::ffi::OsStringExt;
+    let bad = std::ffi::OsString::from_wide(&[0x0061, 0xD800]); // unpaired surrogate
+    let out = Command::new(env!("CARGO_BIN_EXE_rustation"))
+        .args([std::ffi::OsString::from("info"), bad])
+        .output()
+        .expect("run rustation");
+    assert_eq!(out.status.code(), Some(2));
 }

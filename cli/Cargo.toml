@@ -13,6 +13,11 @@ name = "rustation"
 path = "src/main.rs"
 
 [dependencies]
+rustation-parse = { path = "../parse" }
+rustation-time = { path = "../time" }
+
+[dev-dependencies]
+rustation-testdata = { path = "../testdata" }
 
 # Not a data-path crate: the workspace no-panic lints are not inherited (ADR-001).
 [lints]

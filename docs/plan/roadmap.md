@@ -24,13 +24,13 @@ Urutan mengikuti ROADMAP.md. Setiap langkah diukur terhadap baseline langkah seb
 - Workspace Cargo sesuai ADR-001, `rust-toolchain.toml`, crate kosong dengan `SPEC.md`, crate `testdata` (helper `data_file` dan `RUSTATION_REQUIRE_DATA`), workflow CI `ci` (fmt, clippy, test debug dan release) di Windows.
 - `cargo-deny` (lisensi, bans, sumber) berjalan di CI sebagai job Linux, karena action-nya berbasis Docker.
 
-### Langkah 1: Parser dan CLI
+### Langkah 1: Parser dan CLI (selesai 2026-12-20)
 1. `parse::sbg`: frame sbgECom (dari spike), UTC_TIME, IMU_SHORT, EKF_NAV, EKF_EULER (32 B), EVENT_C, aliran GPS1_RAW. Property test dan fuzzing. Selesai 2026-12-20: `rustation_parse::sbg` ([parse/SPEC.md](../../parse/SPEC.md)), `proptest` dan cargo-fuzz ([ADR-009](../adr/ADR-009-test-deps.md)), job CI `fuzz`.
 2. Modul waktu: tipe GPST, model jam dari UTC_TIME, wrap, leap second. Diuji pada kedua penerbangan. Selesai 2026-12-20: crate `rustation-time` ([time/SPEC.md](../../time/SPEC.md)).
 3. `parse::hesai`: header dan paket XT32M2X, triple return, filter derau jarak dekat. Selesai 2026-12-20: `rustation_parse::hesai` ([parse/SPEC.md](../../parse/SPEC.md), riset [hesai.md](../research/hesai.md)).
 4. `parse::ys`: TLV dan salinan sbgECom. Selesai 2026-12-20: `rustation_parse::ys` (header dan lever arm antena GNSS; riset [ys.md](../research/ys.md)).
 5. `parse::calib`: `.profile` dan `.camera`, plus penimpaan oleh pengaturan pengguna. Selesai 2026-12-20: `rustation_parse::calib` (`.profile`, `.camera`, berkas penimpaan YAML; riset [calib.md](../research/calib.md), [ADR-010](../adr/ADR-010-yaml.md)).
-6. `rustation info` untuk setiap format.
+6. `rustation info` untuk setiap format. Selesai 2026-12-20: `rustation info <berkas|folder> [--overrides <yaml>]` ([cli/SPEC.md](../../cli/SPEC.md)); ringkasan di `rustation_parse::summary`.
 
 ### Langkah 2: Irisan end-to-end pertama
 - Georeferensi dengan trajektori EKF real-time, `lasio` (PDRF 6/LAZ). Uji ADR-003 (CRS, determinisme, streaming).
