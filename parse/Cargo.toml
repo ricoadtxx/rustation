@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+rustation-time = { path = "../time" }
 
 [dev-dependencies]
 proptest.workspace = true

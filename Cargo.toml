@@ -2,6 +2,7 @@
 exclude = ["fuzz"]
 resolver = "3"
 members = [
+    "time",
     "parse",
     "gnss",
     "ins",

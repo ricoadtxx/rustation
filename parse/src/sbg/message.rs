@@ -3,6 +3,9 @@
 
 use std::fmt;
 
+pub use rustation_time::DeviceTimeUs;
+use rustation_time::{TiePoint, UtcDateTime};
+
 use super::frame::Frame;
 
 /// UTC_TIME message id.
@@ -23,11 +26,20 @@ const GYRO_SCALE: f64 = 67_108_864.0;
 const GYRO_SCALE_HIGH: f64 = 12_304_174.0;
 const TEMP_SCALE: f64 = 256.0;
 const STATUS_HIGH_SCALE: u16 = 1 << 10;
-
-/// Device timestamp: microseconds since power-on, wraps at 2^32 (about 71.6 min), so it has
-/// no ordering; use `wrapping_sub` for differences. Not converted to GPST here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct DeviceTimeUs(pub u32);
+/// UTC_TIME status bits 1-4: clock state.
+const UTC_CLOCK_STATE_MASK: u16 = 0b1_1110;
+const UTC_CLOCK_STATE_SHIFT: u16 = 1;
+/// Clock state 3: valid, converged.
+const UTC_CLOCK_STATE_VALID: u16 = 3;
+/// UTC_TIME status bit 5: UTC is accurate.
+const UTC_ACCURATE: u16 = 1 << 5;
+/// UTC_TIME status bits 6-9: UTC status.
+const UTC_STATUS_MASK: u16 = 0b11_1100_0000;
+const UTC_STATUS_SHIFT: u16 = 6;
+/// UTC status 2: fully initialised, leap second known.
+const UTC_STATUS_FULL: u16 = 2;
+/// EVENT_C status bit 1+i: `time_offsets_us[i]` valid.
+const EVENT_OFFSET_VALID_SHIFT: usize = 1;
 
 /// Payload length did not match the message layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +95,34 @@ pub struct UtcTime {
     pub clock_sf_error_std_pct: f64,
     /// Clock residual error, seconds.
     pub clock_residual_s: f64,
+}
+
+impl UtcTime {
+    /// True when this message may anchor the clock: clock state 3 (valid), UTC accurate, and
+    /// UTC status 2 (fully initialised with leap second).
+    pub fn is_time_reference(&self) -> bool {
+        (self.status & UTC_CLOCK_STATE_MASK) >> UTC_CLOCK_STATE_SHIFT == UTC_CLOCK_STATE_VALID
+            && self.status & UTC_ACCURATE != 0
+            && (self.status & UTC_STATUS_MASK) >> UTC_STATUS_SHIFT == UTC_STATUS_FULL
+    }
+
+    /// Tie point for the clock model; `device_us` is this message's unwrapped device time.
+    /// Check [`Self::is_time_reference`] first.
+    pub fn tie_point(&self, device_us: u64) -> TiePoint {
+        TiePoint {
+            device_us,
+            utc: UtcDateTime {
+                year: self.year,
+                month: self.month,
+                day: self.day,
+                hour: self.hour,
+                minute: self.minute,
+                second: self.second,
+                nanosecond: self.nanosecond,
+            },
+            gps_tow_ms: self.gps_tow_ms,
+        }
+    }
 }
 
 /// IMU_SHORT (32 B).
@@ -147,6 +187,21 @@ pub struct EventC {
     pub status: u16,
     /// Time offsets of up to four events relative to `time`, microseconds.
     pub time_offsets_us: [u16; 4],
+}
+
+impl EventC {
+    /// Event offsets from `time`, microseconds: 0 for the event at `time`, then each offset
+    /// whose valid bit is set. Status bit 0 is overflow, not an offset: when it is set, events
+    /// arrived faster than the device could log them and this list is incomplete.
+    pub fn event_offsets_us(&self) -> impl Iterator<Item = u16> + '_ {
+        let extra = self
+            .time_offsets_us
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.status & (1 << (EVENT_OFFSET_VALID_SHIFT + i)) != 0)
+            .map(|(_, o)| *o);
+        std::iter::once(0).chain(extra)
+    }
 }
 
 /// A decoded frame.
@@ -450,6 +505,53 @@ mod tests {
         };
         assert_eq!(e.status, 1);
         assert_eq!(e.time_offsets_us, [10, 20, 30, 65_535]);
+    }
+
+    fn utc_with_status(status: u16) -> UtcTime {
+        UtcTime {
+            time: DeviceTimeUs(0),
+            status,
+            year: 2026,
+            month: 12,
+            day: 19,
+            hour: 2,
+            minute: 37,
+            second: 8,
+            nanosecond: 0,
+            gps_tow_ms: 1,
+            clock_bias_std_s: 0.0,
+            clock_sf_error_std_pct: 0.0,
+            clock_residual_s: 0.0,
+        }
+    }
+
+    #[test]
+    fn time_reference_status() {
+        assert!(utc_with_status(0x00a7).is_time_reference());
+        // clock state 2 (steering), UTC status 1 (no leap second), UTC not accurate
+        assert!(!utc_with_status(0x00a7 & !0b1_1110 | (2 << 1)).is_time_reference());
+        assert!(!utc_with_status(0x00a7 & !0b11_1100_0000 | (1 << 6)).is_time_reference());
+        assert!(!utc_with_status(0x00a7 & !(1 << 5)).is_time_reference());
+        let t = utc_with_status(0x00a7).tie_point(42);
+        assert_eq!(
+            (t.device_us, t.gps_tow_ms, t.utc.year, t.utc.second),
+            (42, 1, 2026, 8)
+        );
+    }
+
+    #[test]
+    fn event_offsets() {
+        let e = |status| EventC {
+            time: DeviceTimeUs(0),
+            status,
+            time_offsets_us: [10, 20, 30, 40],
+        };
+        // bits 1 and 3 valid; bit 0 (overflow) is not an offset
+        assert_eq!(
+            e(0b01010).event_offsets_us().collect::<Vec<_>>(),
+            [0, 10, 30]
+        );
+        assert_eq!(e(0b00001).event_offsets_us().collect::<Vec<_>>(), [0]);
     }
 
     #[test]
