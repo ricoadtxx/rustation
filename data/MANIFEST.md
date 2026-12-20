@@ -17,14 +17,13 @@ Unit sensor: `<serial>`.
 | `calibration/LiDAR/<serial>_Onboard_calibration.profile` | 4165 | Kalibrasi LiDAR (mounting, lever arm, boresight per beam) |
 | `calibration/Camera/<serial>_Embedded_calibration.camera` | 728 | Kalibrasi kamera bawaan |
 
-Belum diisi:
-- Berlaku untuk penerbangan mana saja (`sample1`, `sample2`, atau keduanya): `TODO` pemilik.
+Berlaku untuk kedua penerbangan (`sample1` dan `sample2`).
 
 ## Penerbangan `sample1`
 
 - Tanggal: 2026-11-26 (dari nama berkas `YS-20261126-084418`; zona waktu belum dikonfirmasi).
-- Medan: `terbuka` pemilik (terbuka atau hutan).
-- Base station: `base_1` pemilik (nama/ID stasiun, koordinat dan datum, tinggi antena, jenis receiver). Koordinat ada di `koordinat_base.txt`; isinya belum dipindahkan ke sini.
+- Medan: terbuka.
+- Base station: `base_1`. Koordinat ada di `koordinat_base.txt`; isinya belum dipindahkan ke sini. Datum, tinggi antena, dan jenis receiver: `TODO` pemilik.
 
 | Berkas | Ukuran (byte) | Keterangan |
 |---|---:|---|
@@ -49,8 +48,8 @@ Angka acuan CloudStation: `TODO` (belum ada keluaran CloudStation di folder ini)
 ## Penerbangan `sample2`
 
 - Tanggal: 2026-12-19 (dari nama berkas `YS-20261219-023708`; zona waktu belum dikonfirmasi).
-- Medan: `hutan` pemilik (terbuka atau hutan).
-- Base station: `base_2` pemilik (seperti di atas). Koordinat ada di `koordinat_base.txt`.
+- Medan: hutan.
+- Base station: `base_2`. Koordinat ada di `koordinat_base.txt`; isinya belum dipindahkan ke sini. Datum, tinggi antena, dan jenis receiver: `TODO` pemilik.
 
 | Berkas | Ukuran (byte) | Keterangan |
 |---|---:|---|
@@ -75,6 +74,5 @@ Belum ada berkas GCP di `data/`: `TODO` pemilik.
 
 ## Celah terhadap kebutuhan ROADMAP Tahap 0
 
-- Tahap 0 meminta minimal satu penerbangan terbuka dan satu penerbangan hutan. Jenis medan kedua sampel belum ditetapkan.
 - Angka acuan CloudStation belum ada untuk kedua penerbangan.
 - Contoh di AGENTS.md §9 memakai jalur `hutan/<berkas>`, sedangkan folder di sini bernama `sample1` dan `sample2`. Pemilik perlu memutuskan: ganti nama folder, atau sesuaikan contoh di AGENTS.md.
