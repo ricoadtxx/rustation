@@ -1,0 +1,18 @@
+[package]
+name = "rustation-cli"
+description = "RUSTATION: command line"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rustation"
+path = "src/main.rs"
+
+[dependencies]
+
+# Not a data-path crate: the workspace no-panic lints are not inherited (ADR-001).
+[lints]

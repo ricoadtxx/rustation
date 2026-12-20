@@ -20,9 +20,9 @@ Pekerjaan lanjutan (status ADR dan `TODO` AGENTS.md §1, §3, §13 sudah diperba
 
 Urutan mengikuti ROADMAP.md. Setiap langkah diukur terhadap baseline langkah sebelumnya.
 
-### Langkah 0: Scaffold (1 sesi)
+### Langkah 0: Scaffold (selesai 2026-12-20)
 - Workspace Cargo sesuai ADR-001, `rust-toolchain.toml`, crate kosong dengan `SPEC.md`, crate `testdata` (helper `data_file` dan `RUSTATION_REQUIRE_DATA`), workflow CI `ci` (fmt, clippy, test debug dan release) di Windows.
-- `cargo-deny` masuk setelah ADR-007 diputuskan.
+- `cargo-deny` (lisensi, bans, sumber) berjalan di CI sebagai job Linux, karena action-nya berbasis Docker.
 
 ### Langkah 1: Parser dan CLI
 1. `parse::sbg`: frame sbgECom (dari spike), UTC_TIME, IMU_SHORT, EKF_NAV, EKF_EULER (32 B), EVENT_C, aliran GPS1_RAW. Property test dan fuzzing.
