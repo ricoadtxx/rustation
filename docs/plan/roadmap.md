@@ -10,10 +10,10 @@ Ringkasan berbahasa Inggris dan exit criteria lengkap ada di [ROADMAP.md](../../
 | 2. ADR-000 memuat perbedaan konkret dari prototipe | selesai | [ADR-000](../adr/ADR-000-strategi.md) |
 | 3. Penerbangan uji di `data/` + angka acuan CloudStation di MANIFEST | sebagian: sample1 (terbuka) dan sample2 (hutan) ada; angka acuan belum | keluaran CloudStation dari pemilik |
 | 4. Spike membaca `.sbg` dan mendekode IMU | selesai | [spike-sbg.md](../research/spike-sbg.md), branch `spike/parse-sbg` |
-| 5. Keputusan RTKLIB tercatat di ADR-002 | selesai (verifikasi biner menyusul) | [ADR-002](../adr/ADR-002-rtklib.md) |
+| 5. Keputusan RTKLIB tercatat di ADR-002 | selesai; `convbin` terverifikasi, `rnx2rtkp` menyusul | [ADR-002](../adr/ADR-002-rtklib.md) |
 
 Pekerjaan lanjutan (status ADR dan `TODO` AGENTS.md §1, §3, §13 sudah diperbarui 2026-12-20):
-- Verifikasi ADR-002: unduh RTKLIB-EX 2.5.1, catat hash, jalankan `convbin` dan `rnx2rtkp` pada sample1 dan sample2.
+- Verifikasi ADR-002: rilis, hash, dan `convbin` selesai ([rtklib-verifikasi.md](../research/rtklib-verifikasi.md)); `rnx2rtkp` dengan base dan SNR mask belum.
 - Isi angka acuan CloudStation di `data/MANIFEST.md`.
 
 ## v0.1 — Pecahan tugas

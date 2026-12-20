@@ -8,7 +8,7 @@ Daftar ADR Tahap 0 (ROADMAP.md):
 |---|---|---|---|
 | [ADR-000](ADR-000-strategi.md) | Strategi dan perbedaan dari prototipe | Rust baru dari nol, 10 perbedaan konkret | diterima |
 | [ADR-001](ADR-001-bahasa-workspace.md) | Bahasa, toolchain, layout workspace | Rust 1.100.1 dikunci, edition 2024, dev Windows | diterima |
-| [ADR-002](ADR-002-rtklib.md) | Integrasi RTKLIB | RTKLIB-EX 2.5.1, proses eksternal | diterima, verifikasi biner menyusul |
+| [ADR-002](ADR-002-rtklib.md) | Integrasi RTKLIB | RTKLIB-EX 2.5.1, proses eksternal | diterima; `convbin` terverifikasi, `rnx2rtkp` menyusul |
 | [ADR-003](ADR-003-las-laz.md) | Library LAS/LAZ | `las` + `laz-parallel` | diterima |
 | [ADR-004](ADR-004-numerik-ins.md) | Aljabar linear dan desain filter INS | `nalgebra`; desain filter ditunda ke v0.1 langkah 4 | A diterima, B ditunda |
 | [ADR-005](ADR-005-gui.md) | Framework GUI | egui/eframe, syarat spike penampil | diterima bersyarat |

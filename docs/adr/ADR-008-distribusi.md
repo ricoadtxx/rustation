@@ -23,7 +23,7 @@ Fakta utama:
 
 ## Keputusan yang diusulkan
 
-- v0.1: **opsi 1**. Arsip zip berisi `rustation.exe` (CLI), aplikasi GUI, `convbin.exe` dan `rnx2rtkp.exe` RTKLIB-EX, notice lisensi RTKLIB, berkas notice pihak ketiga, dan berkas `.sha256`. Dibangun oleh `dist` di GitHub Actions saat tag dibuat. Tag rilis hanya dibuat oleh pemilik (AGENTS.md §13, §14).
+- v0.1: **opsi 1**. Arsip zip berisi `rustation.exe` (CLI), aplikasi GUI, `convbin.exe` dan `rnx2rtkp.exe` RTKLIB-EX, notice lisensi RTKLIB (`license.txt` dari repo sumber, karena zip rilis RTKLIB-EX tidak memuatnya), berkas notice pihak ketiga, dan berkas `.sha256`. Dibangun oleh `dist` di GitHub Actions saat tag dibuat. Tag rilis hanya dibuat oleh pemilik (AGENTS.md §13, §14).
 - Catatan rilis menjelaskan peringatan SmartScreen dan cara mencocokkan hash.
 - MSI ditambahkan hanya bila penguji membutuhkannya.
 - Penandatanganan kode ditunda sampai ada pengguna di luar penguji beta. SignPath Foundation dipertimbangkan bila lisensi proyek dan semua dependensinya memenuhi syarat OSI.
