@@ -1,0 +1,6 @@
+# Data penerbangan di luar git; hanya manifest yang di-commit (AGENTS.md §15)
+/data/*
+!/data/MANIFEST.md
+
+/target/
+.claude/settings.local.json
