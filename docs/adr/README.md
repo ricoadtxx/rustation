@@ -16,5 +16,6 @@ Daftar ADR Tahap 0 (ROADMAP.md):
 | [ADR-007](ADR-007-lisensi.md) | Lisensi | GPL-3.0 | diterima |
 | [ADR-008](ADR-008-distribusi.md) | Distribusi Windows | zip + `.sha256` lewat `dist`, tanpa tanda tangan | diterima |
 | [ADR-009](ADR-009-test-deps.md) | Dependensi property test dan fuzzing | `proptest` (dev), `libfuzzer-sys` + cargo-fuzz (CI) | diterima |
+| [ADR-010](ADR-010-yaml.md) | Library YAML untuk kalibrasi | `yaml-rust2` 0.13, tanpa serde | diterima |
 
 Dependensi baru juga butuh ADR singkat: lisensi, ukuran, aktivitas proyek, alternatif (AGENTS.md §5).

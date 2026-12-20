@@ -52,6 +52,16 @@ Modul `rustation_parse::ys` (berkas `.ys`: pembuka `YS-FILE\0` + versi u16, head
 - `YsError { offset, reason }`, `Display` + `Error`; `reason` tidak pernah memuat nilai header.
 - Body: pemanggil seek ke `body_offset` lalu memakai `sbg::FrameReader`. Record `01 07` (10 B) terhitung byte terlewat.
 
+Modul `rustation_parse::calib` (kalibrasi YellowScan: `.profile` LiDAR dan `.camera`, keduanya YAML, serta berkas penimpaan pengguna; struktur kunci di `docs/research/calib.md`). Berkas dibaca pemanggil menjadi string; parser memakai `yaml-rust2` (ADR-010).
+
+- `Mounting { boresight_rad: [f64; 3], lever_arm_m: [f64; 3] }`: boresight `[roll, pitch, heading]` dalam radian (berkas: derajat), lever arm `[x, y, z]` dalam meter. Urutan rotasi diputuskan di `geo`, bukan di sini.
+- `LidarSet::{Global, PerBeam}` dan `LidarCalibration { selected, global, per_beam: [Mounting; 32] }`. `LidarCalibration::from_yaml(&str)` mewajibkan `calibration.selected` (`mounting-parameters` atau `mounting-parameters-per-beam`, nilai lain galat), set global, dan 32 beam berkunci 0..=31. `mounting_for_channel(ch)` memetakan channel Hesai 1..=32 ke beam `ch - 1` menurut `selected`; di luar 1..=32 hasilnya `None`.
+- `CameraCalibration { width, height, intrinsics: RadialTangential, mounting, time_offset }` dan `CameraCalibration::from_yaml(&str) -> Result<Vec<_>, _>` (semua entri `cameras`). `camera-model-type` harus `RadialTangential`; lebar dan tinggi bilangan bulat positif. Intrinsik (`f, px, py, s, a, k1, k2, k3, t1, t2`) dan `time_offset` disimpan apa adanya; satuannya belum terkonfirmasi.
+- `Overrides::from_yaml(&str)` memvalidasi seluruh dokumen penimpaan (kunci puncak `lidar:` dan `camera:`, subpohon seperti berkas vendor, kamera berkunci indeks). Kunci tidak dikenal, kunci metadata, bentuk salah, dan angka tidak finit adalah galat; masukan kosong berarti tanpa perubahan. `apply_lidar(&mut LidarCalibration)` dan `apply_cameras(&mut [CameraCalibration])` hanya mengganti kunci yang ditulis (satuan sama dengan berkas vendor). `apply_cameras` memeriksa semua indeks lebih dulu, jadi indeks di luar jangkauan menghasilkan galat tanpa mengubah apa pun.
+- Kunci tidak dikenal di berkas vendor diabaikan (vendor boleh menambah kolom); metadata (nama, nomor seri, tanggal, id) tidak disimpan dan tidak diekspos.
+- Masukan lebih dari 1 MiB ditolak sebelum diberikan ke `yaml-rust2`. Alias YAML ditolak (alias dapat mengembang menjadi pohon yang sangat besar), begitu pula dokumen ganda dan kunci ganda.
+- `CalibError { path, reason }`, `Display` + `Error`. `path` adalah jalur kunci (mis. `calibration.mounting-parameters-per-beam.5.boresights`, nama kunci dipotong 64 karakter); `reason` statis. Tidak pernah memuat nilai masukan.
+
 ## Invariant
 - Nilai teks header `.ys` (berisi nomor seri) dan lever arm tidak pernah dicetak atau di-log; `Debug` `GnssLeverArm` tersamar dan tes hanya mencetak jumlah.
 - Pembacaan streaming; berkas 7 GB tidak dimuat utuh ke memori.
@@ -63,6 +73,7 @@ Modul `rustation_parse::ys` (berkas `.ys`: pembuka `YS-FILE\0` + versi u16, head
 - Header `.hesai`: pembuka byte 0..133 (teks model/nomor seri) tidak dibaca dan tidak diekspos. Tabel sudut dibaca dan tersedia lewat getter `AngleTable` (dibutuhkan `geo`), tetapi nilainya tidak pernah dicetak atau di-log: `Debug` tersamar, tes hanya mencetak jumlah. `LidarReturn` juga tidak dicetak massal, karena elevasinya berasal dari tabel.
 - `Packet::parse` menolak tanggal mustahil dan azimut >= 360°. Tanggal valid tetapi salah (UTC virtual sebelum lock GNSS, mis. 2000-01-01) tetap lolos; pemanggil membuang return di luar rentang waktu `.sbg`.
 - `min_range_m` harus finit.
+- Nilai kalibrasi `.profile` dan `.camera` (dan nama berkasnya, yang memuat nomor seri) bersifat sensitif per unit: tidak pernah dicetak, di-log, atau masuk ke repo. `Debug` semua tipe kalibrasi dan `Overrides` tersamar, `CalibError` hanya memuat jalur kunci, dan tes data hanya mencetak jumlah dan boolean.
 
 ## Non-goals
 - Menulis format sensor.

@@ -29,7 +29,7 @@ Urutan mengikuti ROADMAP.md. Setiap langkah diukur terhadap baseline langkah seb
 2. Modul waktu: tipe GPST, model jam dari UTC_TIME, wrap, leap second. Diuji pada kedua penerbangan. Selesai 2026-12-20: crate `rustation-time` ([time/SPEC.md](../../time/SPEC.md)).
 3. `parse::hesai`: header dan paket XT32M2X, triple return, filter derau jarak dekat. Selesai 2026-12-20: `rustation_parse::hesai` ([parse/SPEC.md](../../parse/SPEC.md), riset [hesai.md](../research/hesai.md)).
 4. `parse::ys`: TLV dan salinan sbgECom. Selesai 2026-12-20: `rustation_parse::ys` (header dan lever arm antena GNSS; riset [ys.md](../research/ys.md)).
-5. `parse::calib`: `.profile` dan `.camera`, plus penimpaan oleh pengaturan pengguna.
+5. `parse::calib`: `.profile` dan `.camera`, plus penimpaan oleh pengaturan pengguna. Selesai 2026-12-20: `rustation_parse::calib` (`.profile`, `.camera`, berkas penimpaan YAML; riset [calib.md](../research/calib.md), [ADR-010](../adr/ADR-010-yaml.md)).
 6. `rustation info` untuk setiap format.
 
 ### Langkah 2: Irisan end-to-end pertama
