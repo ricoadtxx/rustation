@@ -39,7 +39,7 @@ Berlaku untuk kedua penerbangan (`sample1` dan `sample2`).
 | `EmbeddedCameraPhotos/*.jpg` | 4802838884 total | 846 foto udara |
 | `EmbeddedCameraPhotos/zBuffers/` | — | Asal belum diketahui (keluaran CloudStation?): `TODO` pemilik |
 
-Angka acuan CloudStation: `TODO` (belum ada keluaran CloudStation di folder ini). Yang dibutuhkan:
+Angka acuan CloudStation: `TODO` (belum ada keluaran CloudStation di folder ini). Dokumen prototipe mengutip angka laporan CloudStation untuk penerbangan ini (strip adjustment dan GCP; lihat `docs/research/prototipe-pelajaran.md`). Angka itu baru dipakai setelah pemilik mengonfirmasinya dari laporan aslinya. Yang dibutuhkan:
 - versi CloudStation dan pengaturan yang dipakai;
 - persentase fix PPK pada jalur survei;
 - jalur berkas SBET dan LAS keluaran CloudStation (disimpan di `data/`, di luar git);
