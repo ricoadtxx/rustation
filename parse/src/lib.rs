@@ -4,4 +4,5 @@
 pub mod calib;
 pub mod hesai;
 pub mod sbg;
+pub mod summary;
 pub mod ys;

@@ -5,7 +5,7 @@
 //! The header is calibration and identifying data: only the angle table is read, and it is
 //! never printed or logged ([`AngleTable`]'s `Debug` is redacted).
 
-mod packet;
+pub(crate) mod packet; // crate-visible for the summary tests
 mod points;
 
 use std::fmt;

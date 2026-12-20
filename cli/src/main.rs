@@ -1,24 +1,51 @@
 //! `rustation` command line. See `SPEC.md`.
 
+mod info;
+
 use std::process::ExitCode;
 
 // shortcut: plain English literals until the UI-language ADR (AGENTS.md §4) picks a text mechanism.
-const USAGE: &str = "usage: rustation [--version | --help]";
+const USAGE: &str = "usage: rustation [--version | --help]\n       rustation info <file|folder> [--overrides <yaml>]";
+
+/// Why a command failed; decides the exit code.
+pub enum CliError {
+    /// Wrong command line (exit code 2).
+    Usage(String),
+    /// Reading or parsing failed (exit code 1).
+    Failure(String),
+}
 
 fn main() -> ExitCode {
-    let arg = std::env::args().nth(1);
-    match arg.as_deref() {
+    // args() panics on non-Unicode arguments (possible in Windows paths); reject them instead.
+    let args: Result<Vec<String>, _> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.into_string())
+        .collect();
+    let Ok(args) = args else {
+        eprintln!("arguments must be valid Unicode\n{USAGE}");
+        return ExitCode::from(2);
+    };
+    let result = match args.first().map(String::as_str) {
         Some("--version" | "-V") => {
             println!("rustation {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
+            Ok(())
         }
         Some("--help" | "-h") | None => {
             println!("{USAGE}");
-            ExitCode::SUCCESS
+            Ok(())
         }
-        Some(other) => {
-            eprintln!("unknown argument: {other}\n{USAGE}");
+        Some("info") => info::run(&args[1..]),
+        Some(other) => Err(CliError::Usage(format!("unknown argument: {other}"))),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(CliError::Usage(m)) => {
+            eprintln!("{m}\n{USAGE}");
             ExitCode::from(2)
+        }
+        Err(CliError::Failure(m)) => {
+            eprintln!("error: {m}");
+            ExitCode::from(1)
         }
     }
 }

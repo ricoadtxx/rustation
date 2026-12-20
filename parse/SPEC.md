@@ -62,6 +62,11 @@ Modul `rustation_parse::calib` (kalibrasi YellowScan: `.profile` LiDAR dan `.cam
 - Masukan lebih dari 1 MiB ditolak sebelum diberikan ke `yaml-rust2`. Alias YAML ditolak (alias dapat mengembang menjadi pohon yang sangat besar), begitu pula dokumen ganda dan kunci ganda.
 - `CalibError { path, reason }`, `Display` + `Error`. `path` adalah jalur kunci (mis. `calibration.mounting-parameters-per-beam.5.boresights`, nama kunci dipotong 64 karakter); `reason` statis. Tidak pernah memuat nilai masukan.
 
+Modul `rustation_parse::summary` (ringkasan satu kali baca untuk `rustation info`; tidak menyimpan posisi EKF, tabel sudut, atau teks header, jadi `Debug`-nya aman dicetak).
+
+- `SbgSummary::scan<R: Read>(R) -> Result<SbgSummary, SbgError>`: membaca sampai EOF; hanya galat I/O yang gagal. Isi: `stats` (`sbg::ReadStats`), `frames_by_id` (`BTreeMap<(class, msg), u64>`), `decode_errors` (frame dengan panjang payload salah dihitung, tidak fatal), `clock: Result<FitReport, TimeError>` (waktu perangkat di-unwrap untuk setiap pesan bertime; titik ikat dari `UtcTime::is_time_reference`), `imu_span: Option<(GpsTime, GpsTime)>` (IMU_SHORT pertama dan terakhir menurut urutan berkas lewat `ClockModel::gps`; `None` tanpa fit jam atau tanpa IMU), dan `events` (jumlah entri `EventC::event_offsets_us`, yaitu satu per event termasuk yang di waktu pesan).
+- `HesaiSummary::scan<R: Read>(R) -> Result<HesaiSummary, HesaiError>`: `stats` (`hesai::ReadStats`), `packets_by_mode` (`BTreeMap<u8, u64>`, kunci `ReturnMode::code`), `rpm: Option<(min, max)>`, `utc_first`/`utc_last` dari paket valid pertama dan terakhir. Tabel sudut dibaca pembaca tetapi tidak diekspos.
+
 ## Invariant
 - Nilai teks header `.ys` (berisi nomor seri) dan lever arm tidak pernah dicetak atau di-log; `Debug` `GnssLeverArm` tersamar dan tes hanya mencetak jumlah.
 - Pembacaan streaming; berkas 7 GB tidak dimuat utuh ke memori.
