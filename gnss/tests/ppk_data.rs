@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter};
 use std::time::{Duration, Instant};
 
-use rustation_gnss::{PpkConfig, convbin, extract_ubx, obs_span, rnx2rtkp};
+use rustation_gnss::{PpkConfig, antenna_delta, convbin, extract_ubx, obs_span, rnx2rtkp};
 use rustation_testdata::data_file;
 
 fn flight(sample: &str, sbg: &str, base_obs: &str) {
@@ -41,7 +41,10 @@ fn flight(sample: &str, sbg: &str, base_obs: &str) {
     let pos = dir.join("rover.pos");
     let s = rnx2rtkp(
         &rtklib,
-        &PpkConfig::default(),
+        &PpkConfig {
+            base_antenna_enu_m: antenna_delta(&base).unwrap().unwrap_or([0.0; 3]),
+            ..PpkConfig::default()
+        },
         &rinex.obs,
         &base,
         std::slice::from_ref(&rinex.nav),

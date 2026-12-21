@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use rustation_geo::{survey_lines, trajectory_from_sbg};
 use rustation_gnss::{
-    BasePosition, PpkConfig, Quality, Rtklib, convbin, extract_ubx, read_pos, rnx2rtkp, summarize,
-    summarize_window,
+    BasePosition, PpkConfig, Quality, Rtklib, antenna_delta, convbin, extract_ubx, read_pos,
+    rnx2rtkp, summarize, summarize_window,
 };
 
 use crate::CliError;
@@ -34,6 +34,26 @@ struct Args<'a> {
     base: BasePosition,
     base_obs: Option<&'a Path>,
     snr: Option<Option<f64>>,
+    /// `None` = read the base RINEX header.
+    ant_h: Option<f64>,
+    /// `--geoid-n` when `--base-height orthometric`.
+    geoid_n: Option<f64>,
+}
+
+/// Base antenna height limit, metres.
+const ANT_H_MAX_M: f64 = 100.0;
+/// Geoid undulation limit, metres (the real range is about -107..+86).
+const GEOID_N_MAX_M: f64 = 150.0;
+
+fn parse_ant_h(s: &str) -> Result<Option<f64>, CliError> {
+    if s == "header" {
+        return Ok(None);
+    }
+    let v = parse_f64(s, "--base-ant-h")?;
+    if v.abs() >= ANT_H_MAX_M {
+        return Err(usage("--base-ant-h must be within 100 m, or header"));
+    }
+    Ok(Some(v))
 }
 
 /// `lat,lon,h` in degrees, degrees, metres. The error never repeats the value.
@@ -85,6 +105,8 @@ fn shown(a: &str) -> &str {
 
 fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     let (mut flight, mut out, mut base, mut base_obs, mut snr) = (None, None, None, None, None);
+    let mut ant_h: Option<Option<f64>> = None;
+    let (mut height_type, mut geoid_n) = (None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if !a.starts_with('-') {
@@ -102,6 +124,21 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
             "--base-llh" => base.replace(parse_base_llh(v)?).is_some(),
             "--base-obs" => base_obs.replace(Path::new(v)).is_some(),
             "--snr-mask" => snr.replace(parse_snr(v)?).is_some(),
+            "--base-height" => height_type
+                .replace(match v.as_str() {
+                    "ellipsoid" => false,
+                    "orthometric" => true,
+                    _ => return Err(usage("--base-height must be ellipsoid or orthometric")),
+                })
+                .is_some(),
+            "--geoid-n" => {
+                let n = parse_f64(v, "--geoid-n")?;
+                if n.abs() >= GEOID_N_MAX_M {
+                    return Err(usage("--geoid-n must be within 150 m"));
+                }
+                geoid_n.replace(n).is_some()
+            }
+            "--base-ant-h" => ant_h.replace(parse_ant_h(v)?).is_some(),
             _ => return Err(usage(format!("unknown option: {}", shown(a)))),
         };
         if taken {
@@ -110,7 +147,18 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     }
     let flight = flight.ok_or_else(|| usage("ppk needs a flight folder"))?;
     let out = out.ok_or_else(|| usage("ppk needs -o <out.pos>"))?;
-    let base = base.ok_or_else(|| usage("ppk needs --base-llh <lat,lon,h_ellipsoid>"))?;
+    let mut base = base.ok_or_else(|| usage("ppk needs --base-llh <lat,lon,h_ellipsoid>"))?;
+    let orthometric = height_type == Some(true);
+    if orthometric != geoid_n.is_some() {
+        return Err(usage(if orthometric {
+            "--base-height orthometric needs --geoid-n <metres> (geoid undulation N; h = H + N)"
+        } else {
+            "--geoid-n only applies with --base-height orthometric"
+        }));
+    }
+    if let (BasePosition::Llh { h_ellipsoid_m, .. }, Some(n)) = (&mut base, geoid_n) {
+        *h_ellipsoid_m += n;
+    }
     if !out
         .extension()
         .and_then(|e| e.to_str())
@@ -124,6 +172,8 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         base,
         base_obs,
         snr,
+        ant_h: ant_h.flatten(),
+        geoid_n,
     })
 }
 
@@ -182,6 +232,20 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         Some(p) => p.to_path_buf(),
         None => find_base_obs(a.flight)?,
     };
+    // before RTKLIB is located: a missing antenna height is a usage error
+    let (ant_enu, ant_source) = match a.ant_h {
+        Some(h) => ([0.0, 0.0, h], "manual"),
+        None => (
+            antenna_delta(&base_obs)
+                .map_err(|e| fail(e.to_string()))?
+                .ok_or_else(|| {
+                    usage(
+                        "base RINEX header has no ANTENNA: DELTA H/E/N: give --base-ant-h <metres> (0 if --base-llh is already the antenna reference point)",
+                    )
+                })?,
+            "header",
+        ),
+    };
     let rtklib = Rtklib::locate().map_err(|_| {
         fail("RTKLIB-EX not found: set RUSTATION_RTKLIB or put it in rtklib/ beside rustation")
     })?;
@@ -197,6 +261,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
 
     let mut config = PpkConfig {
         base: a.base,
+        base_antenna_enu_m: ant_enu,
         ..PpkConfig::default()
     };
     if let Some(snr) = a.snr {
@@ -226,9 +291,15 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
 
     let all = summarize(&epochs);
     let count = |q| all.by_quality.get(&q).copied().unwrap_or(0);
+    let height_type = if a.geoid_n.is_some() {
+        "orthometric"
+    } else {
+        "ellipsoid"
+    };
     let mut out = format!(
-        "epochs: {}\nfix_pct: {:.2}\nfloat_pct: {:.2}\nsingle_pct: {:.2}\nlines: {}\n",
+        "epochs: {}\nbase_height_type: {height_type}\nbase_antenna_h_m: {:.3}\nbase_antenna_source: {ant_source}\nfix_pct: {:.2}\nfloat_pct: {:.2}\nsingle_pct: {:.2}\nlines: {}\n",
         all.epochs,
+        ant_enu[2],
         all.fix_pct,
         pct(count(Quality::Float), all.epochs),
         pct(count(Quality::Single), all.epochs),

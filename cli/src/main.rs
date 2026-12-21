@@ -7,7 +7,7 @@ mod process;
 use std::process::ExitCode;
 
 // shortcut: plain English literals until the UI-language ADR (AGENTS.md §4) picks a text mechanism.
-const USAGE: &str = "usage: rustation [--version | --help]\n       rustation info <file|folder> [--overrides <yaml>]\n       rustation process <flight_dir> -o <out.laz|out.las> [--calib <lidar_dir>] [--zone <1..60><N|S>]\n                         [--overrides <yaml>] [--scan-angle <deg>] [--from <s> --to <s>]\n       rustation ppk <flight_dir> -o <out.pos> --base-llh <lat,lon,h_ellipsoid>\n                     [--base-obs <file>] [--snr-mask <dB-Hz>|off]";
+const USAGE: &str = "usage: rustation [--version | --help]\n       rustation info <file|folder> [--overrides <yaml>]\n       rustation process <flight_dir> -o <out.laz|out.las> [--calib <lidar_dir>] [--zone <1..60><N|S>]\n                         [--overrides <yaml>] [--scan-angle <deg>] [--from <s> --to <s>]\n       rustation ppk <flight_dir> -o <out.pos> --base-llh <lat,lon,h_ellipsoid>\n                     [--base-obs <file>] [--snr-mask <dB-Hz>|off]\n                     [--base-ant-h <metres>|header] [--base-height ellipsoid|orthometric --geoid-n <metres>]";
 
 /// Why a command failed; decides the exit code.
 pub enum CliError {

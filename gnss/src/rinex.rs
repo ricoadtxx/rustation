@@ -130,6 +130,38 @@ pub fn has_snr(path: &Path) -> Result<bool, GnssError> {
     }
 }
 
+/// `ANTENNA: DELTA H/E/N` of the header as `[east, north, height]` metres (the ENU order of
+/// `PpkConfig::base_antenna_enu_m`); `None` when the line is absent. The file lists H, E, N.
+pub fn antenna_delta(path: &Path) -> Result<Option<[f64; 3]>, GnssError> {
+    let bad = |reason| GnssError::Rinex {
+        path: path.to_path_buf(),
+        reason,
+    };
+    let mut r = BufReader::new(File::open(path).map_err(io_err(path))?);
+    let mut line = Vec::new();
+    let mut found = None;
+    loop {
+        line.clear();
+        if r.read_until(b'\n', &mut line).map_err(io_err(path))? == 0 {
+            return Err(bad("no END OF HEADER"));
+        }
+        if contains(&line, b"END OF HEADER") {
+            return Ok(found);
+        }
+        if contains(&line, b"ANTENNA: DELTA H/E/N") {
+            // three F14.4 fields at columns 0-14, 14-28, 28-42
+            let field = |a: usize, b: usize| {
+                line.get(a..b)
+                    .and_then(|f| std::str::from_utf8(f).ok())
+                    .and_then(|f| f.trim().parse::<f64>().ok())
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| bad("ANTENNA: DELTA H/E/N not readable"))
+            };
+            found = Some([field(14, 28)?, field(28, 42)?, field(0, 14)?]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,5 +213,35 @@ mod tests {
         );
         assert!(!has_snr(&q).unwrap());
         assert!(obs_span(&write("empty", "")).is_err());
+    }
+
+    #[test]
+    fn antenna_delta_cases() {
+        let line = |h: &str| format!("{h:<60}ANTENNA: DELTA H/E/N\n");
+        let v = |a: f64, b: f64, c: f64| format!("{a:14.4}{b:14.4}{c:14.4}");
+        let end = "                                                            END OF HEADER\n";
+        // RINEX 3 and RINEX 2 headers differ only in the other lines
+        for ver in [
+            "     3.04           OBSERVATION DATA    M                   RINEX VERSION / TYPE\n",
+            "     2.11           OBSERVATION DATA    M (MIXED)           RINEX VERSION / TYPE\n",
+        ] {
+            let t = format!("{ver}{}{end}", line(&v(2.0, 0.1, -0.25)));
+            let p = write("ant", &t);
+            assert_eq!(antenna_delta(&p).unwrap(), Some([0.1, -0.25, 2.0]));
+            assert_eq!(
+                antenna_delta(&write("antno", &format!("{ver}{end}"))).unwrap(),
+                None
+            );
+        }
+        for bad in [
+            v(2.0, 0.0, 0.0).replace("2.0000", "abc"),
+            v(f64::NAN, 0.0, 0.0),
+            String::new(),
+        ] {
+            let e = antenna_delta(&write("antbad", &format!("{}{end}", line(&bad)))).unwrap_err();
+            assert!(!e.to_string().contains("abc"));
+            assert!(matches!(e, GnssError::Rinex { .. }));
+        }
+        assert!(antenna_delta(&write("antnoend", &line(&v(1.0, 0.0, 0.0)))).is_err());
     }
 }

@@ -13,6 +13,7 @@ Menyambung aliran GPS1_RAW menjadi UBX, mengubahnya ke RINEX dengan `convbin`, m
 - `read_pos(BufRead) -> Vec<PosEpoch>`, `summarize(&[PosEpoch]) -> PosSummary { epochs, by_quality, fix_pct, t0, t1 }`, `Quality::{Fix, Float, Sbas, Dgps, Single, Ppp}` (Q=1..6).
 - `summarize_window(&[PosEpoch], t0, t1) -> PosSummary`: seperti `summarize`, hanya epoch dengan `t0 <= t <= t1` (inklusif); dipakai untuk fix % per jalur terbang.
 - `obs_span(path) -> ObsSpan { first, last, epochs }`, `has_snr(path) -> bool`: pembaca RINEX 3 minimal.
+- `antenna_delta(path) -> Option<[E, N, H]>`: baris header `ANTENNA: DELTA H/E/N` (tiga F14.4; berkas memuat urutan H, E, N), urutan ENU sama dengan `PpkConfig::base_antenna_enu_m`. `None` bila baris tidak ada; baris rusak atau tidak hingga = `GnssError::Rinex` tanpa mengulang teksnya. RINEX 2 dan 3 sama.
 - `GnssError`: `NotFound`, `Spawn`, `Wait`, `Timeout`, `NoOutput`, `Io`, `Stream`, `Sbg`, `Rinex`, `Pos`, `BadConfig`.
 
 ## Format `.pos` yang dibaca

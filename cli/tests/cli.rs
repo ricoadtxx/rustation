@@ -279,6 +279,28 @@ fn ppk_usage_errors_exit_2() {
         with(&["--base-obs", "a", "--base-obs", "b"]),
         with(&["--bogus", "x"]),
         with(&["g"]),
+        with(&["--base-ant-h", "nan"]),
+        with(&["--base-ant-h", "1e9"]),
+        with(&["--base-ant-h", "100"]),
+        with(&["--base-ant-h", "-100"]),
+        with(&["--base-ant-h", "abc"]),
+        with(&["--base-ant-h", "2", "--base-ant-h", "3"]),
+        with(&["--base-ant-h", "2", "--base-ant-h", "header"]),
+        with(&["--base-height", "geoid"]),
+        with(&["--base-height", "orthometric"]),
+        with(&["--base-height", "ellipsoid", "--geoid-n", "5"]),
+        with(&["--geoid-n", "5"]),
+        with(&["--base-height", "orthometric", "--geoid-n", "nan"]),
+        with(&["--base-height", "orthometric", "--geoid-n", "150"]),
+        with(&[
+            "--base-height",
+            "orthometric",
+            "--geoid-n",
+            "1",
+            "--geoid-n",
+            "2",
+        ]),
+        with(&["--base-height", "ellipsoid", "--base-height", "ellipsoid"]),
     ];
     for c in cases {
         let out = run(&c);
@@ -288,6 +310,49 @@ fn ppk_usage_errors_exit_2() {
     for good in ["35", "off", "12.5"] {
         assert_eq!(run(&with(&["--snr-mask", good])).status.code(), Some(1));
     }
+    assert_eq!(
+        run(&with(&[
+            "--base-height",
+            "orthometric",
+            "--geoid-n",
+            "-30.5"
+        ]))
+        .status
+        .code(),
+        Some(1)
+    );
+    assert_eq!(
+        run(&with(&["--base-height", "ellipsoid"])).status.code(),
+        Some(1)
+    );
+    for good in ["header", "2", "-0.5", "0", "99.9"] {
+        assert_eq!(run(&with(&["--base-ant-h", good])).status.code(), Some(1));
+    }
+}
+
+#[test]
+fn ppk_header_without_antenna_line_needs_base_ant_h() {
+    let dir = flight_folder("ppk-ant");
+    let out = dir.join("out.pos");
+    fs::write(
+        dir.join("b.26o"),
+        format!(
+            "     3.04           OBSERVATION DATA    M                   RINEX VERSION / TYPE\n{:60}END OF HEADER\n",
+            ""
+        ),
+    )
+    .unwrap();
+    let res = run(&[
+        "ppk",
+        path_arg(&dir),
+        "-o",
+        path_arg(&out),
+        "--base-llh",
+        "1,2,3",
+    ]);
+    assert_eq!(res.status.code(), Some(2));
+    let (o, e) = text(&res);
+    assert!(o.is_empty() && e.contains("--base-ant-h <metres>"));
 }
 
 #[test]
