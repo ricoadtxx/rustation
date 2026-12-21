@@ -10,9 +10,12 @@ publish.workspace = true
 
 [dependencies]
 nalgebra.workspace = true
+rustation-parse = { path = "../parse" }
+rustation-time = { path = "../time" }
 
 [dev-dependencies]
 proptest.workspace = true
+rustation-testdata = { path = "../testdata" }
 
 [lints]
 workspace = true

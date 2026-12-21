@@ -73,6 +73,28 @@ D = (−cos φ cos λ, −cos φ sin λ, −sin φ)
 
 Di (0°, 0°): N = +Z, E = +Y, D = −X (tes `r_ne_columns_at_a_known_point`). Tes properti: kolom ortonormal, det +1, dan `R_ne · (0, 0, 1)_NED` sama dengan arah D.
 
+## Trajektori (sumber pose)
+
+Pose untuk georeferensi berasal dari EKF real-time di `.sbg` (`geo::trajectory`), bukan dari PPK. Satu sampel = pasangan EKF_NAV dan EKF_EULER dengan waktu perangkat identik (pada kedua penerbangan 100% berpasangan, 50 Hz).
+
+- **Waktu:** waktu perangkat di-unwrap dengan satu `DeviceClock`, lalu dipetakan ke GPST oleh `ClockModel::fit` (sama seperti `rustation info`).
+- **Filter mode:** hanya sampel dengan `solution_status & 0xF == 4` pada KEDUA pesan. Arti nilai 4 (navigasi penuh) [asumsi dari dokumentasi SBG; halaman manual belum dikutip]. Pada sample1 85213 dari 85535 pasangan diterima, pada sample2 99403 dari 99779; sisanya mode 1 sampai 2 saat start-up.
+- **Posisi:** lintang, bujur, dan tinggi ellipsoid (lihat bagian Posisi) diubah ke ECEF.
+- **Interpolasi:** posisi linear di ECEF, sikap dengan slerp (jalur terpendek, sehingga yaw 179° ke −179° melewati 180°). `R_ne` dihitung dari posisi hasil interpolasi. Tepat di waktu sampel, hasilnya sampel itu.
+- **Celah:** bila dua sampel pengapit berjarak lebih dari `MAX_GAP_NS` = 50 ms (toleransi disetujui pemilik, 2026-12-21; langkah EKF 20 ms), atau waktu di luar rentang, `pose` mengembalikan `None`.
+
+Pengukuran sekali (tes data `geo/tests/trajectory_data.rs`, bukan jaminan):
+
+| | sample1 | sample2 |
+|---|---|---|
+| Selisih kecepatan: (Δposisi ECEF / Δt, diputar ke NED di titik tengah) dikurangi rata-rata kecepatan NED EKF; median | 0,0022 m/s | 0,0021 m/s |
+| persentil ke-90 | 0,038 m/s | 0,024 m/s |
+| persentil ke-99 | 2,5 m/s | 2,2 m/s |
+| RMS, maksimum | 0,74 m/s, 25,8 m/s | 0,43 m/s, 13,4 m/s |
+| Median \|yaw − arah gerak − 180°\| pada kecepatan horizontal > 5 m/s | 2,6° | 5,8° |
+
+Median kecil membuktikan ECEF, `R_ne`, tinggi ellipsoid, dan waktu konsisten. Ekor panjang (sekitar 1% pasangan di atas 2 m/s) berasal dari lompatan posisi EKF saat koreksi GNSS, bukan dari konversi. Pada kedua penerbangan yaw EKF sama dengan arah gerak ditambah 180°: sumbu x badan (IMU) menghadap ke belakang pesawat. Itu pemasangan IMU, bukan salah tanda yaw (salah tanda akan memisah garis terbang menjadi dua kelompok). `R_nominal` di 2.4 harus memperhitungkannya.
+
 ## Frame sensor Hesai
 
 Azimut positif searah jarum jam dilihat dari atas (dari +Y menuju +X), elevasi positif ke atas. `sensor::hesai_point(r, az, el)`:

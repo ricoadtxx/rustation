@@ -3,7 +3,7 @@
 ## Tujuan
 Mengubah titik sensor menjadi koordinat peta memakai trajektori dan kalibrasi, menyesuaikan antar-strip, dan mengikat ke GCP.
 
-Langkah 2.2 (sekarang): tipe frame dan konvensi. Georeferensi, strip adjustment, CRS, dan GCP belum ada. Konvensi lengkap dan contoh numerik: [docs/frames.md](../docs/frames.md).
+Langkah 2.2: tipe frame dan konvensi. Langkah 2.3 (sekarang): trajektori EKF real-time dan interpolasinya. Georeferensi, strip adjustment, CRS, dan GCP belum ada. Konvensi lengkap dan contoh numerik: [docs/frames.md](../docs/frames.md).
 
 ## API publik
 - Frame (tipe kosong): `Sensor`, `Body` (FRD), `Ned`, `Ecef`.
@@ -16,7 +16,11 @@ Langkah 2.2 (sekarang): tipe frame dan konvensi. Georeferensi, strip adjustment,
 - `GeoError`: `NotSignedPermutation`, `Mirror`.
 - `wgs84`: `A`, `F`, `B`, `E2`; `Geodetic { lat_rad, lon_rad, h_m }` dengan `to_ecef()`; `ecef_to_geodetic(&Vec3<Ecef>) -> Geodetic`; `ellipsoid_height(alt_msl_m, undulation_m)`.
 - `sensor::hesai_point(range_m, azimuth_rad, elevation_rad) -> Vec3<Sensor>`.
-- `tolerance`: konstanta toleransi tes (roundtrip, rotasi, contoh).
+- `Sample { t: GpsTime, position: Vec3<Ecef>, attitude: Rot<Body, Ned> }`; `Pose { t, position, r_ne, r_nb }`. `Debug` keduanya, dan `Trajectory`, disamarkan (hanya waktu dan jumlah).
+- `Trajectory`: `from_samples(Vec<Sample>)` (waktu naik ketat, tidak kosong), `samples()`, `span()`, `pose(GpsTime) -> Option<Pose>` (linear ECEF + slerp; `None` di luar rentang atau bila dua sampel pengapit berjarak > `MAX_GAP_NS`; tepat di waktu sampel mengembalikan sampel itu).
+- `trajectory_from_sbg(Read) -> Result<(Trajectory, TrajectoryReport), TrajectoryError>`: satu kali baca `.sbg`, pasangan EKF_NAV/EKF_EULER mode 4. `TrajectoryReport` berisi hitungan (`nav`, `euler`, `paired`, `dropped_mode`, `unpaired`, `accepted`) dan `FitReport` jam.
+- `TrajectoryError`: `Io`, `Clock`, `NoSamples`, `NonIncreasingTime { index }`.
+- `tolerance`: `MAX_GAP_NS` (50 ms), plus konstanta toleransi tes (roundtrip, rotasi, sikap, contoh).
 
 ## Invariant
 - f64 dan satuan SI (radian, meter) di dalam kode. Derajat hanya di batas I/O.
@@ -26,7 +30,8 @@ Langkah 2.2 (sekarang): tipe frame dan konvensi. Georeferensi, strip adjustment,
 - `ecef_to_geodetic` roundtrip ≤ 1e-6 m di seluruh dunia, termasuk kutub; sumbu kutub tidak menghasilkan NaN.
 - Toleransi numerik terpusat di `tolerance`.
 - Urutan reduksi paralel ditetapkan sehingga hasil deterministik.
-- Tidak bergantung pada `rustation-parse`; `hesai_point` menerima f64.
+- Bergantung pada `rustation-parse` dan `rustation-time` hanya untuk membaca EKF dan jam di `trajectory`; `hesai_point` menerima f64.
+- Posisi penerbangan tidak pernah dicetak: `Debug` tipe trajektori disamarkan, tes data hanya mencetak hitungan dan statistik selisih.
 
 ## Non-goals
 - Klasifikasi ground (v0.4+).
