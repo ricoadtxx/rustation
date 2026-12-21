@@ -5,7 +5,11 @@ mod axis_map;
 mod frame;
 pub mod sensor;
 pub mod tolerance;
+mod trajectory;
 pub mod wgs84;
 
 pub use axis_map::{AxisMap, GeoError};
 pub use frame::{Body, Ecef, Ned, Rot, Sensor, Vec3};
+pub use trajectory::{
+    Pose, Sample, Trajectory, TrajectoryError, TrajectoryReport, trajectory_from_sbg,
+};

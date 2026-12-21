@@ -109,6 +109,23 @@ impl<A, B> Rot<A, B> {
         Rot::from_unit_quaternion(self.0.inverse())
     }
 
+    /// Spherical interpolation along the shortest arc, `t` in `[0, 1]`.
+    pub(crate) fn slerp(&self, other: &Self, t: f64) -> Self {
+        // shortcut: try_slerp fails only for rotations 180 degrees apart, where the path is undefined;
+        // impossible between 50 Hz EKF samples. Handle it properly if slerp is used on sparse attitudes.
+        match self.0.try_slerp(&other.0, t, f64::EPSILON) {
+            Some(q) => Self::from_unit_quaternion(q),
+            None if t < 0.5 => *self,
+            None => *other,
+        }
+    }
+
+    /// Smallest rotation angle between two rotations, radians.
+    #[cfg(test)]
+    pub(crate) fn angle_to(&self, other: &Self) -> f64 {
+        self.0.angle_to(&other.0)
+    }
+
     /// The 3x3 rotation matrix, `v_to = M * v_from`.
     pub fn matrix(&self) -> Matrix3<f64> {
         self.0.to_rotation_matrix().into_inner()

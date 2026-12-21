@@ -1,4 +1,13 @@
-//! Central numeric tolerances of the `geo` tests (AGENTS.md §6). Changing a value needs owner approval (AGENTS.md §14).
+//! Central numeric tolerances of `geo` (AGENTS.md §6). Changing a value needs owner approval (AGENTS.md §14).
+
+/// Largest gap between two trajectory samples that is still interpolated, nanoseconds. The EKF
+/// runs at 50 Hz (20 ms steps); 50 ms bridges one or two lost samples, and a longer gap means the
+/// pose is a guess, so `Trajectory::pose` returns `None`. Owner-approved 2026-12-21.
+pub const MAX_GAP_NS: i64 = 50_000_000;
+
+/// Largest allowed angle difference between two attitudes in tests, radians (`angle_to` uses
+/// `atan2`, so it stays accurate near 0; slerp and quaternion normalisation give about 1e-16).
+pub const ATTITUDE_RAD: f64 = 1e-9;
 
 /// Largest allowed ECEF distance after a geodetic <-> ECEF roundtrip, metres.
 pub const ROUNDTRIP_M: f64 = 1e-6;
@@ -6,7 +15,7 @@ pub const ROUNDTRIP_M: f64 = 1e-6;
 /// Largest allowed latitude/longitude difference after a roundtrip, radians (about 6e-6 m on the ground).
 pub const ROUNDTRIP_ANGLE_RAD: f64 = 1e-12;
 
-/// Largest allowed longitude difference after a roundtrip, radians: tan2(y, x) loses relative
+/// Largest allowed longitude difference after a roundtrip, radians: `atan2(y, x)` loses relative
 /// precision when x and y are both small (near the poles), so ten times the latitude bound.
 pub const ROUNDTRIP_LON_RAD: f64 = 1e-11;
 
