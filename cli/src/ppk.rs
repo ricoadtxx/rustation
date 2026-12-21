@@ -1,0 +1,259 @@
+//! `rustation ppk`: flight folder to a PPK solution (`.pos`) and fix % per survey line. Only wires
+//! the core crates together (gnss, geo); the math lives there.
+//!
+//! Sensitive data: the base position (`--base-llh`), `.pos` coordinates, and trajectory positions
+//! are never printed, not even in usage errors. The summary holds counts and percentages only.
+//! The intermediate folder `<out_stem>_ppk/` holds the base position (in `solution.pos.conf`): treat
+//! it like the flight data.
+
+use std::fs::{self, File};
+use std::io::{BufReader, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use rustation_geo::{survey_lines, trajectory_from_sbg};
+use rustation_gnss::{
+    BasePosition, PpkConfig, Quality, Rtklib, convbin, extract_ubx, read_pos, rnx2rtkp, summarize,
+    summarize_window,
+};
+
+use crate::CliError;
+use crate::info::{fail, find_one, open, usage};
+use crate::process::parse_f64;
+
+/// Limit for each RTKLIB tool. A 30-minute flight runs in about 30 s; 10 minutes leaves room for
+/// slow disks.
+const TOOL_TIMEOUT: Duration = Duration::from_secs(600);
+const NS_PER_S: f64 = 1e9;
+/// SNR mask bounds, dB-Hz (exclusive).
+const SNR_MAX_DBHZ: f64 = 100.0;
+
+struct Args<'a> {
+    flight: &'a Path,
+    out: &'a Path,
+    base: BasePosition,
+    base_obs: Option<&'a Path>,
+    snr: Option<Option<f64>>,
+}
+
+/// `lat,lon,h` in degrees, degrees, metres. The error never repeats the value.
+fn parse_base_llh(s: &str) -> Result<BasePosition, CliError> {
+    let bad = || {
+        usage(
+            "--base-llh is malformed: expected <lat,lon,h_ellipsoid> (degrees, degrees, metres), lat within 90 and lon within 180",
+        )
+    };
+    let parts: Vec<f64> = s
+        .split(',')
+        .map(|p| p.trim().parse::<f64>().ok().filter(|v| v.is_finite()))
+        .collect::<Option<_>>()
+        .ok_or_else(bad)?;
+    match parts[..] {
+        [lat, lon, h] if lat.abs() <= 90.0 && lon.abs() <= 180.0 => Ok(BasePosition::Llh {
+            lat_rad: lat.to_radians(),
+            lon_rad: lon.to_radians(),
+            h_ellipsoid_m: h,
+        }),
+        _ => Err(bad()),
+    }
+}
+
+fn parse_snr(s: &str) -> Result<Option<f64>, CliError> {
+    if s == "off" {
+        return Ok(None);
+    }
+    let v = parse_f64(s, "--snr-mask")?;
+    if v <= 0.0 || v >= SNR_MAX_DBHZ {
+        return Err(usage("--snr-mask must be above 0 and below 100, or off"));
+    }
+    Ok(Some(v))
+}
+
+/// Option name safe to echo: text after `=` is cut, and a token that looks like a number (e.g. a
+/// stray `-7.5,110,1`) is not repeated, since it may be the base position.
+fn shown(a: &str) -> &str {
+    let name = a.split(['=', ':']).next().unwrap_or_default();
+    if name
+        .trim_start_matches('-')
+        .starts_with(|c: char| c.is_ascii_digit() || c == '.')
+    {
+        "a value"
+    } else {
+        name
+    }
+}
+
+fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
+    let (mut flight, mut out, mut base, mut base_obs, mut snr) = (None, None, None, None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if !a.starts_with('-') {
+            if flight.replace(Path::new(a)).is_some() {
+                return Err(usage("ppk takes one flight folder"));
+            }
+            continue;
+        }
+        let v = it
+            .next()
+            .filter(|v| !v.starts_with("--"))
+            .ok_or_else(|| usage(format!("{} needs a value", shown(a))))?;
+        let taken = match a.as_str() {
+            "-o" => out.replace(Path::new(v)).is_some(),
+            "--base-llh" => base.replace(parse_base_llh(v)?).is_some(),
+            "--base-obs" => base_obs.replace(Path::new(v)).is_some(),
+            "--snr-mask" => snr.replace(parse_snr(v)?).is_some(),
+            _ => return Err(usage(format!("unknown option: {}", shown(a)))),
+        };
+        if taken {
+            return Err(usage(format!("{} given twice", shown(a))));
+        }
+    }
+    let flight = flight.ok_or_else(|| usage("ppk needs a flight folder"))?;
+    let out = out.ok_or_else(|| usage("ppk needs -o <out.pos>"))?;
+    let base = base.ok_or_else(|| usage("ppk needs --base-llh <lat,lon,h_ellipsoid>"))?;
+    if !out
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("pos"))
+    {
+        return Err(usage("output extension must be .pos"));
+    }
+    Ok(Args {
+        flight,
+        out,
+        base,
+        base_obs,
+        snr,
+    })
+}
+
+/// The single RINEX observation file of a folder: extension `.yyo` (e.g. `.26o`) or `.obs`.
+fn find_base_obs(dir: &Path) -> Result<PathBuf, CliError> {
+    let entries = fs::read_dir(dir).map_err(|e| fail(format!("cannot list flight folder: {e}")))?;
+    let mut found = None;
+    for entry in entries {
+        let path = entry
+            .map_err(|e| fail(format!("cannot list flight folder: {e}")))?
+            .path();
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        // `.yyo`: two-digit year then `o`
+        let b = ext.as_bytes();
+        let rinex =
+            ext == "obs" || (b.len() == 3 && b[..2].iter().all(u8::is_ascii_digit) && b[2] == b'o');
+        if rinex && path.is_file() && found.replace(path).is_some() {
+            return Err(fail(
+                "more than one RINEX observation file in the flight folder: pick one with --base-obs",
+            ));
+        }
+    }
+    found.ok_or_else(|| {
+        fail("no RINEX observation file (*.yyo or *.obs) in the flight folder: give --base-obs")
+    })
+}
+
+/// `<out_dir>/<out_stem>_ppk`
+fn work_dir(out: &Path) -> Result<PathBuf, CliError> {
+    let stem = out
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| usage("output file name must be valid Unicode"))?;
+    Ok(out.with_file_name(format!("{stem}_ppk")))
+}
+
+fn pct(n: usize, of: usize) -> f64 {
+    if of == 0 {
+        0.0
+    } else {
+        100.0 * n as f64 / of as f64
+    }
+}
+
+pub fn run(args: &[String]) -> Result<(), CliError> {
+    let a = parse_args(args)?;
+    let start = Instant::now();
+
+    let sbg = find_one(a.flight, "sbg", "flight folder")?
+        .ok_or_else(|| fail("no *.sbg file in the flight folder"))?;
+    let base_obs = match a.base_obs {
+        Some(p) => p.to_path_buf(),
+        None => find_base_obs(a.flight)?,
+    };
+    let rtklib = Rtklib::locate().map_err(|_| {
+        fail("RTKLIB-EX not found: set RUSTATION_RTKLIB or put it in rtklib/ beside rustation")
+    })?;
+    let work = work_dir(a.out)?;
+    fs::create_dir_all(&work).map_err(|e| fail(format!("cannot create the work folder: {e}")))?;
+
+    let ubx = work.join("rover.ubx");
+    let ubx_file =
+        File::create(&ubx).map_err(|e| fail(format!("cannot create the rover.ubx file: {e}")))?;
+    extract_ubx(BufReader::new(open(&sbg, "sbg")?), BufWriter::new(ubx_file))
+        .map_err(|e| fail(e.to_string()))?;
+    let rinex = convbin(&rtklib, &ubx, &work, TOOL_TIMEOUT).map_err(|e| fail(e.to_string()))?;
+
+    let mut config = PpkConfig {
+        base: a.base,
+        ..PpkConfig::default()
+    };
+    if let Some(snr) = a.snr {
+        config.snr_mask_l1_dbhz = snr;
+    }
+    // rnx2rtkp writes the .conf and the _events.pos beside its output: solve inside the work
+    // folder, then copy the solution to the requested path.
+    let solution = work.join("solution.pos");
+    rnx2rtkp(
+        &rtklib,
+        &config,
+        &rinex.obs,
+        &base_obs,
+        std::slice::from_ref(&rinex.nav),
+        &solution,
+        TOOL_TIMEOUT,
+    )
+    .map_err(|e| fail(e.to_string()))?;
+    fs::copy(&solution, a.out).map_err(|e| fail(format!("cannot write the output file: {e}")))?;
+    let epochs =
+        read_pos(BufReader::new(open(&solution, "pos")?)).map_err(|e| fail(e.to_string()))?;
+
+    let (traj, _) = trajectory_from_sbg(BufReader::new(open(&sbg, "sbg")?))
+        .map_err(|e| fail(format!("sbg: {e}")))?;
+    let lines = survey_lines(&traj);
+    let (traj_t0, _) = traj.span();
+
+    let all = summarize(&epochs);
+    let count = |q| all.by_quality.get(&q).copied().unwrap_or(0);
+    let mut out = format!(
+        "epochs: {}\nfix_pct: {:.2}\nfloat_pct: {:.2}\nsingle_pct: {:.2}\nlines: {}\n",
+        all.epochs,
+        all.fix_pct,
+        pct(count(Quality::Float), all.epochs),
+        pct(count(Quality::Single), all.epochs),
+        lines.len()
+    );
+    let (mut in_lines, mut fixed_in_lines) = (0usize, 0usize);
+    for (k, l) in lines.iter().enumerate() {
+        let s = summarize_window(&epochs, l.t0, l.t1);
+        in_lines += s.epochs;
+        fixed_in_lines += s.by_quality.get(&Quality::Fix).copied().unwrap_or(0);
+        out.push_str(&format!(
+            "line {}: start_s {:.1} duration_s {:.1} epochs {} fix_pct {:.2}\n",
+            k + 1,
+            (l.t0.as_ns() - traj_t0.as_ns()) as f64 / NS_PER_S,
+            (l.t1.as_ns() - l.t0.as_ns()) as f64 / NS_PER_S,
+            s.epochs,
+            s.fix_pct
+        ));
+    }
+    out.push_str(&format!(
+        "lines_fix_pct: {:.2}\nseconds: {:.1}\n",
+        pct(fixed_in_lines, in_lines),
+        start.elapsed().as_secs_f64()
+    ));
+    std::io::stdout()
+        .write_all(out.as_bytes())
+        .map_err(|e| fail(format!("cannot write output: {e}")))
+}

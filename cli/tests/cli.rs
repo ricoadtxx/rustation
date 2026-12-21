@@ -243,6 +243,136 @@ fn help_lists_process() {
 }
 
 #[test]
+fn help_lists_ppk() {
+    let out = rustation("--help");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("rustation ppk"));
+}
+
+#[test]
+fn ppk_usage_errors_exit_2() {
+    let ok = ["ppk", "f", "-o", "out.pos", "--base-llh", "1,2,3"];
+    // the baseline is accepted by the parser (it then fails on the missing folder, exit 1)
+    assert_eq!(run(&ok).status.code(), Some(1));
+    let with = |extra: &[&'static str]| -> Vec<&'static str> {
+        let mut v = vec!["ppk", "f", "-o", "out.pos", "--base-llh", "1,2,3"];
+        v.extend(extra);
+        v
+    };
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["ppk", "f", "--base-llh", "1,2,3"],
+        vec!["ppk", "f", "-o", "out.pos"],
+        vec!["ppk", "f", "-o", "out.pos", "--base-llh", "1,2"],
+        vec!["ppk", "f", "-o", "out.pos", "--base-llh", "a,b,c"],
+        vec!["ppk", "f", "-o", "out.pos", "--base-llh", "91,0,0"],
+        vec!["ppk", "f", "-o", "out.pos", "--base-llh", "0,181,0"],
+        vec!["ppk", "f", "-o", "out.pos", "--base-llh", "1,2,3,4"],
+        vec!["ppk", "f", "-o", "out.pos", "--base-llh", "1,2,nan"],
+        vec!["ppk", "f", "-o", "out.txt", "--base-llh", "1,2,3"],
+        vec!["ppk", "-o", "out.pos", "--base-llh", "1,2,3"],
+        with(&["--snr-mask", "-5"]),
+        with(&["--snr-mask", "abc"]),
+        with(&["--snr-mask", "150"]),
+        with(&["--snr-mask", "0"]),
+        with(&["--snr-mask", "35", "--snr-mask", "40"]),
+        with(&["-o", "b.pos"]),
+        with(&["--base-llh", "4,5,6"]),
+        with(&["--base-obs", "a", "--base-obs", "b"]),
+        with(&["--bogus", "x"]),
+        with(&["g"]),
+    ];
+    for c in cases {
+        let out = run(&c);
+        assert_eq!(out.status.code(), Some(2), "args {c:?}");
+        assert!(out.stdout.is_empty());
+    }
+    for good in ["35", "off", "12.5"] {
+        assert_eq!(run(&with(&["--snr-mask", good])).status.code(), Some(1));
+    }
+}
+
+#[test]
+fn ppk_malformed_base_llh_does_not_echo_the_value() {
+    for v in [
+        "12.3456789,xx,1",
+        "12.3456789,2",
+        "99.3456789,0,0",
+        "1,2.3456789,3,4",
+    ] {
+        let out = run(&["ppk", "f", "-o", "out.pos", "--base-llh", v]);
+        assert_eq!(out.status.code(), Some(2));
+        let (o, e) = text(&out);
+        assert!(e.contains("--base-llh is malformed"));
+        assert!(!o.contains("3456789") && !e.contains("3456789"));
+    }
+}
+
+#[test]
+fn ppk_misspelled_base_option_does_not_echo_the_value() {
+    for args in [
+        vec!["ppk", "f", "-o", "out.pos", "--base-llh=-7.3456789,110,1"],
+        vec!["ppk", "f", "-o", "out.pos", "-7.3456789,110,1"],
+        vec!["ppk", "f", "-o", "out.pos", "-7.3456789,110,1", "x"],
+    ] {
+        let out = run(&args);
+        assert_eq!(out.status.code(), Some(2));
+        let (o, e) = text(&out);
+        assert!(!o.contains("3456789") && !e.contains("3456789"));
+    }
+}
+
+#[test]
+fn ppk_empty_folder_fails_with_nothing_on_stdout() {
+    let dir = scratch("ppk-empty");
+    let out = dir.join("out.pos");
+    let res = run(&[
+        "ppk",
+        path_arg(&dir),
+        "-o",
+        path_arg(&out),
+        "--base-llh",
+        "12.3456789,2,3",
+    ]);
+    assert_eq!(res.status.code(), Some(1));
+    let (o, e) = text(&res);
+    assert!(o.is_empty() && e.contains("no *.sbg"));
+    assert!(!e.contains("3456789"));
+    assert!(!dir.join("out_ppk").exists());
+}
+
+#[test]
+fn ppk_two_rinex_files_fail_and_base_obs_is_found_case_insensitively() {
+    let dir = flight_folder("ppk-obs");
+    let out = dir.join("out.pos");
+    let args = |extra: &[&'static str]| -> Vec<String> {
+        let mut v: Vec<String> = [
+            "ppk",
+            path_arg(&dir),
+            "-o",
+            path_arg(&out),
+            "--base-llh",
+            "1,2,3",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        v.extend(extra.iter().map(|s| s.to_string()));
+        v
+    };
+    let go = |a: &[String]| {
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        run(&a)
+    };
+    let res = go(&args(&[]));
+    assert!(text(&res).1.contains("no RINEX observation file"));
+    fs::write(dir.join("b.26O"), "x").unwrap();
+    fs::write(dir.join("c.obs"), "x").unwrap();
+    let res = go(&args(&[]));
+    assert_eq!(res.status.code(), Some(1));
+    assert!(text(&res).1.contains("more than one RINEX"));
+    assert!(text(&res).0.is_empty());
+}
+
+#[test]
 fn info_missing_or_corrupt_file_exits_1() {
     let dir = scratch("corrupt");
     let missing = dir.join("missing.sbg");

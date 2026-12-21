@@ -65,7 +65,7 @@ fn parse_zone(s: &str) -> Result<Utm, CliError> {
     Utm::new(zone, south).map_err(|_| bad())
 }
 
-fn parse_f64(s: &str, name: &str) -> Result<f64, CliError> {
+pub(crate) fn parse_f64(s: &str, name: &str) -> Result<f64, CliError> {
     s.parse::<f64>()
         .ok()
         .filter(|v| v.is_finite())

@@ -53,7 +53,7 @@ Keputusan pemilik untuk 2.1: waktu GPS = Adjusted Standard GPS Time, skala koord
 | Sub-langkah | Isi | Status |
 |---|---|---|
 | 3a | Library `gnss`: UBX, `convbin`, konfigurasi bertipe, `rnx2rtkp` dengan sukses dinilai dari keluaran, parser `.pos`; RTKLIB-EX diunduh dan dicek hash di CI Windows | selesai 2026-12-22 ([gnss/SPEC.md](../../gnss/SPEC.md)); fix 99,53% / 97,24% |
-| 3b | `rustation ppk` (posisi base diisi pengguna) dan fix % per jalur survei | belum |
+| 3b | `rustation ppk` (posisi base diisi pengguna) dan fix % per jalur survei | selesai 2026-12-22 ([cli/SPEC.md](../../cli/SPEC.md), `geo::survey_lines`); fix di jalur 99,93% / 98,51% |
 
 ### Langkah 4: Trajektori sendiri (SBET)
 - Putuskan bagian B ADR-004 (desain filter) berdasarkan prototipe filter, lalu INS + smoother RTS, penulis SBET dan smrmsg, laporan.

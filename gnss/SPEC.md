@@ -11,6 +11,7 @@ Menyambung aliran GPS1_RAW menjadi UBX, mengubahnya ke RINEX dengan `convbin`, m
 - `PpkConfig` (+ `Default`), `BasePosition::{Llh { lat_rad, lon_rad, h_ellipsoid_m }, RinexHeader}`, `PpkConfig::to_conf() -> Result<String>` (nilai di luar jangkauan = `BadConfig`).
 - `rnx2rtkp(&Rtklib, &PpkConfig, rover_obs, base_obs, navs, out_pos, timeout) -> PosSummary`: menulis `<out_pos>.conf`, menjalankan `rnx2rtkp -k conf -o out_pos rover base navs...`. Berhasil hanya bila `.pos` terbaca, punya epoch, dan rentang waktunya di dalam rentang obs rover (toleransi `tolerance::POS_SPAN_NS`).
 - `read_pos(BufRead) -> Vec<PosEpoch>`, `summarize(&[PosEpoch]) -> PosSummary { epochs, by_quality, fix_pct, t0, t1 }`, `Quality::{Fix, Float, Sbas, Dgps, Single, Ppp}` (Q=1..6).
+- `summarize_window(&[PosEpoch], t0, t1) -> PosSummary`: seperti `summarize`, hanya epoch dengan `t0 <= t <= t1` (inklusif); dipakai untuk fix % per jalur terbang.
 - `obs_span(path) -> ObsSpan { first, last, epochs }`, `has_snr(path) -> bool`: pembaca RINEX 3 minimal.
 - `GnssError`: `NotFound`, `Spawn`, `Wait`, `Timeout`, `NoOutput`, `Io`, `Stream`, `Sbg`, `Rinex`, `Pos`, `BadConfig`.
 

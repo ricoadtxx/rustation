@@ -104,3 +104,17 @@ Rantai yang sama kini berjalan dari kode (`gnss/tests/ppk_data.rs`): `extract_ub
 - `rnx2rtkp` membulatkan waktu epoch ke 0,1 s (RINEX x,393 s muncul sebagai x,400 s di `.pos`). Karena itu pengecekan rentang memakai toleransi `POS_SPAN_NS` = 100 ms.
 - `rnx2rtkp` keluar dengan kode 0 walau gagal fatal (mis. "no position in rinex header"), dan `.pos` tidak ditulis. Tes `gnss/tests/rtklib_bin.rs` membuktikannya pada berkas sintetis.
 - Di Windows, `rnx2rtkp` salah membaca jalur yang mencampur `\` dan `/`. Jalur dinormalkan sebelum dipanggil.
+
+## Fix % per jalur survei (langkah 3b, 2026-12-22)
+
+`rustation ppk` dengan `--base-llh` dari header RINEX base. Jalur survei diambil dari trajektori EKF (`geo::survey_lines`): kecepatan horizontal ≥ 3 m/s, heading dalam ±10° dari arah rata-rata, durasi ≥ 20 s.
+
+| | Jalur | Fix seluruh epoch | Fix di jalur |
+|---|---|---|---|
+| sample1 | 19 | 99,53% | 99,93% |
+| sample2 | 34 | 97,24% | 98,51% |
+
+- sample1: semua jalur 100% kecuali satu (98,63%).
+- sample2: semua jalur 100% kecuali jalur 6 (22,6 s, 65,22%) dan jalur 7 (75,4 s, 77,33%). Hampir semua epoch float penerbangan ini ada di dua jalur itu.
+- Jumlah jalur belum dicocokkan dengan rencana terbang (menunggu pemilik).
+- Prototipe melaporkan 100% di jalur survei untuk penerbangan hutan. Angka 98,51% di sini belum bisa dibandingkan langsung, karena definisi jalur dan pengaturannya berbeda. Kebenaran fix tetap menunggu SBET CloudStation.
