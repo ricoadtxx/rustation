@@ -36,6 +36,12 @@ Fakta utama:
 3. **FFI ditinjau ulang** hanya bila tightly coupled (v0.3) butuh data internal RTKLIB.
 4. Pengaturan PPK awal diambil dari prototipe dan wajib diukur ulang pada sample1 dan sample2. Setiap perubahan pengaturan yang tervalidasi butuh persetujuan pemilik (AGENTS.md §14).
 
+## Lokasi biner dan CI
+
+- `Rtklib::locate()` membaca folder dari env `RUSTATION_RTKLIB`; bila tidak diset, folder `rtklib/` di samping executable. Folder harus memuat `convbin` dan `rnx2rtkp` (akhiran `.exe` di Windows). Env yang diset tetapi salah adalah galat, tanpa cadangan.
+- CI Windows mengunduh `RTKLIB_EX_2.5.1.zip` dari rilis `v2.5.1`, memeriksa SHA-256 (`0b20c940...b496f5`), mengekstrak dua exe ke folder sementara, lalu mengisi `RUSTATION_RTKLIB` dan `RUSTATION_REQUIRE_RTKLIB=1`. Tes yang butuh RTKLIB dilewati bila biner tak ada, kecuali `RUSTATION_REQUIRE_RTKLIB=1`. OS lain tidak mengunduh (biner hanya untuk Windows).
+- Catatan dari pemakaian nyata: `rnx2rtkp` membulatkan waktu epoch ke 0,1 s (RINEX x.393 s menjadi `.pos` x.400 s), dan salah membaca path campuran `\` dan `/` di Windows, jadi crate `gnss` menormalkan pemisah path sebelum memanggil tool.
+
 ## Konsekuensi
 
 - Rilis Windows membawa `convbin.exe`, `rnx2rtkp.exe`, dan notice lisensi BSD-2 (ADR-008).

@@ -9,6 +9,11 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+rustation-parse = { path = "../parse" }
+rustation-time = { path = "../time" }
+
+[dev-dependencies]
+rustation-testdata = { path = "../testdata" }
 
 [lints]
 workspace = true

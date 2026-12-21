@@ -650,6 +650,11 @@ dependencies = [
 [[package]]
 name = "rustation-gnss"
 version = "0.1.0-dev"
+dependencies = [
+ "rustation-parse",
+ "rustation-testdata",
+ "rustation-time",
+]
 
 [[package]]
 name = "rustation-gui"
