@@ -33,8 +33,18 @@ Urutan mengikuti ROADMAP.md. Setiap langkah diukur terhadap baseline langkah seb
 6. `rustation info` untuk setiap format. Selesai 2026-12-20: `rustation info <berkas|folder> [--overrides <yaml>]` ([cli/SPEC.md](../../cli/SPEC.md)); ringkasan di `rustation_parse::summary`.
 
 ### Langkah 2: Irisan end-to-end pertama
-- Georeferensi dengan trajektori EKF real-time, `lasio` (PDRF 6/LAZ). Uji ADR-003 (CRS, determinisme, streaming).
-- `validate`: perbandingan cloud-to-cloud dengan LAS CloudStation sebagai baseline.
+Terlalu besar untuk satu PR, dan sebagian terblokir: belum ada LAS CloudStation di `data/` untuk baseline, serta rotasi sensor ke body (`R_bs`) dan CRS belum diputuskan. Dipecah:
+
+| Sub-langkah | Isi | Status |
+|---|---|---|
+| 2.1 | `lasio`: penulis LAS 1.4 PDRF 6/7 dan LAZ streaming; uji risiko ADR-003 (header, determinisme, memori) | selesai 2026-12-21 ([lasio/SPEC.md](../../lasio/SPEC.md)); cek Global Mapper dan CloudStation oleh pemilik menunggu |
+| 2.2 | Dokumen konvensi frame di `docs/` dan tipe `geo` | belum |
+| 2.3 | Interpolasi trajektori EKF real-time (`ins`/`geo`) | belum |
+| 2.4 | Georeferensi dan `R_bs` (+ ADR CRS) | belum |
+| 2.5 | `rustation process` (parse, georeferensi, `lasio`) | belum |
+| 2.6 | `validate`: perbandingan cloud-to-cloud dengan LAS CloudStation sebagai baseline | menunggu LAS CloudStation |
+
+Keputusan pemilik untuk 2.1: waktu GPS = Adjusted Standard GPS Time, skala koordinat 0,001 m, alat pihak ketiga = Global Mapper (dicek manual, bukan di CI).
 
 ### Langkah 3: GNSS dan PPK
 - `gnss`: GPS1_RAW → UBX → RINEX (`convbin`), konfigurasi `rnx2rtkp` bertipe, SNR mask per frekuensi, parser `.pos`, ringkasan fix %.
