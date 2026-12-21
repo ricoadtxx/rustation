@@ -171,6 +171,78 @@ fn info_usage_errors_exit_2() {
 }
 
 #[test]
+fn process_usage_errors_exit_2() {
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["process", "d"],
+        vec!["process", "-o", "o.laz"],
+        vec!["process", "d", "-o", "o.laz", "--zone", "61S"],
+        vec!["process", "d", "-o", "o.laz", "--zone", "48X"],
+        vec!["process", "d", "-o", "o.laz", "--zone", "0N"],
+        vec!["process", "d", "-o", "o.laz", "--zone", "N"],
+        vec!["process", "d", "-o", "--zone", "48S"],
+        vec!["process", "d", "-o", "o.laz", "--from", "5", "--to", "2"],
+        vec!["process", "d", "-o", "o.laz", "--from", "-1"],
+        vec!["process", "d", "-o", "o.laz", "--to", "nan"],
+        vec!["process", "d", "-o", "o.laz", "--scan-angle", "-1"],
+        vec!["process", "d", "-o", "o.laz", "--scan-angle", "0"],
+        vec!["process", "d", "-o", "o.laz", "--scan-angle", "abc"],
+        vec!["process", "d", "-o", "o.laz", "--scan-angle", "200"],
+        vec!["process", "d", "-o", "o.laz", "-o", "p.laz"],
+        vec!["process", "d", "-o", "o.laz", "--bogus", "1"],
+        vec!["process", "d", "-o", "o.laz", "--zone"],
+        vec!["process", "d", "e", "-o", "o.laz"],
+        vec!["process", "d", "-o", "o.txt"],
+        vec!["process", "d", "-o", "o"],
+    ];
+    for args in cases {
+        let out = run(&args);
+        assert_eq!(out.status.code(), Some(2), "args {args:?}");
+        assert!(out.stdout.is_empty());
+        assert!(text(&out).1.contains("usage:"));
+    }
+}
+
+#[test]
+fn process_valid_zones_and_options_pass_parsing() {
+    // An empty folder fails with exit 1 (no .sbg) only after every option parsed.
+    let dir = scratch("process-empty");
+    let o = dir.join("o.LAZ");
+    let out = run(&[
+        "process",
+        path_arg(&dir),
+        "-o",
+        path_arg(&o),
+        "--zone",
+        "48S",
+        "--scan-angle",
+        "45.5",
+        "--from",
+        "0",
+        "--to",
+        "10",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(text(&out).1.starts_with("error:"));
+    assert!(!o.exists());
+    let out = run(&[
+        "process",
+        path_arg(&dir),
+        "-o",
+        path_arg(&o),
+        "--zone",
+        "7n",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn help_lists_process() {
+    let out = rustation("--help");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("rustation process"));
+}
+
+#[test]
 fn info_missing_or_corrupt_file_exits_1() {
     let dir = scratch("corrupt");
     let missing = dir.join("missing.sbg");

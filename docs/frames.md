@@ -138,6 +138,27 @@ p_e = r_e + R_ne · R_nb · (R_bs · p_s + l_b)
 
 `p_s` titik di frame sensor, `l_b` lever arm di badan, `R_nb` dari EKF_EULER, `r_e` posisi antena/IMU dalam ECEF (dari geodetik EKF_NAV dengan tinggi ellipsoid), `R_ne` di lintang-bujur yang sama. Setiap faktor sudah bertipe sehingga urutan salah tidak dapat dikompilasi.
 
+## Scan angle
+
+Field scan angle LAS diisi dengan sudut lintang-lintasan (cross-track) arah sinar di frame body. Status: keputusan pemilik 2026-12-22. Sensor berputar 360°, jadi tidak ada sudut scan alami; definisi ini dipilih supaya bisa dipakai menyaring sudut pandang (`rustation process --scan-angle <deg>`, nanti juga di GUI).
+
+```
+d_b = R_bs · p_s(r = 1)          (arah saja: tanpa lever arm, tanpa pose)
+scan_angle = atan2(d_b.y, d_b.z)  (radian, rentang [−π, π])
+```
+
+- 0 = lurus ke bawah body (sumbu z FRD).
+- Positif = ke kanan body (+y), negatif = ke kiri.
+- Tidak bergantung pada roll pesawat: sudut diukur terhadap body, bukan terhadap vertikal lokal.
+
+Contoh numerik (tes di `geo/src/georef.rs`):
+
+| Arah sinar di body | Scan angle |
+|---|---|
+| (0, 0, 1) bawah | 0 |
+| (0, 1, 0) kanan | +90° |
+| (0, −1, 0) kiri | −90° |
+
 ## CRS peta
 
 Keluaran LAS memakai WGS 84 / UTM, yaitu EPSG:326zz (utara) atau 327zz (selatan) ([ADR-011](adr/ADR-011-crs.md)). Rumus dan hasil uji ada di [crs-utm.md](research/crs-utm.md).

@@ -1,11 +1,12 @@
 //! `rustation` command line. See `SPEC.md`.
 
 mod info;
+mod process;
 
 use std::process::ExitCode;
 
 // shortcut: plain English literals until the UI-language ADR (AGENTS.md §4) picks a text mechanism.
-const USAGE: &str = "usage: rustation [--version | --help]\n       rustation info <file|folder> [--overrides <yaml>]";
+const USAGE: &str = "usage: rustation [--version | --help]\n       rustation info <file|folder> [--overrides <yaml>]\n       rustation process <flight_dir> -o <out.laz|out.las> [--calib <lidar_dir>] [--zone <1..60><N|S>]\n                         [--overrides <yaml>] [--scan-angle <deg>] [--from <s> --to <s>]";
 
 /// Why a command failed; decides the exit code.
 pub enum CliError {
@@ -35,6 +36,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some("info") => info::run(&args[1..]),
+        Some("process") => process::run(&args[1..]),
         Some(other) => Err(CliError::Usage(format!("unknown argument: {other}"))),
     };
     match result {

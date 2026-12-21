@@ -90,6 +90,22 @@ impl<'a> Georeferencer<'a> {
             mount,
         ))
     }
+
+    /// Cross-track scan angle of a return, radians (body FRD: 0 straight down, positive towards
+    /// body +y, range [-pi, pi]). Direction only: no lever arm, no pose. `None` for a channel
+    /// outside 1..=32.
+    pub fn scan_angle_rad(&self, r: &LidarReturn) -> Option<f64> {
+        let mount = self.mounts.get(usize::from(r.channel).checked_sub(1)?)?;
+        Some(scan_angle(
+            mount.r_bs * hesai_point(1.0, r.azimuth_rad, r.elevation_rad),
+        ))
+    }
+}
+
+/// Cross-track angle of a body-frame direction: 0 straight down (body z), positive towards body +y
+/// (right), in [-pi, pi].
+fn scan_angle(d: Vec3<Body>) -> f64 {
+    d.y().atan2(d.z())
 }
 
 /// Local tangent frame at an origin pose, for QC. Not a CRS.
@@ -204,6 +220,80 @@ mod tests {
         // 10 m up in ECEF terms is -10 m down
         let up = pose.position + pose.r_ne * Vec3::new(0.0, 0.0, -10.0);
         assert!((l.to_ned(up).z() + 10.0).abs() < ROUNDTRIP_M);
+    }
+
+    fn yaml_identity_mount() -> String {
+        let mut s = "calibration:\n  selected: mounting-parameters\n  mounting-parameters:\n    \
+                     boresights: [0.0, 0.0, 0.0]\n    lever-arms: [0.0, 0.0, 0.0]\n  \
+                     mounting-parameters-per-beam:\n"
+            .to_string();
+        for k in 0..32 {
+            s.push_str(&format!(
+                "    {k}:\n      boresights: [0.0, 0.0, 0.0]\n      lever-arms: [0.0, 0.0, 0.0]\n"
+            ));
+        }
+        s
+    }
+
+    fn ret(channel: u8, azimuth_rad: f64, elevation_rad: f64) -> LidarReturn {
+        LidarReturn {
+            time: rustation_time::GpsTime::from_ns(0),
+            range_m: 10.0,
+            azimuth_rad,
+            elevation_rad,
+            reflectivity: 1,
+            channel,
+            return_number: 1,
+            number_of_returns: 1,
+            first: true,
+            last: true,
+            strongest: true,
+        }
+    }
+
+    #[test]
+    fn scan_angle_of_body_directions() {
+        use crate::tolerance::ATTITUDE_RAD;
+        for (d, want) in [
+            ((0.0, 0.0, 1.0), 0.0),
+            ((0.0, 1.0, 0.0), FRAC_PI_2),
+            ((0.0, -1.0, 0.0), -FRAC_PI_2),
+            ((5.0, 1.0, 1.0), std::f64::consts::FRAC_PI_4),
+        ] {
+            let a = scan_angle(Vec3::<Body>::new(d.0, d.1, d.2));
+            assert!((a - want).abs() < ATTITUDE_RAD, "{d:?} {a}");
+        }
+        assert!(
+            (scan_angle(Vec3::<Body>::new(0.0, 0.0, -1.0)).abs() - std::f64::consts::PI).abs()
+                < ATTITUDE_RAD
+        );
+    }
+
+    // Identity axis map: sensor = body. Sensor +z (elevation 90 deg) is body down, azimuth 0 is +y
+    // (right), azimuth 180 deg is -y (left).
+    #[test]
+    fn georeferencer_scan_angle() {
+        use crate::tolerance::ATTITUDE_RAD;
+        use crate::trajectory::Sample;
+        let pose = pose_at(0.0, 0.0, [0.0; 3]);
+        let traj = Trajectory::from_samples(vec![Sample {
+            t: pose.t,
+            position: pose.position,
+            attitude: pose.r_nb,
+        }])
+        .unwrap();
+        let cal = LidarCalibration::from_yaml(&yaml_identity_mount()).unwrap();
+        let g = Georeferencer::new(&traj, &cal, AxisMap::ALL[0]).unwrap();
+        for (az, el, want) in [
+            (0.3, FRAC_PI_2, 0.0),
+            (0.0, 0.0, FRAC_PI_2),
+            (std::f64::consts::PI, 0.0, -FRAC_PI_2),
+        ] {
+            let a = g.scan_angle_rad(&ret(1, az, el)).unwrap();
+            assert!((a - want).abs() < ATTITUDE_RAD, "{az} {el} {a}");
+        }
+        assert!(g.scan_angle_rad(&ret(0, 0.0, 0.0)).is_none());
+        assert!(g.scan_angle_rad(&ret(33, 0.0, 0.0)).is_none());
     }
 
     proptest! {

@@ -22,7 +22,7 @@ Langkah 2.2: tipe frame dan konvensi. Langkah 2.3: trajektori EKF real-time dan 
 - `TrajectoryError`: `Io`, `Clock`, `NoSamples`, `NonIncreasingTime { index }`.
 - `LidarMount { r_bs: Rot<Sensor, Body>, lever_b: Vec3<Body> }`; `LidarMount::new(&Mounting, AxisMap)`. `Debug` disamarkan.
 - `georeference(Vec3<Sensor>, &Pose, &LidarMount) -> Vec3<Ecef>` = `r_e + R_ne·R_nb·(R_bs·p_s + l_b)`.
-- `Georeferencer::new(&Trajectory, &LidarCalibration, AxisMap) -> Option<_>` (32 mounting per channel menurut set terpilih); `point(&LidarReturn) -> Option<Vec3<Ecef>>` (`None` di luar trajektori atau di celah). `Debug` disamarkan.
+- `Georeferencer::new(&Trajectory, &LidarCalibration, AxisMap) -> Option<_>` (32 mounting per channel menurut set terpilih); `point(&LidarReturn) -> Option<Vec3<Ecef>>` (`None` di luar trajektori atau di celah); `scan_angle_rad(&LidarReturn) -> Option<f64>`: sudut lintas-jalur arah return di frame body (FRD): 0 lurus ke bawah (sumbu z body), positif ke arah +y body (kanan), rentang [-pi, pi]; hanya arah (tanpa lever arm dan pose); `None` untuk kanal di luar 1..=32. `Debug` disamarkan.
 - `LocalNed::new(&Pose)`: bidang singgung lokal untuk QC (bukan CRS). `to_ned`, `to_ecef`.
 - `QUBE240_AXIS_MAP`: `AxisMap` Qube 240 = `AxisMap::ALL[19]`, diukur dengan `examples/axis_search.rs` ([georef-axis.md](../docs/research/georef-axis.md)).
 - `qc::spread_metric(&[Vec3<Ned>]) -> Option<Spread>`: sebaran vertikal (p90 - p10 komponen down) per sel 1 m, median atas sel dengan >= 10 titik; alat peringkat hipotesis, bukan angka akurasi.

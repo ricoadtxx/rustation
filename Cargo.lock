@@ -629,6 +629,8 @@ version = "0.1.0-dev"
 name = "rustation-cli"
 version = "0.1.0-dev"
 dependencies = [
+ "rustation-geo",
+ "rustation-lasio",
  "rustation-parse",
  "rustation-testdata",
  "rustation-time",
