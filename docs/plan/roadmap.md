@@ -50,6 +50,11 @@ Keputusan pemilik untuk 2.1: waktu GPS = Adjusted Standard GPS Time, skala koord
 ### Langkah 3: GNSS dan PPK
 - `gnss`: GPS1_RAW → UBX → RINEX (`convbin`), konfigurasi `rnx2rtkp` bertipe, SNR mask per frekuensi, parser `.pos`, ringkasan fix %.
 
+| Sub-langkah | Isi | Status |
+|---|---|---|
+| 3a | Library `gnss`: UBX, `convbin`, konfigurasi bertipe, `rnx2rtkp` dengan sukses dinilai dari keluaran, parser `.pos`; RTKLIB-EX diunduh dan dicek hash di CI Windows | selesai 2026-12-22 ([gnss/SPEC.md](../../gnss/SPEC.md)); fix 99,53% / 97,24% |
+| 3b | `rustation ppk` (posisi base diisi pengguna) dan fix % per jalur survei | belum |
+
 ### Langkah 4: Trajektori sendiri (SBET)
 - Putuskan bagian B ADR-004 (desain filter) berdasarkan prototipe filter, lalu INS + smoother RTS, penulis SBET dan smrmsg, laporan.
 - `validate`: trajektori vs SBET CloudStation.

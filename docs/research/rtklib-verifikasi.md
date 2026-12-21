@@ -90,3 +90,17 @@ Tafsiran:
 - Perbandingan dengan SBET CloudStation untuk menentukan fix yang benar di sample2.
 - Tinggi ellipsoid base sample2 (atau undulasi geoid yang dipakai) dari pemilik.
 - Exit code `convbin` dan `rnx2rtkp` belum diuji pada input yang salah. Keberhasilan dinilai dari keluaran berkas, sesuai ADR-002.
+
+## Ulang lewat crate `gnss` (langkah 3a, 2026-12-22)
+
+Rantai yang sama kini berjalan dari kode (`gnss/tests/ppk_data.rs`): `extract_ubx`, `convbin`, lalu `rnx2rtkp` dengan `PpkConfig::default()` (SNR mask L1 35), base `RinexHeader`, dan nav rover.
+
+| | Frame GPS1_RAW | Byte UBX | Epoch obs | Epoch `.pos` | Fix | Float |
+|---|---|---|---|---|---|---|
+| sample1 | 31 569 | 6 079 372 | 1711 | 1711 | 1703 (99,53%) | 8 |
+| sample2 | 35 155 | 6 930 724 | 1996 | 1996 | 1941 (97,24%) | 55 |
+
+- Fix % sama dengan uji manual di atas. sample1 kini memakai posisi base dari header RINEX, bukan dari `koordinat_base.txt`, dan fix %-nya tidak berubah. Posisi absolut hasil uji ini tetap tidak bermakna.
+- `rnx2rtkp` membulatkan waktu epoch ke 0,1 s (RINEX x,393 s muncul sebagai x,400 s di `.pos`). Karena itu pengecekan rentang memakai toleransi `POS_SPAN_NS` = 100 ms.
+- `rnx2rtkp` keluar dengan kode 0 walau gagal fatal (mis. "no position in rinex header"), dan `.pos` tidak ditulis. Tes `gnss/tests/rtklib_bin.rs` membuktikannya pada berkas sintetis.
+- Di Windows, `rnx2rtkp` salah membaca jalur yang mencampur `\` dan `/`. Jalur dinormalkan sebelum dipanggil.
