@@ -16,7 +16,10 @@ use rustation_geo::{Body, Trajectory, Vec3, survey_lines, trajectory_from_sbg};
 use rustation_gnss::{
     BasePosition, PosEpoch, PpkConfig, Rtklib, convbin, extract_ubx, read_pos, rnx2rtkp,
 };
-use rustation_ins::tolerance::{IMU_FRAME_DEG, IMU_GAP_NS, QUIET_GYRO_RADPS, QUIET_WINDOW_S};
+use rustation_ins::tolerance::{
+    IMU_FRAME_DEG, IMU_GAP_NS, MAX_REJECT_FRACTION, MEAN_NIS_RANGE, OUTAGE_P95_M, QUIET_GYRO_RADPS,
+    QUIET_WINDOW_S,
+};
 use rustation_ins::{ImuSample, InsConfig, forward, read_imu};
 use rustation_parse::ys::YsHeader;
 use rustation_testdata::{data_file, data_file_with_ext};
@@ -221,18 +224,30 @@ fn flight(sample: &str, sbg: &str, base_obs: &str) {
     let secs = start.elapsed().as_secs_f64();
     let rms = fw.innovation_rms_enu();
     println!(
-        "{sample}: used={} rejected={} skipped_quality={} imu_gaps={} mean_nis={:.2} innov_rms_enu_m=[{:.4}, {:.4}, {:.4}] nav_samples={} forward_s={secs:.1}",
+        "{sample}: used={} rejected={} forced={} reject_frac={:.4} skipped_quality={} imu_gaps={} mean_nis_used={:.2} mean_nis_tested={:.2} innov_rms_enu_m=[{:.4}, {:.4}, {:.4}] nav_samples={} forward_s={secs:.1}",
         fw.stats.used,
         fw.stats.rejected,
+        fw.stats.forced,
+        fw.reject_fraction(),
         fw.stats.skipped_quality,
         fw.stats.imu_gaps,
         fw.mean_nis(),
+        fw.mean_nis_tested(),
         rms[0],
         rms[1],
         rms[2],
         fw.nav.len()
     );
-    assert!(fw.mean_nis().is_finite() && fw.mean_nis() < 100.0);
+    assert!(
+        fw.reject_fraction() <= MAX_REJECT_FRACTION,
+        "reject fraction {}",
+        fw.reject_fraction()
+    );
+    let nis = fw.mean_nis_tested();
+    assert!(
+        (MEAN_NIS_RANGE.0..=MEAN_NIS_RANGE.1).contains(&nis),
+        "mean NIS {nis}"
+    );
 
     // forward vs SBG EKF on survey lines
     let lines = survey_lines(&traj);
@@ -297,15 +312,17 @@ fn flight(sample: &str, sbg: &str, base_obs: &str) {
             Some((fw.nav.get(i)?.r_e - cut.nav.get(j)?.r_e).norm())
         })
         .collect();
+    let op95 = pct(&mut d, 0.95);
     println!(
-        "{sample}: outage_10s windows={} end_pos_diff_m median={:.3} p95={:.3} max={:.3} (used={} rejected={})",
+        "{sample}: outage_10s windows={} end_pos_diff_m median={:.3} p95={op95:.3} max={:.3} (used={} rejected={} forced={})",
         d.len(),
         pct(&mut d, 0.5),
-        pct(&mut d, 0.95),
         pct(&mut d, 1.0),
         cut.stats.used,
-        cut.stats.rejected
+        cut.stats.rejected,
+        cut.stats.forced
     );
+    assert!(op95 < OUTAGE_P95_M, "outage p95 {op95} m");
     let _ = fs::remove_dir_all(&tmp);
 }
 

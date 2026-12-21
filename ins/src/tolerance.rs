@@ -28,3 +28,20 @@ pub const STATIC_DRIFT_M: f64 = 1e-6;
 /// Largest allowed difference of the J2 gravity from the WGS84 normal gravity (Somigliana) at the
 /// equator and pole, m/s^2. The J2-only series misses higher harmonics (about 1e-3 m/s^2).
 pub const GRAVITY_MPS2: f64 = 2e-3;
+
+/// Consecutive rejected epochs after which the next epoch is applied without the gate. Without it a
+/// filter that drifted beyond the gate (long GNSS outage, vibration) rejects every epoch for good.
+/// Asumsi: 5 epochs (5 s at 1 Hz).
+pub const GATE_RESET_EPOCHS: usize = 5;
+
+/// Data test: largest share of tested `.pos` epochs the gate may reject. Asumsi; measured 0 to 0.9 %.
+pub const MAX_REJECT_FRACTION: f64 = 0.01;
+
+/// Data test: allowed range of the mean NIS over all tested epochs (consistent filter: 3). The lower
+/// bound catches a Q that makes the filter ignore its own noise model, the upper a model that is far
+/// too confident.
+pub const MEAN_NIS_RANGE: (f64, f64) = (0.3, 10.0);
+
+/// Data test: largest p95 of the position difference at the end of a 10 s GNSS outage between the
+/// run with and without the outage, metres.
+pub const OUTAGE_P95_M: f64 = 2.0;

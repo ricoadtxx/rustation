@@ -22,7 +22,7 @@ use rustation_time::GpsTime;
 use crate::error::InsError;
 use crate::imu::ImuSample;
 use crate::mech::{NavSample, exp_so3, gravity_gradient, omega_ie, skew, step};
-use crate::tolerance::IMU_GAP_NS;
+use crate::tolerance::{GATE_RESET_EPOCHS, IMU_GAP_NS};
 
 type M15 = SMatrix<f64, 15, 15>;
 type V15 = SVector<f64, 15>;
@@ -41,7 +41,7 @@ const INIT_HALF_NS: i64 = 500_000_000;
 /// mean 3 for a consistent 3-DOF filter) on sample1 and sample2 (2026-12-22): the two noise
 /// densities are the smallest round values for which both flights stay stable with at most 1 %
 /// of the epochs rejected. Below `gyro_arw` 5e-4 the filter loses the track (the vibration and the
-/// missing coning compensation act as extra attitude noise); mean NIS stays at about 1.
+/// missing coning compensation act as extra attitude noise); mean NIS stays at about 1 (2026-12-22, after the covariance-term fix and the gate reset).
 /// The initial bias sigmas come from the vendor report ("laporan Qinertia sample1": estimated gyro
 /// bias up to about 360 deg/h and accel bias about 1 mg for this IMU).
 #[derive(Debug, Clone, PartialEq)]
@@ -77,7 +77,7 @@ pub struct InsConfig {
 impl Default for InsConfig {
     fn default() -> Self {
         Self {
-            accel_vrw: 0.003,
+            accel_vrw: 0.004,
             gyro_arw: 6e-4,
             accel_bias_rw: 1e-4,
             gyro_bias_rw: 1e-6,
@@ -112,12 +112,17 @@ pub struct UpdateRecord {
 }
 
 /// Counts of one `forward` run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stats {
-    /// Updates applied.
+    /// Updates applied (includes the forced ones).
     pub used: usize,
-    /// Updates rejected by the gate.
+    /// Updates rejected by the gate or because S was not positive definite.
     pub rejected: usize,
+    /// Updates applied without the gate after `GATE_RESET_EPOCHS` rejections in a row.
+    pub forced: usize,
+    /// Sum and count of the NIS of every tested epoch (accepted and rejected, S positive definite).
+    pub nis_sum_tested: f64,
+    pub nis_n_tested: usize,
     /// Epochs skipped because the quality is not fix or float.
     pub skipped_quality: usize,
     /// IMU intervals longer than `IMU_GAP_NS` (the last sample is held over them).
@@ -130,10 +135,22 @@ pub struct Forward {
     /// State after each IMU sample from the start epoch on (updates included).
     pub nav: Vec<NavSample>,
     pub updates: Vec<UpdateRecord>,
+    /// Initial covariance at the start epoch (first `phi` of `updates` starts from it).
+    pub p0: SMatrix<f64, 15, 15>,
     pub stats: Stats,
 }
 
 impl Forward {
+    /// Share of tested epochs (used plus rejected) that were rejected; `NaN` when none.
+    pub fn reject_fraction(&self) -> f64 {
+        self.stats.rejected as f64 / (self.stats.used + self.stats.rejected) as f64
+    }
+
+    /// Mean NIS over all tested epochs, accepted and rejected; `NaN` when none.
+    pub fn mean_nis_tested(&self) -> f64 {
+        self.stats.nis_sum_tested / self.stats.nis_n_tested as f64
+    }
+
     /// Mean NIS of the applied updates; `NaN` when there are none.
     pub fn mean_nis(&self) -> f64 {
         self.updates.iter().map(|u| u.nis).sum::<f64>() / self.updates.len() as f64
@@ -206,8 +223,15 @@ impl Ekf<'_> {
         self.s = step(&self.s, imu.accel, imu.gyro, t);
     }
 
-    /// Position update with one `.pos` epoch at the current time. `Ok(None)` when rejected.
-    fn update(&mut self, e: &PosEpoch, floor: f64) -> Result<Option<UpdateRecord>, InsError> {
+    /// Position update with one `.pos` epoch at the current time. Returns the NIS (`None` when S is
+    /// not positive definite) and the record (`None` when rejected). `force` skips the gate.
+    /// `Err` only for a bad measurement covariance or a non-finite P.
+    fn update(
+        &mut self,
+        e: &PosEpoch,
+        floor: f64,
+        force: bool,
+    ) -> Result<(Option<f64>, Option<UpdateRecord>), InsError> {
         let t = self.s.t;
         let ant = Geodetic {
             lat_rad: e.lat_rad,
@@ -227,10 +251,18 @@ impl Ekf<'_> {
         h.fixed_view_mut::<3, 3>(0, IP).copy_from(&(-skew(&cl)));
         let pht = self.p * h.transpose();
         let s_mat = h * pht + r;
-        let s_inv = s_mat.cholesky().ok_or(InsError::Cholesky { t })?.inverse();
+        let Some(chol) = s_mat.cholesky() else {
+            // a non-positive S at one epoch is a rejected epoch; only a broken P is an error
+            return if self.p.iter().all(|v| v.is_finite()) {
+                Ok((None, None))
+            } else {
+                Err(InsError::Cholesky { t })
+            };
+        };
+        let s_inv = chol.inverse();
         let nis = (y.transpose() * s_inv * y)[(0, 0)];
-        if nis.is_nan() || nis > self.cfg.gate_chi2 {
-            return Ok(None);
+        if nis.is_nan() || (!force && nis > self.cfg.gate_chi2) {
+            return Ok((Some(nis), None));
         }
         let k = pht * s_inv;
         let dx: V15 = k * y;
@@ -251,16 +283,19 @@ impl Ekf<'_> {
         // ENU innovation: rotate to NED, then down -> up
         let n = r_ne.transpose() * y;
         let phi = std::mem::replace(&mut self.phi_acc, M15::identity());
-        Ok(Some(UpdateRecord {
-            t,
-            prior,
-            p_prior,
-            p_post: self.p,
-            phi,
-            dx,
-            innov_enu: [n.y, n.x, -n.z],
-            nis,
-        }))
+        Ok((
+            Some(nis),
+            Some(UpdateRecord {
+                t,
+                prior,
+                p_prior,
+                p_post: self.p,
+                phi,
+                dx,
+                innov_enu: [n.y, n.x, -n.z],
+                nis,
+            }),
+        ))
     }
 }
 
@@ -287,10 +322,11 @@ fn meas_cov(e: &PosEpoch, floor: f64, r_ne: &Matrix3<f64>) -> Option<Matrix3<f64
         return None;
     }
     // correlation from the raw sds; 0 when a raw sd is 0 (its floored sd carries no correlation)
+    // `cross` is RTKLIB's sign(cov) * sqrt(|cov|), so the covariance is sign * cross^2
     let rho = |cross: f64, a: usize, b: usize| {
         let d = e.sd_m.get(a).copied().unwrap_or(0.0) * e.sd_m.get(b).copied().unwrap_or(0.0);
         if d > 0.0 && cross.is_finite() {
-            (cross / d).clamp(-1.0, 1.0)
+            (cross.signum() * cross * cross / d).clamp(-1.0, 1.0)
         } else {
             0.0
         }
@@ -407,9 +443,14 @@ pub fn forward(
     let mut stats = Stats {
         used: 0,
         rejected: 0,
+        forced: 0,
+        nis_sum_tested: 0.0,
+        nis_n_tested: 0,
         skipped_quality: 0,
         imu_gaps: 0,
     };
+    let p0 = ekf.p;
+    let mut streak = 0;
     let i0 = imu.partition_point(|s| s.t <= start.t);
     let mut nav = Vec::with_capacity(imu.len() - i0);
     let mut updates = Vec::new();
@@ -431,12 +472,23 @@ pub fn forward(
                 }
             };
             ekf.predict(s, e.t);
-            match ekf.update(e, floor)? {
+            let force = streak >= GATE_RESET_EPOCHS;
+            let (nis, rec) = ekf.update(e, floor, force)?;
+            if let Some(n) = nis.filter(|n| n.is_finite()) {
+                stats.nis_sum_tested += n;
+                stats.nis_n_tested += 1;
+            }
+            match rec {
                 Some(u) => {
                     stats.used += 1;
+                    stats.forced += usize::from(force);
+                    streak = 0;
                     updates.push(u);
                 }
-                None => stats.rejected += 1,
+                None => {
+                    stats.rejected += 1;
+                    streak += 1;
+                }
             }
         }
         ekf.predict(s, s.t);
@@ -445,6 +497,7 @@ pub fn forward(
     Ok(Forward {
         nav,
         updates,
+        p0,
         stats,
     })
 }
@@ -685,6 +738,51 @@ mod tests {
         assert!(end > before, "before {before} end {end}");
         assert!(end < 20.0, "end {end}");
         assert!(after < 0.2, "after {after}");
+    }
+
+    #[test]
+    fn rtklib_cross_terms_are_signed_roots_of_covariances() {
+        let mut e = sim(2, 0.0, still, [0.0; 3], [0.0; 3]).pos[0];
+        // cov_ne = 2.5e-5 is written by RTKLIB as sqrt(2.5e-5) = 0.005
+        e.sd_m = [0.01, 0.01, 0.01];
+        e.sd_cross_m = [0.005, 0.0, -0.005];
+        let c = meas_cov(&e, 0.001, &Matrix3::identity()).unwrap();
+        // NED order: (n, e) = rho_ne sn se; (n, d) = -rho_un sn su, rho_un = -0.25
+        assert!((c[(0, 1)] - 2.5e-5).abs() < 1e-12, "{}", c[(0, 1)]);
+        assert!((c[(0, 2)] - 2.5e-5).abs() < 1e-12);
+        assert!((c[(0, 0)] - 1e-4).abs() < 1e-12);
+    }
+
+    #[test]
+    fn long_drift_without_gnss_recovers_through_the_forced_updates() {
+        // 0.1 m/s^2 of unmodelled bias for 60 s drifts the position by 180 m
+        let sm = sim(150, 20.0, turn, [0.1, 0.0, 0.0], [0.0; 3]);
+        let (g0, g1) = (tn(30_000), tn(90_000));
+        let pos: Vec<PosEpoch> = sm
+            .pos
+            .iter()
+            .filter(|e| e.t < g0 || e.t > g1)
+            .copied()
+            .collect();
+        // an overconfident filter (tiny noise and bias uncertainty) cannot follow the drift
+        let cfg = InsConfig {
+            accel_vrw: 1e-6,
+            gyro_arw: 1e-6,
+            accel_bias_rw: 0.0,
+            gyro_bias_rw: 0.0,
+            init_accel_bias_sd: 1e-6,
+            init_gyro_bias_sd: 1e-6,
+            ..InsConfig::default()
+        };
+        let fw = forward(&sm.imu, &pos, sm.lever, &sm.traj, &cfg).unwrap();
+        assert!(
+            fw.stats.rejected >= 5 && fw.stats.forced >= 1,
+            "{:?}",
+            fw.stats
+        );
+        let end = err_at(&sm, &fw, fw.nav.len() - 1);
+        // the drift reaches 180 m; an overconfident filter converges slowly, but it does converge
+        assert!(end < 5.0, "end {end} {:?}", fw.stats);
     }
 
     #[test]
