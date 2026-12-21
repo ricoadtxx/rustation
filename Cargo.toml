@@ -25,6 +25,7 @@ publish = false
 
 # Dependencies approved in the ADRs (las, nalgebra, egui) are added here when a crate first uses them.
 [workspace.dependencies]
+las = { version = "0.11", features = ["laz-parallel"] }
 proptest = "1.12"
 yaml-rust2 = { version = "0.13", default-features = false }
 
@@ -36,4 +37,8 @@ panic = "deny"
 
 # `rustation info` scans 8 GB `.hesai` files in the debug-built CLI used by the data tests.
 [profile.dev.package.rustation-parse]
+opt-level = 3
+
+# LAZ compression in the debug-built lasio tests (300k-point determinism check).
+[profile.dev.package.laz]
 opt-level = 3

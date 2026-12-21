@@ -68,6 +68,19 @@ Alat pihak ketiga seperti PDAL, LAStools, dan CloudStation tetap berguna sebagai
 - Dukungan COPC tulis ada atau tidak.
 - Lisensi PDAL/LAStools/LASzip: dikonfirmasi dari sumber resmi bila ingin dipakai sebagai alat validasi.
 
+## Jawaban pertanyaan terbuka (2026-12-21, dari kode `las` 0.11.3 dan `laz` 0.14.0)
+
+- **Header LAS 1.4 lengkap?** Ya. `las::Header::into_raw` (`src/header/mod.rs`) menulis hitungan titik u64 dan 15 hitungan per return (`large_file`), dan `global_encoding` mengisi bit 4 (WKT) otomatis untuk format extended. Dua catatan: hitungan legacy 32 bit tetap diisi (spesifikasi minta nol untuk PDRF 6+; `lasio` menimpanya), dan `Header::default()` memakai `Utc::now()` untuk tanggal sedangkan `Builder::default()` memberi tanggal kosong; `lasio` mengisi tanggal dari opsi.
+- **Penulisan streaming?** Ya. `Writer::write_point` (`src/writer/mod.rs`) menulis tiap titik langsung ke `BufWriter` (LAS) atau ke `laz::ParLasZipCompressor` yang hanya menahan satu chunk (50000 titik, `DEFAULT_CHUNK_SIZE` di `laz/src/laszip/vlr.rs`). Header diperbarui saat `close`. Penting: `Drop` pada `las::Writer` memanggil `close().expect(..)`, jadi `lasio` menutup writer sendiri dan, bila penutupan gagal, tidak membiarkan `las` panic. Angka memori: lihat hasil ukur di bawah (diisi agen utama).
+- **Byte sama antar jumlah thread?** Ya, diuji. `write_point` memanggil `compress_one`, yang di `ParLasZipCompressor` hanya mengumpulkan chunk dan memampatkannya di thread pemanggil (`laz/src/laszip/parallel/compression.rs`); rayon baru dipakai oleh `compress_many` dengan blok besar (`las::Writer::write_points`). Kedua jalur diuji pada 1 dan 4 thread.
+- **COPC tulis?** Tidak diselidiki (di luar v0.1).
+- **Lisensi PDAL/LAStools/LASzip:** tidak diverifikasi; tidak dipakai.
+- **Sudut pindai:** `las::Point::scan_angle` adalah `f32` derajat; konversi ke `i16` memotong `deg / 0,006` (`raw/point.rs`, `From<f32> for ScanAngle`), tidak membulatkan.
+- **CRS:** `Builder::vlrs` menerima VLR `LASF_Projection` 2112 apa adanya; `Header::set_wkt_crs` ada tetapi butuh header jadi. `lasio` memakai `Builder`.
+
+### Pengukuran memori dan waktu (stress)
+`cargo run --release -p rustation-lasio --example stress -- 50000000 <out.laz>`, Windows 10, release, 2026-12-21: 50 juta titik PDRF 6 LAZ dalam 51,7 s (sekitar 1 juta titik/s, satu thread karena `write_point` tidak memakai rayon), berkas 154,9 MB, puncak working set (`PeakWorkingSet64`, dicuplik tiap 0,5 s) 6,3 MB. Memori tidak tumbuh dengan jumlah titik. Satu penerbangan (sekitar 1–3 miliar titik) akan butuh 20–50 menit hanya untuk kompresi; bila jadi hambatan, pakai `write_points` per batch (paralel, deterministik menurut tes).
+
 ## Sumber
 
 1. https://crates.io/api/v1/crates/las
