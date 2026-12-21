@@ -34,3 +34,19 @@ pub const QC_CELL_M: f64 = 1.0;
 /// Fewest points a cell needs to enter the QC spread metric; with fewer, the p10 and p90 of the
 /// down component are not stable.
 pub const QC_MIN_CELL_POINTS: usize = 10;
+
+/// Largest allowed transverse Mercator forward/inverse error against Karney's TMcoords reference and
+/// in roundtrips, metres. The 6th-order series is accurate to about 5 nm within 3900 km of the
+/// central meridian (Karney 2011). Owner-approved 2026-12-22.
+pub const TM_M: f64 = 1e-6;
+
+/// Largest allowed relative difference of the TM point scale from k0 on the central meridian in
+/// tests (finite-difference step 1e-6 deg; the true difference there is 0).
+pub const TM_SCALE_REL: f64 = 1e-6;
+
+/// Largest allowed relative difference of the fixed-step Newton solution of the TM inverse from an
+/// 8-step solution (a few ulp; the tests show 0 after two steps).
+pub const NEWTON_REL: f64 = 1e-14;
+
+/// Largest allowed difference from a published value quoted to millimetres, metres.
+pub const PUBLISHED_MM: f64 = 1e-3;

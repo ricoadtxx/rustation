@@ -28,7 +28,7 @@ Bagian bertanda `TODO` diisi setelah riset (Tahap 0) dan ADR selesai. Jangan men
 - Numerik filter INS (aljabar linear): `nalgebra` (ADR-004 A). Desain filter: ADR-004 B, ditunda ke v0.1 langkah 4.
 - GUI: egui/eframe, dengan syarat spike penampil point cloud lulus (ADR-005).
 - Validasi: CloudStation dan GCP (ADR-006).
-- CRS: `TODO` (belum ada ADR; wajib sebelum v0.2 selesai).
+- CRS: UTM WGS84 zona otomatis, tinggi ellipsoid, Transverse Mercator sendiri (ADR-011).
 - Distribusi: zip + `.sha256` lewat `dist` di GitHub Actions, tanpa tanda tangan untuk v0.1 (ADR-008). Toolchain dikunci di `rust-toolchain.toml` (ADR-001).
 - Build/CI: GitHub Actions (macOS, Linux, dan Windows wajib hijau). Workflow `ci` untuk fmt, clippy, test.
 

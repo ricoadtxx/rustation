@@ -130,10 +130,26 @@ R_boresight = Rz(heading) · Ry(pitch) · Rx(roll)      (dari boresight .profile
 
 ## Rumus georeferensi
 
-Diimplementasikan di langkah 2.4; di sini hanya didokumentasikan:
+Diimplementasikan di `geo/src/georef.rs` (langkah 2.4a):
 
 ```
 p_e = r_e + R_ne · R_nb · (R_bs · p_s + l_b)
 ```
 
 `p_s` titik di frame sensor, `l_b` lever arm di badan, `R_nb` dari EKF_EULER, `r_e` posisi antena/IMU dalam ECEF (dari geodetik EKF_NAV dengan tinggi ellipsoid), `R_ne` di lintang-bujur yang sama. Setiap faktor sudah bertipe sehingga urutan salah tidak dapat dikompilasi.
+
+## CRS peta
+
+Keluaran LAS memakai WGS 84 / UTM, yaitu EPSG:326zz (utara) atau 327zz (selatan) ([ADR-011](adr/ADR-011-crs.md)). Rumus dan hasil uji ada di [crs-utm.md](research/crs-utm.md).
+
+- **Zona:** satu zona untuk seluruh penerbangan, dari bujur pose tengah: `zona = floor((λ° + 180) / 6) + 1`, dengan λ dibungkus ke [−180°, 180°) (jadi 180° = zona 1). Belahan selatan bila φ < 0; −0,0 dihitung utara. Zona pilihan pemanggil juga diterima.
+- **Proyeksi:** Transverse Mercator, k0 = 0,9996, meridian tengah `6·zona − 183°`, easting = 500 000 m + x, northing = y (utara) atau 10 000 000 m + y (selatan).
+- **Tinggi:** tinggi ellipsoid WGS84, tidak diubah. Belum ada geoid.
+
+Contoh numerik (tes di `geo/src/utm.rs`):
+
+| Geodetik | Zona | Easting, northing |
+|---|---|---|
+| φ = 0°, λ = 105° | 48N | 500 000, 0 |
+| φ = 0°, λ = 105° | 48S | 500 000, 10 000 000 |
+| φ = 90° (meridian tengah) | sembarang, utara | 500 000, 9 997 964,943 (k0 × seperempat meridian) |
