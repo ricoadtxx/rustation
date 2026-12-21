@@ -38,7 +38,7 @@ Terlalu besar untuk satu PR, dan sebagian terblokir: belum ada LAS CloudStation 
 | Sub-langkah | Isi | Status |
 |---|---|---|
 | 2.1 | `lasio`: penulis LAS 1.4 PDRF 6/7 dan LAZ streaming; uji risiko ADR-003 (header, determinisme, memori) | selesai 2026-12-21 ([lasio/SPEC.md](../../lasio/SPEC.md)); cek Global Mapper dan CloudStation oleh pemilik menunggu |
-| 2.2 | Dokumen konvensi frame di `docs/` dan tipe `geo` | belum |
+| 2.2 | Dokumen konvensi frame di `docs/` dan tipe `geo` | selesai 2026-12-21 ([docs/frames.md](../frames.md), [geo/SPEC.md](../../geo/SPEC.md)); konvensi berlabel asumsi dicek di 2.4 |
 | 2.3 | Interpolasi trajektori EKF real-time (`ins`/`geo`) | belum |
 | 2.4 | Georeferensi dan `R_bs` (+ ADR CRS) | belum |
 | 2.5 | `rustation process` (parse, georeferensi, `lasio`) | belum |

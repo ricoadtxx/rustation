@@ -1,0 +1,115 @@
+# Frame dan konvensi sudut
+
+Dokumen ini adalah sumber kebenaran konvensi frame untuk georeferensi (AGENTS.md §6). Tipe di crate `geo` (`Sensor`, `Body`, `Ned`, `Ecef`, `Vec3<F>`, `Rot<From, To>`) menegakkannya: salah frame menjadi galat kompilasi. Setiap contoh numerik di bawah punya tes dengan angka yang sama di `geo/src/`.
+
+## Label status
+
+- **[manual]**: tertulis di manual vendor.
+- **[T via QC prototipe]**: tidak ada dokumen; prototipe lama menemukan konvensi ini dari QC data (pemeriksaan kualitas), bukan dari dokumentasi. Dikonfirmasi data di langkah 2.4.
+- **[asumsi]**: belum ada sumber. Wajib dicek di langkah 2.4. Jangan dianggap fakta.
+
+## Frame
+
+| Frame | Tipe | Sumbu | Status |
+|---|---|---|---|
+| Sensor (Hesai XT32M2X) | `Sensor` | Z = sumbu putar (atas), Y = azimut 0°, X ke kanan (tangan kanan) | Z, Y, tanda azimut, tanda elevasi: [manual]. Arah X: [asumsi] (hanya ada di gambar manual yang belum terbaca) |
+| Badan (body) | `Body` | FRD: x maju, y kanan, z bawah | [T via QC prototipe] |
+| Navigasi | `Ned` | NED: x utara, y timur, z bawah | [T via QC prototipe] |
+| ECEF | `Ecef` | WGS84, sumbu standar | standar |
+
+## Sudut sikap
+
+`R_nb` memutar koordinat badan ke NED (`Rot<Body, Ned>`):
+
+```
+R_nb = Rz(yaw) · Ry(pitch) · Rx(roll)
+```
+
+`Rz`, `Ry`, `Rx` adalah matriks rotasi aktif standar (mis. `Rz(a) = [[cos a, -sin a, 0], [sin a, cos a, 0], [0, 0, 1]]`). Satuan radian di dalam kode; derajat hanya di batas I/O. Status: [T via QC prototipe].
+
+- yaw positif searah jarum jam dilihat dari atas, dari utara ke timur;
+- pitch positif = hidung naik;
+- roll positif = sayap kanan turun.
+
+Contoh numerik (tes `yaw_90_points_body_x_east`, `pitch_up_10_deg_gives_negative_down_component`, `roll_90_points_body_y_down`):
+
+| Sikap | Vektor badan | Hasil di NED |
+|---|---|---|
+| yaw 90°, pitch 0, roll 0 | (1, 0, 0) depan | (0, 1, 0) timur |
+| pitch +10°, roll 0, yaw 0 | (1, 0, 0) depan | (cos 10°, 0, −sin 10°) = (0,98481, 0, −0,17365): komponen down negatif, hidung naik |
+| roll +90°, pitch 0, yaw 0 | (0, 1, 0) kanan | (0, 0, 1) bawah |
+
+## Posisi
+
+Tinggi ellipsoid `h` = altitude EKF_NAV (MSL, dari SBG) + undulation geoid. Ellipsoid WGS84: `a = 6378137,0 m`, `f = 1/298,257223563`, sehingga `b = a(1 − f) = 6356752,314245 m`. Status: [asumsi dari dokumentasi SBG]; dicek di 2.4.
+
+Konversi geodetik (lintang φ, bujur λ, tinggi h) ke ECEF memakai rumus baku dengan `N = a / √(1 − e² sin² φ)` dan `e² = f(2 − f)`:
+
+```
+X = (N + h) cos φ cos λ
+Y = (N + h) cos φ sin λ
+Z = (N(1 − e²) + h) sin φ
+```
+
+Balikannya (`ecef_to_geodetic`) adalah iterasi titik-tetap pada lintang dengan 8 langkah. Pada penyapuan 1,2 juta titik (pengukuran sekali, bukan tes otomatis; tes proptest memakai batas `ROUNDTRIP_M` = 1e-6 m) (lintang −90°..90° langkah 0,1°, bujur langkah 5°, h = −500, 0, 20000 m) galat roundtrip maksimum 2,1e-9 m (ECEF) dan 2,8e-9 m (tinggi). Sumbu kutub (X = Y = 0) tidak menghasilkan NaN.
+
+Contoh numerik (tes di `geo/src/wgs84.rs`):
+
+| Geodetik (lintang, bujur, h) | ECEF |
+|---|---|
+| (0°, 0°, 0 m) | (6378137,0, 0, 0) = (a, 0, 0) |
+| (90°, 0°, 0 m) kutub utara | (0, 0, 6356752,314245) = (0, 0, b) |
+| (−6,2°, 106,8°, 50 m) | dihitung di tes dari rumus baku dengan bentuk N lain (b/a), selisih < 1e-6 m |
+
+### R_ne (NED ke ECEF)
+
+`Rot<Ned, Ecef>::at(lat, lon)`. Kolomnya adalah vektor satuan N, E, D dalam ECEF:
+
+```
+N = (−sin φ cos λ, −sin φ sin λ, cos φ)
+E = (−sin λ, cos λ, 0)
+D = (−cos φ cos λ, −cos φ sin λ, −sin φ)
+```
+
+Di (0°, 0°): N = +Z, E = +Y, D = −X (tes `r_ne_columns_at_a_known_point`). Tes properti: kolom ortonormal, det +1, dan `R_ne · (0, 0, 1)_NED` sama dengan arah D.
+
+## Frame sensor Hesai
+
+Azimut positif searah jarum jam dilihat dari atas (dari +Y menuju +X), elevasi positif ke atas. `sensor::hesai_point(r, az, el)`:
+
+```
+x = r · cos(el) · sin(az)
+y = r · cos(el) · cos(az)
+z = r · sin(el)
+```
+
+Z, Y, dan tanda sudut: [manual]. Arah X ke kanan: [asumsi]. Contoh (tes di `geo/src/sensor.rs`, r = 10 m):
+
+| Azimut | Elevasi | Hasil |
+|---|---|---|
+| 0° | 0° | (0, 10, 0): +Y |
+| 90° | 0° | (10, 0, 0): +X |
+| apa saja | +90° | (0, 0, 10): +Z |
+
+## Mounting
+
+`R_bs` (`Rot<Sensor, Body>`) memutar koordinat sensor ke badan:
+
+```
+R_bs = R_boresight · R_nominal
+R_boresight = Rz(heading) · Ry(pitch) · Rx(roll)      (dari boresight .profile, [roll, pitch, heading])
+```
+
+- `R_nominal` adalah salah satu dari 24 pemetaan sumbu (matriks permutasi bertanda dengan det +1; `AxisMap::ALL`, urutan tetap, indeks 0 = identitas). Pilihan `R_nominal` ditetapkan dengan data di langkah 2.4; sampai saat itu tidak ada nilai bawaan.
+- Urutan `R_boresight` di atas dan penerapannya setelah `R_nominal`: [asumsi], dikonfirmasi di 2.4.
+- Lever arm `l_b`: dalam frame badan FRD, meter. [asumsi]
+
+## Rumus georeferensi
+
+Diimplementasikan di langkah 2.4; di sini hanya didokumentasikan:
+
+```
+p_e = r_e + R_ne · R_nb · (R_bs · p_s + l_b)
+```
+
+`p_s` titik di frame sensor, `l_b` lever arm di badan, `R_nb` dari EKF_EULER, `r_e` posisi antena/IMU dalam ECEF (dari geodetik EKF_NAV dengan tinggi ellipsoid), `R_ne` di lintang-bujur yang sama. Setiap faktor sudah bertipe sehingga urutan salah tidak dapat dikompilasi.
