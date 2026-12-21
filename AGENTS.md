@@ -30,7 +30,7 @@ Bagian bertanda `TODO` diisi setelah riset (Tahap 0) dan ADR selesai. Jangan men
 - Validasi: CloudStation dan GCP (ADR-006).
 - CRS: `TODO` (belum ada ADR; wajib sebelum v0.2 selesai).
 - Distribusi: zip + `.sha256` lewat `dist` di GitHub Actions, tanpa tanda tangan untuk v0.1 (ADR-008). Toolchain dikunci di `rust-toolchain.toml` (ADR-001).
-- Build/CI: GitHub Actions (Windows wajib hijau; OS lain `TODO`). Workflow `ci` untuk fmt, clippy, test.
+- Build/CI: GitHub Actions (macOS, Linux, dan Windows wajib hijau). Workflow `ci` untuk fmt, clippy, test.
 
 ## 4. Struktur repo
 Crate workspace rencana (nama paket `rustation-<crate>`):

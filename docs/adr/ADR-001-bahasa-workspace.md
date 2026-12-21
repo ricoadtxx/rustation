@@ -17,7 +17,7 @@ AGENTS.md §3 sudah menyebut Rust dengan Cargo workspace, dan §4 sudah memuat d
 
 - Bahasa Rust, edition 2024.
 - Toolchain dikunci di `rust-toolchain.toml` pada `1.100.1` dengan komponen `rustfmt` dan `clippy`. Kenaikan versi lewat PR tersendiri.
-- Platform dev utama: Windows (x86_64, MSVC). CI wajib hijau di Windows. OS lain menyusul bila ada kebutuhan.
+- Platform dev utama: Windows (x86_64, MSVC). CI wajib hijau di macOS, Linux, dan Windows (diputuskan pemilik 2026-12-22).
 - Satu Cargo workspace di root repo. Crate di folder sesuai AGENTS.md §4, nama paket `rustation-<crate>`. `[workspace.package]` memuat versi, edition, lisensi, dan `rust-version`. `[workspace.dependencies]` memusatkan versi dependensi.
 - `Cargo.lock` di-commit. Gerbang memakai `--locked`.
 - Lint workspace: `clippy` dengan `-D warnings`. `unwrap_used`, `expect_used`, dan `panic` ditolak di kode non-test crate jalur data (`parse`, `gnss`, `ins`, `geo`, `lasio`, `camera`).
