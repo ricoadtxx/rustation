@@ -1,4 +1,4 @@
-# Riset format `.hesai` (Hesai XT32M2X di YellowScan Qube 240)
+# Riset format `.hesai` (Hesai XT32M2X di YellowScan Qube 640)
 
 ## Ringkasan
 

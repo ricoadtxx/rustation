@@ -24,7 +24,7 @@ Modul `rustation_parse::sbg` (berkas `.sbg`, frame sbgECom). Little-endian; semu
 | `Gps1Raw` (31) | bebas | potongan aliran byte penerima GNSS, apa adanya |
 | `ImuShort` (44) | 32 | percepatan (m/s^2), laju sudut (rad/s), suhu (C), `high_scale_gyro` |
 
-Catatan: EKF_EULER berukuran 32 B pada firmware Qube 240 (terukur) dan 40 B menurut dokumentasi v6.1 (8 byte terakhir deklinasi/inklinasi magnetik); keduanya diterima, 8 byte tambahan diabaikan. Skala gyro IMU_SHORT berubah bila bit status 10 diset.
+Catatan: EKF_EULER berukuran 32 B pada firmware Qube 640 (terukur) dan 40 B menurut dokumentasi v6.1 (8 byte terakhir deklinasi/inklinasi magnetik); keduanya diterima, 8 byte tambahan diabaikan. Skala gyro IMU_SHORT berubah bila bit status 10 diset.
 
 Galat: `SbgError::Io { offset, source }` untuk kegagalan baca; `DecodeError { msg, offset, expected, got }` untuk panjang payload yang tidak cocok dengan layout (tidak pernah panic).
 
@@ -72,7 +72,7 @@ Modul `rustation_parse::summary` (ringkasan satu kali baca untuk `rustation info
 - Pembacaan streaming; berkas 7 GB tidak dimuat utuh ke memori.
 - Setiap galat menyebut berkas dan offset byte; tanpa `unwrap`, `expect`, atau panic di jalur data.
 - Setiap byte masuk ke frame valid atau dihitung sebagai byte terlewat (format `.sbg` terbukti 100% frame pada data uji, lihat `docs/research/spike-sbg.md`).
-- Layout pesan divalidasi dari panjang terukur, bukan hanya dokumentasi (EKF_EULER = 32 B pada firmware Qube 240).
+- Layout pesan divalidasi dari panjang terukur, bukan hanya dokumentasi (EKF_EULER = 32 B pada firmware Qube 640).
 - Lintang dan bujur dalam radian di seluruh tipe; derajat hanya di batas I/O.
 - Property test dan fuzzing untuk setiap parser.
 - Header `.hesai`: pembuka byte 0..133 (teks model/nomor seri) tidak dibaca dan tidak diekspos. Tabel sudut dibaca dan tersedia lewat getter `AngleTable` (dibutuhkan `geo`), tetapi nilainya tidak pernah dicetak atau di-log: `Debug` tersamar, tes hanya mencetak jumlah. `LidarReturn` juga tidak dicetak massal, karena elevasinya berasal dari tabel.

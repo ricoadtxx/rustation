@@ -8,7 +8,7 @@ use std::io::BufReader;
 
 use rustation_geo::qc::spread_metric;
 use rustation_geo::{
-    AxisMap, Body, Georeferencer, LocalNed, QUBE240_AXIS_MAP, Sensor, Vec3, trajectory_from_sbg,
+    AxisMap, Body, Georeferencer, LocalNed, QUBE640_AXIS_MAP, Sensor, Vec3, trajectory_from_sbg,
 };
 use rustation_parse::calib::LidarCalibration;
 use rustation_parse::hesai::{DEFAULT_MIN_RANGE_M, HesaiReader};
@@ -99,12 +99,12 @@ fn check(dir: &str) {
     };
     let expected = AxisMap::ALL
         .iter()
-        .position(|m| *m == QUBE240_AXIS_MAP)
+        .position(|m| *m == QUBE640_AXIS_MAP)
         .unwrap();
     let ours = all
         .iter()
         .find(|(i, utc, _)| *i == expected && *utc)
-        .expect("QUBE240_AXIS_MAP passes the physical filter")
+        .expect("QUBE640_AXIS_MAP passes the physical filter")
         .2;
     let runner_up = all
         .iter()

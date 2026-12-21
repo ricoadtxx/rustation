@@ -77,7 +77,7 @@ Basic ground classification before export. Team ideas: `TODO`. Each one needs an
 
 ## Not planned
 - Feature parity with the Python prototype.
-- Sensors or formats beyond the YellowScan Qube 240 and the Hesai XT32M2X, until there is an ADR and owner approval.
+- Sensors or formats beyond the YellowScan Qube 640 and the Hesai XT32M2X, until there is an ADR and owner approval.
 - Operating systems other than Windows in the first releases.
 
 ## Where a Rust developer can help

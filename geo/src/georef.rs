@@ -15,10 +15,10 @@ use crate::trajectory::{Pose, Trajectory};
 /// Number of Hesai channels.
 const CHANNELS: usize = 32;
 
-/// Nominal Hesai-to-IMU axis map of the Qube 240 (rows: body x = sensor z, body y = -sensor x,
+/// Nominal Hesai-to-IMU axis map of the Qube 640 (rows: body x = sensor z, body y = -sensor x,
 /// body z = -sensor y). Chosen by `axis_search` on both sample flights: it is the only candidate
 /// with a sub-metre median cell spread (see `docs/research/georef-axis.md`).
-pub const QUBE240_AXIS_MAP: AxisMap = AxisMap::ALL[19];
+pub const QUBE640_AXIS_MAP: AxisMap = AxisMap::ALL[19];
 
 /// Lidar mounting in the body frame: `R_bs` (sensor to body) and the lever arm `l_b` (metres).
 #[derive(Clone, Copy)]

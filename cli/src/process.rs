@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use rustation_geo::wgs84::ecef_to_geodetic;
-use rustation_geo::{Georeferencer, QUBE240_AXIS_MAP, Utm, trajectory_from_sbg};
+use rustation_geo::{Georeferencer, QUBE640_AXIS_MAP, Utm, trajectory_from_sbg};
 use rustation_lasio::{Options, Point, Writer};
 use rustation_parse::calib::LidarCalibration;
 use rustation_parse::hesai::{DEFAULT_MIN_RANGE_M, HesaiReader};
@@ -180,7 +180,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
             .apply_lidar(&mut lidar)
             .map_err(|e| fail(e.to_string()))?;
     }
-    let g = Georeferencer::new(&traj, &lidar, QUBE240_AXIS_MAP)
+    let g = Georeferencer::new(&traj, &lidar, QUBE640_AXIS_MAP)
         .ok_or_else(|| fail("calibration lacks a channel"))?;
 
     let (t0, t1) = traj.span();

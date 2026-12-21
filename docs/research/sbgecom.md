@@ -172,7 +172,7 @@ EVENT_STATUS: bit 0 overflow (event lebih cepat dari 1 kHz), bit 1-4 offset 0-3 
 
 1. Nilai CLASS LOG_ECOM_0: 0x00 atau 0x01 (dokumen bertentangan).
 2. Apakah `.sbg` murni gabungan frame, atau ada header/trailer?
-3. Versi sbgECom di firmware Qube 240 (set pesan berubah antar versi); layout di atas dari dokumentasi v6.1 dan v5.8.
+3. Versi sbgECom di firmware Qube 640 (set pesan berubah antar versi); layout di atas dari dokumentasi v6.1 dan v5.8.
 4. Apakah log Qube memuat IMU_DATA, IMU_SHORT, atau keduanya, dan laju sampelnya.
 5. Nomor minggu GPS dan offset leap second: dihitung sendiri dari tanggal UTC; tidak ada di UTC_TIME.
 6. Konvensi sumbu dan sudut (body NED/FRD, urutan Euler) dan lever arm: butuh Firmware Reference Manual, belum dibuka.

@@ -4,6 +4,9 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 
 ## Unreleased
 
+### Changed
+- The scanner model is the YellowScan Qube 640 (was written Qube 240). `geo::QUBE240_AXIS_MAP` is renamed `QUBE640_AXIS_MAP`; its value, measured from flight data, is unchanged.
+
 ### Added
 - `rustation` command line skeleton: `--version` and `--help`.
 - `rustation info <file|folder> [--overrides <yaml>]`: summary of a `.sbg`, `.hesai`, `.ys`, `.profile`, or `.camera` file, or of a whole flight folder (counts, clock fit, IMU time span, packet statistics). Calibration shows only a summary, never values or file names.
