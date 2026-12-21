@@ -13,8 +13,12 @@ env:
 
 jobs:
   check:
-    # Windows is the required platform (ADR-001). The toolchain comes from rust-toolchain.toml.
-    runs-on: windows-latest
+    # Every OS must pass (ADR-001); Windows stays the main dev platform. Toolchain from rust-toolchain.toml.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - run: rustup show
