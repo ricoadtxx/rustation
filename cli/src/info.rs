@@ -31,11 +31,11 @@ macro_rules! p {
     }};
 }
 
-fn usage(m: impl Into<String>) -> CliError {
+pub(crate) fn usage(m: impl Into<String>) -> CliError {
     CliError::Usage(m.into())
 }
 
-fn fail(m: impl Into<String>) -> CliError {
+pub(crate) fn fail(m: impl Into<String>) -> CliError {
     CliError::Failure(m.into())
 }
 
@@ -67,7 +67,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         .map_err(|e| fail(format!("cannot write output: {e}")))
 }
 
-fn load_overrides(path: &Path) -> Result<Overrides, CliError> {
+pub(crate) fn load_overrides(path: &Path) -> Result<Overrides, CliError> {
     Overrides::from_yaml(&read_text(path, "overrides")?).map_err(|e| fail(e.to_string()))
 }
 
@@ -141,7 +141,7 @@ fn folder(dir: &Path, overrides: Option<&Overrides>, out: &mut String) -> Result
 }
 
 /// The only file with extension `ext` in `dir`; `None` when there is none or no such folder.
-fn find_one(dir: &Path, ext: &str, place: &str) -> Result<Option<PathBuf>, CliError> {
+pub(crate) fn find_one(dir: &Path, ext: &str, place: &str) -> Result<Option<PathBuf>, CliError> {
     if !dir.is_dir() {
         return Ok(None);
     }
@@ -162,11 +162,11 @@ fn find_one(dir: &Path, ext: &str, place: &str) -> Result<Option<PathBuf>, CliEr
     Ok(found)
 }
 
-fn open(path: &Path, kind: &str) -> Result<File, CliError> {
+pub(crate) fn open(path: &Path, kind: &str) -> Result<File, CliError> {
     File::open(path).map_err(|e| fail(format!("cannot open {kind} file: {e}")))
 }
 
-fn read_text(path: &Path, kind: &str) -> Result<String, CliError> {
+pub(crate) fn read_text(path: &Path, kind: &str) -> Result<String, CliError> {
     let mut s = String::new();
     open(path, kind)?
         .take(YAML_READ_CAP)
