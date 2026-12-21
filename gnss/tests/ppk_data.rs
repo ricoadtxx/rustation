@@ -41,6 +41,7 @@ fn flight(sample: &str, sbg: &str, base_obs: &str) {
     let pos = dir.join("rover.pos");
     let s = rnx2rtkp(
         &rtklib,
+        // default base position is `rinexhead`: RTKLIB takes the antenna delta from the header
         &PpkConfig::default(),
         &rinex.obs,
         &base,

@@ -118,3 +118,7 @@ Rantai yang sama kini berjalan dari kode (`gnss/tests/ppk_data.rs`): `extract_ub
 - sample2: semua jalur 100% kecuali jalur 6 (22,6 s, 65,22%) dan jalur 7 (75,4 s, 77,33%). Hampir semua epoch float penerbangan ini ada di dua jalur itu.
 - Jumlah jalur belum dicocokkan dengan rencana terbang (menunggu pemilik).
 - Prototipe melaporkan 100% di jalur survei untuk penerbangan hutan. Angka 98,51% di sini belum bisa dibandingkan langsung, karena definisi jalur dan pengaturannya berbeda. Kebenaran fix tetap menunggu SBET CloudStation.
+
+## Tinggi antena base (2026-12-22)
+
+`APPROX POSITION XYZ` di header RINEX base adalah penanda tanah; titik acuan antena (ARP) ada `ANTENNA: DELTA H/E/N` di atasnya (sample1: H = 2,0 m, cocok dengan laporan vendor). `ant2-antdele/n/u` di konfigurasi RTKLIB mengangkat posisi base ke ARP. Sebelumnya nilainya selalu 0, sehingga tinggi hasil sekitar 2 m terlalu rendah. `rustation ppk --base-ant-h` (bawaan `header`) memperbaikinya; angka fix % sesudah koreksi dicatat di PR.
