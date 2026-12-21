@@ -1,0 +1,320 @@
+//! Forward INS filter on the sample flights. Needs `RUSTATION_DATA` (skipped without it, failure with
+//! `RUSTATION_REQUIRE_DATA=1`) and RTKLIB (`RUSTATION_RTKLIB`; `RUSTATION_REQUIRE_RTKLIB=1` makes a
+//! missing one a failure). Base position, antenna height and lever arm are read from the data and
+//! never printed. Only counts, differences and statistics are printed.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::fs::{self, File};
+use std::io::{BufReader, BufWriter, Read};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use nalgebra::{Matrix3, Vector3};
+use rustation_geo::wgs84::ecef_to_geodetic;
+use rustation_geo::{Body, Trajectory, Vec3, survey_lines, trajectory_from_sbg};
+use rustation_gnss::{
+    BasePosition, PosEpoch, PpkConfig, Rtklib, convbin, extract_ubx, read_pos, rnx2rtkp,
+};
+use rustation_ins::tolerance::{IMU_FRAME_DEG, IMU_GAP_NS, QUIET_GYRO_RADPS, QUIET_WINDOW_S};
+use rustation_ins::{ImuSample, InsConfig, forward, read_imu};
+use rustation_parse::ys::YsHeader;
+use rustation_testdata::{data_file, data_file_with_ext};
+use rustation_time::GpsTime;
+
+const TOOL_TIMEOUT: Duration = Duration::from_secs(600);
+const NS: f64 = 1e9;
+const OUTAGE_S: f64 = 10.0;
+
+/// Rover/base setup from the base RINEX header (never printed).
+fn base_from_header(obs: &std::path::Path) -> (BasePosition, [f64; 3]) {
+    let text = fs::read_to_string(obs).expect("read base obs");
+    let head: Vec<&str> = text
+        .lines()
+        .take_while(|l| !l.contains("END OF HEADER"))
+        .collect();
+    let nums = |key: &str, n: usize| -> Vec<f64> {
+        let line = head.iter().find(|l| l.contains(key)).expect("header line");
+        line[..n]
+            .split_whitespace()
+            .map(|s| s.parse().expect("number"))
+            .collect()
+    };
+    let p = nums("APPROX POSITION XYZ", 60);
+    let g = ecef_to_geodetic(&Vec3::new(p[0], p[1], p[2]));
+    let line = head
+        .iter()
+        .find(|l| l.contains("ANTENNA: DELTA H/E/N"))
+        .expect("antenna delta");
+    let f = |a: usize, b: usize| -> f64 { line[a..b].trim().parse().expect("number") };
+    let (h, e, n) = (f(0, 14), f(14, 28), f(28, 42));
+    (
+        BasePosition::Llh {
+            lat_rad: g.lat_rad,
+            lon_rad: g.lon_rad,
+            h_ellipsoid_m: g.h_m,
+        },
+        [e, n, h],
+    )
+}
+
+fn pct(v: &mut [f64], q: f64) -> f64 {
+    v.sort_by(f64::total_cmp);
+    v.get(((v.len() as f64 - 1.0) * q).round() as usize)
+        .copied()
+        .unwrap_or(f64::NAN)
+}
+
+fn wrap(a: f64) -> f64 {
+    a.sin().atan2(a.cos())
+}
+
+fn rpy(m: &Matrix3<f64>) -> [f64; 3] {
+    [
+        m[(2, 1)].atan2(m[(2, 2)]),
+        -m[(2, 0)].clamp(-1.0, 1.0).asin(),
+        m[(1, 0)].atan2(m[(0, 0)]),
+    ]
+}
+
+/// Angles (deg) between the mean specific force of each quiet 5 s window and the direction the EKF
+/// attitude predicts for a non-accelerating IMU, `R_bn * (0, 0, -1)`. A window is quiet when the
+/// mean gyro vector is small and the mean specific force has about the norm of gravity (the raw
+/// samples carry vibration, so single samples are not quiet), and it lies inside the trajectory.
+/// Windows do not overlap; the list is in time order.
+fn imu_frame_angles(imu: &[ImuSample], traj: &Trajectory) -> Vec<f64> {
+    let (t0, t1) = traj.span();
+    let win = (QUIET_WINDOW_S * NS) as i64;
+    let mut out = Vec::new();
+    let mut a = 0;
+    while let Some(first) = imu.get(a) {
+        let b = imu.partition_point(|s| s.t.as_ns() < first.t.as_ns() + win);
+        let Some(w) = imu.get(a..b).filter(|w| w.len() > 1 && b < imu.len()) else {
+            break;
+        };
+        a = b;
+        let n = w.len() as f64;
+        let mean = |f: fn(&ImuSample) -> [f64; 3]| {
+            w.iter()
+                .fold(Vector3::zeros(), |m, s| m + Vector3::from(f(s)))
+                / n
+        };
+        let (f, g) = (mean(|s| s.accel), mean(|s| s.gyro));
+        let last = w.last().map_or(first.t, |s| s.t);
+        let mid = GpsTime::from_ns((first.t.as_ns() + last.as_ns()) / 2);
+        if first.t < t0 || last > t1 || g.norm() >= QUIET_GYRO_RADPS || (f.norm() - 9.8).abs() > 0.3
+        {
+            continue;
+        }
+        let Some(p) = traj.pose(mid) else { continue };
+        let want = p.r_nb.matrix().transpose() * Vector3::new(0.0, 0.0, -1.0);
+        out.push(
+            f.normalize()
+                .dot(&want)
+                .clamp(-1.0, 1.0)
+                .acos()
+                .to_degrees(),
+        );
+    }
+    out
+}
+
+fn flight(sample: &str, sbg: &str, base_obs: &str) {
+    let (Some(sbg), Some(base), Some(ys)) = (
+        data_file(&format!("{sample}/{sbg}")),
+        data_file(&format!("{sample}/{base_obs}")),
+        data_file_with_ext(sample, "ys"),
+    ) else {
+        println!("skip {sample}: data not available");
+        return;
+    };
+    let Ok(rtklib) = Rtklib::locate() else {
+        assert!(
+            !std::env::var("RUSTATION_REQUIRE_RTKLIB").is_ok_and(|v| v == "1"),
+            "RTKLIB required but not found"
+        );
+        println!("skip {sample}: RTKLIB not available");
+        return;
+    };
+    let tmp: PathBuf =
+        std::env::temp_dir().join(format!("rustation-ins-{sample}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("scratch dir");
+
+    // PPK, same chain as `rustation ppk`, plus the base antenna height from the RINEX header
+    let ubx = tmp.join("rover.ubx");
+    extract_ubx(
+        BufReader::new(File::open(&sbg).expect("open sbg")),
+        BufWriter::new(File::create(&ubx).expect("create ubx")),
+    )
+    .expect("extract ubx");
+    let rinex = convbin(&rtklib, &ubx, &tmp, TOOL_TIMEOUT).expect("convbin");
+    let (base_pos, enu) = base_from_header(&base);
+    let cfg_ppk = PpkConfig {
+        base: base_pos,
+        base_antenna_enu_m: enu,
+        ..PpkConfig::default()
+    };
+    let solution = tmp.join("solution.pos");
+    rnx2rtkp(
+        &rtklib,
+        &cfg_ppk,
+        &rinex.obs,
+        &base,
+        std::slice::from_ref(&rinex.nav),
+        &solution,
+        TOOL_TIMEOUT,
+    )
+    .expect("rnx2rtkp");
+    let pos = read_pos(BufReader::new(File::open(&solution).expect("open pos"))).expect("read pos");
+
+    let imu = read_imu(BufReader::new(File::open(&sbg).expect("open sbg"))).expect("read imu");
+    let (traj, _) =
+        trajectory_from_sbg(BufReader::new(File::open(&sbg).expect("open sbg"))).expect("traj");
+    let mut head = Vec::new();
+    File::open(&ys)
+        .expect("open ys")
+        .take(65_536)
+        .read_to_end(&mut head)
+        .expect("read ys");
+    let la = YsHeader::parse(&head)
+        .expect("ys header")
+        .gnss_lever_arm
+        .expect("lever arm")
+        .xyz_m;
+    let lever = Vec3::<Body>::new(la[0], la[1], la[2]);
+
+    // IMU basics
+    let (i0, i1) = (imu.first().unwrap().t, imu.last().unwrap().t);
+    let (t0, t1) = traj.span();
+    assert!(
+        i0 <= t1 && t0 <= i1,
+        "IMU and trajectory spans do not overlap"
+    );
+    let gaps = imu
+        .windows(2)
+        .filter(|w| w[1].t.as_ns() - w[0].t.as_ns() > IMU_GAP_NS)
+        .count();
+    println!(
+        "{sample}: imu_samples={} imu_span_s={:.1} traj_span_s={:.1} imu_gaps_over_50ms={gaps} pos_epochs={}",
+        imu.len(),
+        (i1.as_ns() - i0.as_ns()) as f64 / NS,
+        (t1.as_ns() - t0.as_ns()) as f64 / NS,
+        pos.len()
+    );
+
+    let mut angles = imu_frame_angles(&imu, &traj);
+    let first = angles.first().copied();
+    let count = angles.len();
+    let (med, max) = (pct(&mut angles, 0.5), pct(&mut angles, 1.0));
+    println!(
+        "{sample}: imu_frame_angle_deg first={first:?} median={med:.3} max={max:.3} windows={count}"
+    );
+    assert!(
+        med < IMU_FRAME_DEG,
+        "IMU frame check failed: first {first:?} median {med} (limit {IMU_FRAME_DEG} deg)"
+    );
+
+    let cfg = InsConfig::default();
+    let start = Instant::now();
+    let fw = forward(&imu, &pos, lever, &traj, &cfg).expect("forward");
+    let secs = start.elapsed().as_secs_f64();
+    let rms = fw.innovation_rms_enu();
+    println!(
+        "{sample}: used={} rejected={} skipped_quality={} imu_gaps={} mean_nis={:.2} innov_rms_enu_m=[{:.4}, {:.4}, {:.4}] nav_samples={} forward_s={secs:.1}",
+        fw.stats.used,
+        fw.stats.rejected,
+        fw.stats.skipped_quality,
+        fw.stats.imu_gaps,
+        fw.mean_nis(),
+        rms[0],
+        rms[1],
+        rms[2],
+        fw.nav.len()
+    );
+    assert!(fw.mean_nis().is_finite() && fw.mean_nis() < 100.0);
+
+    // forward vs SBG EKF on survey lines
+    let lines = survey_lines(&traj);
+    let (mut horiz, mut vert) = (Vec::new(), Vec::new());
+    let mut att: [Vec<f64>; 3] = Default::default();
+    for l in &lines {
+        let a = fw.nav.partition_point(|s| s.t < l.t0);
+        let b = fw.nav.partition_point(|s| s.t <= l.t1);
+        for s in fw.nav.get(a..b).unwrap_or_default() {
+            let Some(p) = traj.pose(s.t) else { continue };
+            let r_ne = p.r_ne.matrix();
+            let d = r_ne.transpose()
+                * (s.r_e - Vector3::new(p.position.x(), p.position.y(), p.position.z()));
+            horiz.push(d.x.hypot(d.y));
+            vert.push(d.z.abs());
+            let (f, e) = (rpy(&(r_ne.transpose() * s.c_eb)), rpy(&p.r_nb.matrix()));
+            for k in 0..3 {
+                att[k].push(wrap(f[k] - e[k]).abs().to_degrees());
+            }
+        }
+    }
+    let hp95 = pct(&mut horiz, 0.95);
+    println!(
+        "{sample}: lines={} vs_sbg_ekf horiz_m median={:.3} p95={hp95:.3} vert_m median={:.3} p95={:.3} roll_deg median={:.3} p95={:.3} pitch_deg median={:.3} p95={:.3} yaw_deg median={:.3} p95={:.3}",
+        lines.len(),
+        pct(&mut horiz, 0.5),
+        pct(&mut vert, 0.5),
+        pct(&mut vert, 0.95),
+        pct(&mut att[0], 0.5),
+        pct(&mut att[0], 0.95),
+        pct(&mut att[1], 0.5),
+        pct(&mut att[1], 0.95),
+        pct(&mut att[2], 0.5),
+        pct(&mut att[2], 0.95),
+    );
+    // the SBG EKF is a real-time solution with metre-level GNSS error, so this only catches gross errors
+    assert!(hp95 < 10.0, "horizontal p95 vs SBG EKF {hp95} m");
+
+    // outage: drop 10 s in the middle of every other line, compare the end of it with the full run
+    let half = (OUTAGE_S / 2.0 * NS) as i64;
+    let windows: Vec<(GpsTime, GpsTime)> = lines
+        .iter()
+        .step_by(2)
+        .map(|l| {
+            let mid = (l.t0.as_ns() + l.t1.as_ns()) / 2;
+            (GpsTime::from_ns(mid - half), GpsTime::from_ns(mid + half))
+        })
+        .collect();
+    let kept: Vec<PosEpoch> = pos
+        .iter()
+        .filter(|e| !windows.iter().any(|&(a, b)| e.t >= a && e.t <= b))
+        .copied()
+        .collect();
+    let cut = forward(&imu, &kept, lever, &traj, &cfg).expect("forward with outages");
+    let mut d: Vec<f64> = windows
+        .iter()
+        .filter_map(|&(_, end)| {
+            let (i, j) = (
+                fw.nav.partition_point(|s| s.t < end),
+                cut.nav.partition_point(|s| s.t < end),
+            );
+            Some((fw.nav.get(i)?.r_e - cut.nav.get(j)?.r_e).norm())
+        })
+        .collect();
+    println!(
+        "{sample}: outage_10s windows={} end_pos_diff_m median={:.3} p95={:.3} max={:.3} (used={} rejected={})",
+        d.len(),
+        pct(&mut d, 0.5),
+        pct(&mut d, 0.95),
+        pct(&mut d, 1.0),
+        cut.stats.used,
+        cut.stats.rejected
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn sample1() {
+    flight("sample1", "YS-20261126-084418.sbg", "0174330b.26o");
+}
+
+#[test]
+fn sample2() {
+    flight("sample2", "YS-20261219-023708.sbg", "BM1_3531.26O");
+}

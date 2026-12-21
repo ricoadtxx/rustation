@@ -43,3 +43,7 @@ opt-level = 3
 # LAZ compression in the debug-built lasio tests (300k-point determinism check).
 [profile.dev.package.laz]
 opt-level = 3
+
+# 15x15 covariance propagation at 200 Hz over 400k IMU samples in the debug-built ins tests.
+[profile.dev.package.rustation-ins]
+opt-level = 3

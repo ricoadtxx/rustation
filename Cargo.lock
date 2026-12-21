@@ -664,6 +664,14 @@ version = "0.1.0-dev"
 [[package]]
 name = "rustation-ins"
 version = "0.1.0-dev"
+dependencies = [
+ "nalgebra",
+ "rustation-geo",
+ "rustation-gnss",
+ "rustation-parse",
+ "rustation-testdata",
+ "rustation-time",
+]
 
 [[package]]
 name = "rustation-lasio"

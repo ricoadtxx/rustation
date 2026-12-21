@@ -43,7 +43,7 @@ Terlalu besar untuk satu PR, dan sebagian terblokir: belum ada LAS CloudStation 
 | 2.4a | Georeferensi dan `R_nominal`, cek waktu Hesai | selesai 2026-12-22 (`geo::georef`, [georef-axis.md](../research/georef-axis.md)); `QUBE640_AXIS_MAP` = `AxisMap::ALL[19]`, waktu paket UTC |
 | 2.4b | ADR CRS dan proyeksi UTM (Transverse Mercator sendiri, zona otomatis, tinggi ellipsoid) | selesai 2026-12-22 |
 | 2.5 | `rustation process` (parse, georeferensi, `lasio`) | selesai 2026-12-22 ([cli/SPEC.md](../../cli/SPEC.md)); satu penerbangan penuh 179,5 juta titik dalam 904 s, memori puncak 20 MB; cek Global Mapper oleh pemilik menunggu |
-| 2.6 | `validate`: perbandingan cloud-to-cloud dengan LAS CloudStation sebagai baseline | menunggu LAS CloudStation |
+| 2.6 | `validate`: angka acuan dari laporan vendor (SBET, strip adjustment, GCP) di `data/MANIFEST.md`; LAS CloudStation tidak dibutuhkan (pemilik 2026-12-22) | digabung ke langkah 4d dan 5 |
 
 Keputusan pemilik untuk 2.1: waktu GPS = Adjusted Standard GPS Time, skala koordinat 0,001 m, alat pihak ketiga = Global Mapper (dicek manual, bukan di CI).
 
