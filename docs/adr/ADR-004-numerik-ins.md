@@ -29,6 +29,10 @@ Usulan awal, dikonfirmasi di awal v0.1 langkah 4:
 
 Bagian B ditunda karena belum ada data pengukuran. Keputusan finalnya membutuhkan prototipe filter pada sample1 dan sample2.
 
+## Hasil
+
+Bagian A dipakai pertama kali di `geo` (v0.1 langkah 2.2): `nalgebra` 0.35.0 dengan `default-features = false, features = ["std"]`. `cargo tree -p rustation-geo -e normal` menunjukkan 12 crate (termasuk `nalgebra`): approx, bytemuck, matrixmultiply, num-complex, num-integer, num-rational, num-traits, rawpointer, simba, typenum, wide. Lisensinya Apache-2.0 (`nalgebra`, `approx`, `simba`), MIT atau Apache-2.0 (num-*, typenum, matrixmultiply, rawpointer), dan Zlib atau Apache-2.0 atau MIT (`bytemuck`, `wide`); semuanya ada di daftar izin `deny.toml`.
+
 ## Konsekuensi
 
 - Satu dependensi matriks untuk semua crate numerik. Waktu kompilasi diukur di CI (`cargo build --timings`).
