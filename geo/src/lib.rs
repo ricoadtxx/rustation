@@ -4,6 +4,7 @@
 mod axis_map;
 mod frame;
 mod georef;
+mod lines;
 pub mod qc;
 pub mod sensor;
 pub mod tolerance;
@@ -14,6 +15,7 @@ pub mod wgs84;
 pub use axis_map::{AxisMap, GeoError};
 pub use frame::{Body, Ecef, Ned, Rot, Sensor, Vec3};
 pub use georef::{Georeferencer, LidarMount, LocalNed, QUBE240_AXIS_MAP, georeference};
+pub use lines::{SurveyLine, survey_lines};
 pub use trajectory::{
     Pose, Sample, Trajectory, TrajectoryError, TrajectoryReport, trajectory_from_sbg,
 };

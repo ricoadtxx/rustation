@@ -50,3 +50,14 @@ pub const NEWTON_REL: f64 = 1e-14;
 
 /// Largest allowed difference from a published value quoted to millimetres, metres.
 pub const PUBLISHED_MM: f64 = 1e-3;
+
+/// Slowest horizontal speed that counts as flying a survey line, m/s. Slower motion (hover, take-off,
+/// landing, turn apex) is not a line. Owner-approved 2026-12-22.
+pub const LINE_MIN_SPEED_MPS: f64 = 3.0;
+
+/// Largest angle between the current heading and the running mean heading of a line before the line
+/// ends, radians (10 degrees). Owner-approved 2026-12-22.
+pub const LINE_HEADING_RAD: f64 = 10.0 * std::f64::consts::PI / 180.0;
+
+/// Shortest duration of a segment that is kept as a survey line, seconds. Owner-approved 2026-12-22.
+pub const LINE_MIN_DURATION_S: f64 = 20.0;

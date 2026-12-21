@@ -14,7 +14,7 @@ mod ubx;
 pub use config::{BasePosition, PpkConfig};
 pub use convbin::{Rinex, convbin};
 pub use error::GnssError;
-pub use pos::{PosEpoch, PosSummary, Quality, read_pos, summarize};
+pub use pos::{PosEpoch, PosSummary, Quality, read_pos, summarize, summarize_window};
 pub use ppk::rnx2rtkp;
 pub use rinex::{ObsSpan, has_snr, obs_span};
 pub use rtklib::{DIR_ENV, Rtklib, Tool};

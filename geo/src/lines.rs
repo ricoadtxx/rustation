@@ -1,0 +1,257 @@
+//! Survey lines from the EKF trajectory: straight, fast stretches of flight.
+//!
+//! Sensitive data: only times leave this module; `Debug` of `SurveyLine` shows times.
+use rustation_time::GpsTime;
+
+use crate::frame::{Ecef, Ned, Rot, Vec3};
+use crate::tolerance::{LINE_HEADING_RAD, LINE_MIN_DURATION_S, LINE_MIN_SPEED_MPS, MAX_GAP_NS};
+use crate::trajectory::Trajectory;
+use crate::wgs84::ecef_to_geodetic;
+
+/// Velocity is the position change over the first sample at least this far ahead, seconds. Method
+/// constant (smooths 50 Hz EKF noise), not a tolerance.
+const LINE_VELOCITY_BASE_S: f64 = 1.0;
+const NS_PER_S: f64 = 1e9;
+
+/// One survey line: first and last sample time of a straight stretch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SurveyLine {
+    pub t0: GpsTime,
+    pub t1: GpsTime,
+}
+
+/// North and east velocity (m/s) at each sample; `None` when no sample lies at least 1 s ahead, or
+/// the stretch to it holds a gap longer than `MAX_GAP_NS`.
+fn velocities(traj: &Trajectory) -> Vec<Option<(f64, f64)>> {
+    let s = traj.samples();
+    // bad_before[k] = number of gaps > MAX_GAP_NS among the pairs (0,1)..(k-1,k)
+    let mut bad_before = Vec::with_capacity(s.len());
+    let mut bad = 0usize;
+    for (k, w) in s.iter().enumerate() {
+        if k > 0 && w.t.as_ns() - s[k - 1].t.as_ns() > MAX_GAP_NS {
+            bad += 1;
+        }
+        bad_before.push(bad);
+    }
+    let base_ns = (LINE_VELOCITY_BASE_S * NS_PER_S) as i64;
+    let mut j = 0;
+    s.iter()
+        .enumerate()
+        .map(|(i, a)| {
+            j = j.max(i);
+            while s
+                .get(j)
+                .is_some_and(|b| b.t.as_ns() - a.t.as_ns() < base_ns)
+            {
+                j += 1;
+            }
+            let b = s.get(j)?;
+            if bad_before.get(j)? != bad_before.get(i)? {
+                return None;
+            }
+            let dt = (b.t.as_ns() - a.t.as_ns()) as f64 / NS_PER_S;
+            let g = ecef_to_geodetic(&a.position);
+            // R_ne^T maps ECEF to NED: the Rot<Ne,Ecef> inverse
+            let v: Vec3<Ned> = Rot::<Ned, Ecef>::at(g.lat_rad, g.lon_rad).inverse()
+                * Vec3::new(
+                    (b.position.x() - a.position.x()) / dt,
+                    (b.position.y() - a.position.y()) / dt,
+                    (b.position.z() - a.position.z()) / dt,
+                );
+            Some((v.x(), v.y()))
+        })
+        .collect()
+}
+
+struct Segment {
+    t0: GpsTime,
+    t_last: GpsTime,
+    /// Sum of unit heading vectors (north, east): points along the mean heading.
+    sum: (f64, f64),
+}
+
+/// Survey lines of a trajectory, in time order, single pass.
+///
+/// A line starts at a sample with horizontal speed >= `LINE_MIN_SPEED_MPS` and ends when the speed
+/// drops below it, the heading differs from the line's mean heading by more than `LINE_HEADING_RAD`,
+/// or the trajectory has a gap longer than `MAX_GAP_NS`. After a heading break the next line starts at
+/// that same sample. Segments shorter than `LINE_MIN_DURATION_S` are dropped. Heading is measured
+/// from north towards east.
+pub fn survey_lines(traj: &Trajectory) -> Vec<SurveyLine> {
+    let s = traj.samples();
+    let mut lines = Vec::new();
+    let mut seg: Option<Segment> = None;
+    let close = |seg: &mut Option<Segment>, lines: &mut Vec<SurveyLine>| {
+        if let Some(g) = seg.take()
+            && (g.t_last.as_ns() - g.t0.as_ns()) as f64 / NS_PER_S >= LINE_MIN_DURATION_S
+        {
+            lines.push(SurveyLine {
+                t0: g.t0,
+                t1: g.t_last,
+            });
+        }
+    };
+    for (i, v) in velocities(traj).into_iter().enumerate() {
+        let Some(sample) = s.get(i) else { break };
+        let fast = v.filter(|&(n, e)| n.hypot(e) >= LINE_MIN_SPEED_MPS);
+        let Some((n, e)) = fast else {
+            close(&mut seg, &mut lines);
+            continue;
+        };
+        let speed = n.hypot(e);
+        let u = (n / speed, e / speed);
+        // a gap needs no check here: `velocities` is None just before it, which closes the line
+        if let Some(g) = &seg {
+            // angle between u and the mean direction, atan2(cross, dot): no wraparound
+            let cross = g.sum.0 * u.1 - g.sum.1 * u.0;
+            let dot = g.sum.0 * u.0 + g.sum.1 * u.1;
+            if cross.atan2(dot).abs() > LINE_HEADING_RAD {
+                close(&mut seg, &mut lines);
+            }
+        }
+        let g = seg.get_or_insert(Segment {
+            t0: sample.t,
+            t_last: sample.t,
+            sum: (0.0, 0.0),
+        });
+        g.sum = (g.sum.0 + u.0, g.sum.1 + u.1);
+        g.t_last = sample.t;
+    }
+    close(&mut seg, &mut lines);
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::Body;
+    use crate::trajectory::Sample;
+    use crate::wgs84::Geodetic;
+
+    const STEP_MS: i64 = 20;
+    // synthetic place, not a real flight
+    const LAT0: f64 = 10.0;
+    const LON0: f64 = 20.0;
+    const EARTH_R: f64 = 6.371e6;
+
+    /// 50 Hz trajectory from legs (seconds, heading degrees from north, speed m/s), flat-earth.
+    fn traj(legs: &[(f64, f64, f64)]) -> Trajectory {
+        let (mut n, mut e, mut ms) = (0.0_f64, 0.0_f64, 0_i64);
+        let mut out = Vec::new();
+        let mut push = |n: f64, e: f64, ms: i64| {
+            let g = Geodetic {
+                lat_rad: LAT0.to_radians() + n / EARTH_R,
+                lon_rad: LON0.to_radians() + e / (EARTH_R * LAT0.to_radians().cos()),
+                h_m: 100.0,
+            };
+            out.push(Sample {
+                t: GpsTime::from_ns(1_000_000_000_000_000_000 + ms * 1_000_000),
+                position: g.to_ecef(),
+                attitude: Rot::<Body, Ned>::from_rpy(0.0, 0.0, 0.0),
+            });
+        };
+        push(n, e, ms);
+        for &(secs, head_deg, speed) in legs {
+            let (sh, ch) = head_deg.to_radians().sin_cos();
+            for _ in 0..(secs * 1000.0) as i64 / STEP_MS {
+                n += speed * ch * STEP_MS as f64 / 1e3;
+                e += speed * sh * STEP_MS as f64 / 1e3;
+                ms += STEP_MS;
+                push(n, e, ms);
+            }
+        }
+        Trajectory::from_samples(out).unwrap()
+    }
+
+    fn secs(l: &SurveyLine) -> (f64, f64) {
+        let t0 = 1_000_000_000_000_000_000_i64;
+        (
+            (l.t0.as_ns() - t0) as f64 / 1e9,
+            (l.t1.as_ns() - t0) as f64 / 1e9,
+        )
+    }
+
+    #[test]
+    fn east_heading_is_plus_90_degrees() {
+        let v = velocities(&traj(&[(5.0, 90.0, 5.0)]));
+        let (n, e) = v[10].unwrap();
+        assert!(n.abs() < 0.05 && (e - 5.0).abs() < 0.05);
+        assert!((e.atan2(n).to_degrees() - 90.0).abs() < 1.0);
+        let (n, e) = velocities(&traj(&[(5.0, 0.0, 5.0)]))[10].unwrap();
+        assert!((n - 5.0).abs() < 0.05 && e.abs() < 0.05);
+    }
+
+    #[test]
+    fn out_and_back_gives_two_lines() {
+        // the last second of a trajectory has no forward velocity, so a line ends up to 1 s early
+        let lines = survey_lines(&traj(&[(60.0, 0.0, 5.0), (60.0, 180.0, 5.0)]));
+        assert_eq!(lines.len(), 2);
+        let (a, b) = (secs(&lines[0]), secs(&lines[1]));
+        assert!(a.0.abs() < 1e-9 && (a.1 - 60.0).abs() < 1.0, "{a:?}");
+        assert!(
+            (b.0 - 60.0).abs() < 1.0 && (b.1 - 120.0).abs() < 1.5,
+            "{b:?}"
+        );
+    }
+
+    #[test]
+    fn standing_still_or_slow_gives_none() {
+        assert!(survey_lines(&traj(&[(60.0, 0.0, 0.0)])).is_empty());
+        assert!(survey_lines(&traj(&[(60.0, 0.0, 2.0)])).is_empty());
+    }
+
+    #[test]
+    fn short_line_is_dropped() {
+        assert!(survey_lines(&traj(&[(15.0, 0.0, 5.0)])).is_empty());
+        let lines = survey_lines(&traj(&[
+            (10.0, 0.0, 0.0),
+            (30.0, 0.0, 5.0),
+            (10.0, 0.0, 0.0),
+        ]));
+        assert_eq!(lines.len(), 1);
+    }
+
+    #[test]
+    fn gentle_drift_stays_one_line() {
+        // 40 s at 0 deg then 40 s at 5 deg: stays within 10 degrees of the mean
+        assert_eq!(
+            survey_lines(&traj(&[(40.0, 0.0, 5.0), (40.0, 5.0, 5.0)])).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn heading_step_splits_or_ends_the_line() {
+        // 15 degree step: both parts long enough, two lines; the second starts at the break
+        let lines = survey_lines(&traj(&[(40.0, 0.0, 5.0), (40.0, 15.0, 5.0)]));
+        assert_eq!(lines.len(), 2);
+        assert!(lines[1].t0 > lines[0].t1);
+        // remainder of 15 s is dropped: one line
+        assert_eq!(
+            survey_lines(&traj(&[(40.0, 0.0, 5.0), (15.0, 15.0, 5.0)])).len(),
+            1
+        );
+        // heading across north (358 -> 2 degrees) is a 4 degree change, not 356
+        assert_eq!(
+            survey_lines(&traj(&[(40.0, 358.0, 5.0), (40.0, 2.0, 5.0)])).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn gap_ends_a_line() {
+        let a = traj(&[(40.0, 0.0, 5.0)]);
+        let mut s = a.samples().to_vec();
+        // second copy of the same samples shifted 10 s later: 10 s gap, same heading continues
+        let shifted: Vec<Sample> = a
+            .samples()
+            .iter()
+            .map(|x| Sample {
+                t: GpsTime::from_ns(x.t.as_ns() + 50_000_000_000),
+                ..*x
+            })
+            .collect();
+        s.extend(shifted);
+        assert_eq!(survey_lines(&Trajectory::from_samples(s).unwrap()).len(), 2);
+    }
+}

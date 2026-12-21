@@ -161,6 +161,16 @@ pub fn summarize(epochs: &[PosEpoch]) -> PosSummary {
     }
 }
 
+/// Count epochs with `t0 <= t <= t1` (inclusive) per quality.
+pub fn summarize_window(epochs: &[PosEpoch], t0: GpsTime, t1: GpsTime) -> PosSummary {
+    let inside: Vec<PosEpoch> = epochs
+        .iter()
+        .filter(|e| e.t >= t0 && e.t <= t1)
+        .copied()
+        .collect();
+    summarize(&inside)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,6 +199,16 @@ mod tests {
         assert!((s.fix_pct - 100.0 / 3.0).abs() < 1e-9);
         assert_eq!(s.t0, Some(e[0].t));
         assert_eq!(s.t1, Some(e[2].t));
+    }
+
+    #[test]
+    fn window_is_inclusive() {
+        let e = read_pos(POS.as_bytes()).unwrap();
+        let s = summarize_window(&e, e[0].t, e[1].t);
+        assert_eq!((s.epochs, s.t0, s.t1), (2, Some(e[0].t), Some(e[1].t)));
+        assert!((s.fix_pct - 50.0).abs() < 1e-9);
+        assert_eq!(summarize_window(&e, e[1].t, e[1].t).epochs, 1);
+        assert_eq!(summarize_window(&e, e[2].t, e[0].t).epochs, 0);
     }
 
     #[test]
