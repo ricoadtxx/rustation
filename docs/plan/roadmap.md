@@ -41,7 +41,7 @@ Terlalu besar untuk satu PR, dan sebagian terblokir: belum ada LAS CloudStation 
 | 2.2 | Dokumen konvensi frame di `docs/` dan tipe `geo` | selesai 2026-12-21 ([docs/frames.md](../frames.md), [geo/SPEC.md](../../geo/SPEC.md)); konvensi berlabel asumsi dicek di 2.4 |
 | 2.3 | Interpolasi trajektori EKF real-time (`ins`/`geo`) | selesai 2026-12-21 (`geo::trajectory`, [geo/SPEC.md](../../geo/SPEC.md), [docs/frames.md](../frames.md)); hanya sampel mode 4, linear ECEF + slerp, celah maks 50 ms |
 | 2.4a | Georeferensi dan `R_nominal`, cek waktu Hesai | selesai 2026-12-22 (`geo::georef`, [georef-axis.md](../research/georef-axis.md)); `QUBE240_AXIS_MAP` = `AxisMap::ALL[19]`, waktu paket UTC |
-| 2.4b | ADR CRS dan proyeksi UTM (Transverse Mercator sendiri, zona otomatis, tinggi ellipsoid) | belum |
+| 2.4b | ADR CRS dan proyeksi UTM (Transverse Mercator sendiri, zona otomatis, tinggi ellipsoid) | selesai 2026-12-22 |
 | 2.5 | `rustation process` (parse, georeferensi, `lasio`) | belum |
 | 2.6 | `validate`: perbandingan cloud-to-cloud dengan LAS CloudStation sebagai baseline | menunggu LAS CloudStation |
 

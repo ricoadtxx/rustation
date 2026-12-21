@@ -8,6 +8,7 @@ pub mod qc;
 pub mod sensor;
 pub mod tolerance;
 mod trajectory;
+mod utm;
 pub mod wgs84;
 
 pub use axis_map::{AxisMap, GeoError};
@@ -16,3 +17,4 @@ pub use georef::{Georeferencer, LidarMount, LocalNed, QUBE240_AXIS_MAP, georefer
 pub use trajectory::{
     Pose, Sample, Trajectory, TrajectoryError, TrajectoryReport, trajectory_from_sbg,
 };
+pub use utm::{Utm, UtmPoint};

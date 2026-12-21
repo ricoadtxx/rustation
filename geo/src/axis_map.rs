@@ -10,6 +10,8 @@ pub enum GeoError {
     NotSignedPermutation,
     /// A signed permutation with determinant -1 (a mirror, not a rotation).
     Mirror,
+    /// UTM zone outside 1..=60.
+    BadUtmZone(u8),
 }
 
 impl std::fmt::Display for GeoError {
@@ -17,6 +19,7 @@ impl std::fmt::Display for GeoError {
         f.write_str(match self {
             Self::NotSignedPermutation => "matrix is not a signed permutation matrix",
             Self::Mirror => "signed permutation has determinant -1 (not a rotation)",
+            Self::BadUtmZone(z) => return write!(f, "UTM zone {z} is outside 1..=60"),
         })
     }
 }

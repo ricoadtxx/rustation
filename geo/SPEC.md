@@ -3,7 +3,7 @@
 ## Tujuan
 Mengubah titik sensor menjadi koordinat peta memakai trajektori dan kalibrasi, menyesuaikan antar-strip, dan mengikat ke GCP.
 
-Langkah 2.2: tipe frame dan konvensi. Langkah 2.3: trajektori EKF real-time dan interpolasinya. Langkah 2.4a (sekarang): georeferensi titik lidar dan alat QC untuk memilih `R_nominal`. Strip adjustment, CRS, dan GCP belum ada. Konvensi lengkap dan contoh numerik: [docs/frames.md](../docs/frames.md).
+Langkah 2.2: tipe frame dan konvensi. Langkah 2.3: trajektori EKF real-time dan interpolasinya. Langkah 2.4a: georeferensi titik lidar dan alat QC untuk memilih `R_nominal`. Langkah 2.4b (sekarang): proyeksi UTM. Strip adjustment dan GCP belum ada. Konvensi lengkap dan contoh numerik: [docs/frames.md](../docs/frames.md).
 
 ## API publik
 - Frame (tipe kosong): `Sensor`, `Body` (FRD), `Ned`, `Ecef`.
@@ -13,7 +13,7 @@ Langkah 2.2: tipe frame dan konvensi. Langkah 2.3: trajektori EKF real-time dan 
   - `Rot::<Sensor, Body>::mounting([roll, pitch, heading], AxisMap)` = `R_boresight · R_nominal`.
   - `Rot::<Ned, Ecef>::at(lat, lon)` (`R_ne`).
 - `AxisMap`: `ALL` (24 pemetaan sumbu, det +1, urutan tetap), `from_matrix([[i8; 3]; 3]) -> Result<_, GeoError>`, `to_rot()`.
-- `GeoError`: `NotSignedPermutation`, `Mirror`.
+- `GeoError`: `NotSignedPermutation`, `Mirror`, `BadUtmZone(u8)`.
 - `wgs84`: `A`, `F`, `B`, `E2`; `Geodetic { lat_rad, lon_rad, h_m }` dengan `to_ecef()`; `ecef_to_geodetic(&Vec3<Ecef>) -> Geodetic`; `ellipsoid_height(alt_msl_m, undulation_m)`.
 - `sensor::hesai_point(range_m, azimuth_rad, elevation_rad) -> Vec3<Sensor>`.
 - `Sample { t: GpsTime, position: Vec3<Ecef>, attitude: Rot<Body, Ned> }`; `Pose { t, position, r_ne, r_nb }`. `Debug` keduanya, dan `Trajectory`, disamarkan (hanya waktu dan jumlah).
@@ -24,10 +24,12 @@ Langkah 2.2: tipe frame dan konvensi. Langkah 2.3: trajektori EKF real-time dan 
 - `georeference(Vec3<Sensor>, &Pose, &LidarMount) -> Vec3<Ecef>` = `r_e + R_ne·R_nb·(R_bs·p_s + l_b)`.
 - `Georeferencer::new(&Trajectory, &LidarCalibration, AxisMap) -> Option<_>` (32 mounting per channel menurut set terpilih); `point(&LidarReturn) -> Option<Vec3<Ecef>>` (`None` di luar trajektori atau di celah). `Debug` disamarkan.
 - `LocalNed::new(&Pose)`: bidang singgung lokal untuk QC (bukan CRS). `to_ned`, `to_ecef`.
-- `QUBE240_AXIS_MAP`: `AxisMap` Qube 240. SEMENTARA (identitas) sampai `examples/axis_search.rs` diukur.
+- `QUBE240_AXIS_MAP`: `AxisMap` Qube 240 = `AxisMap::ALL[19]`, diukur dengan `examples/axis_search.rs` ([georef-axis.md](../docs/research/georef-axis.md)).
 - `qc::spread_metric(&[Vec3<Ned>]) -> Option<Spread>`: sebaran vertikal (p90 - p10 komponen down) per sel 1 m, median atas sel dengan >= 10 titik; alat peringkat hipotesis, bukan angka akurasi.
 - `examples/axis_search.rs <folder_penerbangan> <folder_kalibrasi_lidar> [stride] [radius_m]`: menyaring `AxisMap::ALL` secara fisik dan mencetak tabel sebaran per kandidat dan hipotesis waktu (UTC atau GPST). Hanya angka metrik yang dicetak.
-- `tolerance`: `MAX_GAP_NS` (50 ms), `QC_CELL_M`, `QC_MIN_CELL_POINTS`, plus konstanta toleransi tes (roundtrip, rotasi, sikap, contoh).
+- `Utm { zone, south }`: UTM WGS84 (deret Krueger orde 6, Karney 2011; k0 0,9996, FE 500000, FN 0 atau 10000000 di selatan). `new(zone 1..=60, south) -> Result<_, GeoError>`, `for_geodetic(&Geodetic)` (zona dari bujur, `south` dari tanda lintang; satu zona per penerbangan, dipilih dari titik tengah), `zone()`, `south()`, `forward(&Geodetic) -> UtmPoint`, `inverse(&UtmPoint) -> Geodetic`, `epsg()` (326xx/327xx), `wkt()` (OGC WKT 1 untuk header LAS). Tinggi elipsoid diteruskan tanpa diubah. Tanpa pengecualian zona Norwegia/Svalbard. Akurasi diuji untuk titik dalam 10° dari meridian tengah; zona pilihan pemanggil yang jauh dari titik tidak dicek (deret Krüger akurat sampai sekitar 3900 km dari meridian tengah).
+- `UtmPoint { easting_m, northing_m, h_m }`.
+- `tolerance`: `TM_M` (galat TM maju/balik terhadap TMcoords Karney dan roundtrip, 1e-6 m), `TM_SCALE_REL`, `NEWTON_REL`, `PUBLISHED_MM` (tes), `MAX_GAP_NS` (50 ms), `QC_CELL_M`, `QC_MIN_CELL_POINTS`, plus konstanta toleransi tes (roundtrip, rotasi, sikap, contoh).
 
 ## Invariant
 - f64 dan satuan SI (radian, meter) di dalam kode. Derajat hanya di batas I/O.
@@ -42,7 +44,7 @@ Langkah 2.2: tipe frame dan konvensi. Langkah 2.3: trajektori EKF real-time dan 
 
 ## Non-goals
 - Klasifikasi ground (v0.4+).
-- Transformasi CRS sebelum ADR CRS diterima.
+- CRS selain UTM WGS84 ([ADR-011](../docs/adr/ADR-011-crs.md)), geoid dan tinggi ortometrik.
 - Strip adjustment dan GCP (langkah berikutnya).
 
 ## Rujukan
