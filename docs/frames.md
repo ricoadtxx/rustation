@@ -124,7 +124,7 @@ R_boresight = Rz(heading) · Ry(pitch) · Rx(roll)      (dari boresight .profile
 ```
 
 - `R_nominal` adalah salah satu dari 24 pemetaan sumbu (matriks permutasi bertanda dengan det +1; `AxisMap::ALL`, urutan tetap, indeks 0 = identitas). Pilihan `R_nominal` ditetapkan dengan data di langkah 2.4; sampai saat itu tidak ada nilai bawaan.
-- `R_nominal` untuk Qube 240 = `AxisMap::ALL[19]` (`QUBE240_AXIS_MAP`): x badan = z sensor, y badan = −x sensor, z badan = −y sensor. [konsisten data 2.4a]
+- `R_nominal` untuk Qube 640 = `AxisMap::ALL[19]` (`QUBE640_AXIS_MAP`): x badan = z sensor, y badan = −x sensor, z badan = −y sensor. [konsisten data 2.4a]
 - Urutan `R_boresight` di atas dan penerapannya setelah `R_nominal`: [asumsi]; sudutnya < 1°, di bawah daya pisah metrik 2.4a, dicek terhadap pembanding di 2.6.
 - Lever arm `l_b`: dalam frame badan FRD, meter. [asumsi]
 

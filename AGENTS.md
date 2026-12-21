@@ -5,7 +5,7 @@ Bagian bertanda `TODO` diisi setelah riset (Tahap 0) dan ADR selesai. Jangan men
 
 ## 1. Proyek
 - Nama: **RUSTATION** (identifier: `rustation`). Lisensi: GPL-3.0 (`GPL-3.0-only`, ADR-007).
-- Tujuan: aplikasi desktop dan CLI yang mengubah data lapangan LiDAR UAV YellowScan (Qube 240, Hesai XT32M2X) menjadi point cloud LAS/LAZ yang terkoreksi: parser, trajektori (PPK + INS), georeferensi, strip adjustment, dan pewarnaan RGB dari foto udara.
+- Tujuan: aplikasi desktop dan CLI yang mengubah data lapangan LiDAR UAV YellowScan (Qube 640, Hesai XT32M2X) menjadi point cloud LAS/LAZ yang terkoreksi: parser, trajektori (PPK + INS), georeferensi, strip adjustment, dan pewarnaan RGB dari foto udara.
 - Platform: Windows lebih dulu. Satu basis kode. Platform dev utama: Windows x86_64, MSVC (ADR-001).
 - Pelaksana: 1 manusia (pemilik, pengambil keputusan) + agen AI. Penguji beta: seorang surveyor (v0.1).
 - Lingkup v0.1: seluruh alur dari file mentah sampai LAS berwarna, lewat CLI dan aplikasi desktop (ROADMAP.md). Kualitas warna lanjutan masuk v0.2.

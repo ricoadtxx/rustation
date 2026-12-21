@@ -1,6 +1,6 @@
 # RUSTATION
 
-RUSTATION is an open-source tool that turns raw YellowScan UAV LiDAR field data (Qube 240, Hesai XT32M2X) into corrected, colored LAS/LAZ point clouds: it reads the sensor files, computes the trajectory (PPK + INS), georeferences the points, adjusts strips against each other and ground control points, and colors the cloud from aerial photos. It comes as a command line tool and a desktop app. It is written in Rust and targets Windows first.
+RUSTATION is an open-source tool that turns raw YellowScan UAV LiDAR field data (Qube 640, Hesai XT32M2X) into corrected, colored LAS/LAZ point clouds: it reads the sensor files, computes the trajectory (PPK + INS), georeferences the points, adjusts strips against each other and ground control points, and colors the cloud from aerial photos. It comes as a command line tool and a desktop app. It is written in Rust and targets Windows first.
 
 **Status: pre-development (Stage 0, research and ADRs).** There is no code and no release yet. Everything below is planned, not delivered. The first release, v0.1, covers the whole path from raw files to a colored LAS. Milestones are in [ROADMAP.md](ROADMAP.md).
 
@@ -50,7 +50,7 @@ cargo build --release --workspace --locked
 ## Known limitations
 
 - Windows only in the first releases.
-- Only the YellowScan Qube 240 and the Hesai XT32M2X are in scope. Other sensors need an ADR and owner approval.
+- Only the YellowScan Qube 640 and the Hesai XT32M2X are in scope. Other sensors need an ADR and owner approval.
 - Quality is judged against CloudStation output and ground control points on the same flights. Thresholds are set after the first baseline exists, so no accuracy figures are promised yet.
 - PPK uses RTKLIB as an external component (ADR-002, proposed).
 - In v0.1, forest flights rely on an SNR mask in PPK and a loosely coupled filter; fix rate may drop under dense canopy until the tightly coupled filter arrives in v0.3.

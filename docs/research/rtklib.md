@@ -40,7 +40,7 @@ Dari `convbin.c` rtklibexplorer [11]:
 - Format input (`-r`): `rtcm2`, `rtcm3`, `nov`, `ubx` ("u-blox receivers (LEA-4T/5T/6T/7T/M8T/F9)"), `sbp`, `hemis`, `stq`, `javad`, `nvs`, `binex`, `rt17`, `sbf`, `unicore`, `rinex`. Format ditebak dari ekstensi jika `-r` kosong.
 - Opsi relevan: `-od` (Doppler), `-os` (SNR), `-oi`, `-f freq`, `-v ver` (default RINEX 3.04), `-hc`.
 - Yang tidak terverifikasi dari sumber: bahwa decoder `ubx` menangani pesan RAWX dan SFRBX. Daftar "LEA-4T/5T/6T/7T/M8T/F9" tidak menyebut nama pesan. Asumsi: RAWX/SFRBX didukung karena tipe M8T/F9 memakainya; harus diuji dengan data nyata (kaitan: UBX ke RINEX di `gnss/`).
-- Receiver di Qube 240 dan format log (UBX atau lain) harus dipastikan dari `data/MANIFEST.md`, di luar lingkup riset ini.
+- Receiver di Qube 640 dan format log (UBX atau lain) harus dipastikan dari `data/MANIFEST.md`, di luar lingkup riset ini.
 
 ### rnx2rtkp
 
@@ -96,7 +96,7 @@ Dari `rnx2rtkp.c` [12] dan `options.c` [13]:
 ## Pertanyaan terbuka
 
 - Apakah zip rilis berisi `rnx2rtkp.exe` dan `convbin.exe` Windows (CLI), atau hanya GUI?
-- Apakah `convbin -r ubx` membaca RAWX/SFRBX dari log receiver Qube 240 yang sebenarnya?
+- Apakah `convbin -r ubx` membaca RAWX/SFRBX dari log receiver Qube 640 yang sebenarnya?
 - Format tabel `pos1-snrmask_L*` dan nilai optimal untuk hutan (diukur, bukan ditebak).
 - Format kolom dan skala waktu `.pos`; perlukah `out-solformat=xyz` atau `llh`?
 - Kebutuhan base station: sumber RINEX base dan dokumen kalibrasi antena.

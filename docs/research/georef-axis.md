@@ -4,7 +4,7 @@ Tanggal: 2026-12-22. Langkah v0.1 2.4a. Alat: `cargo run --release -p rustation-
 
 ## Pertanyaan
 
-1. `R_nominal` yang mana, dari 24 pemetaan sumbu `AxisMap::ALL`, yang memetakan frame sensor Hesai ke frame badan IMU pada Qube 240? Di atasnya, boresight `.profile` (sudut kecil) diterapkan lebih dulu (`docs/frames.md`).
+1. `R_nominal` yang mana, dari 24 pemetaan sumbu `AxisMap::ALL`, yang memetakan frame sensor Hesai ke frame badan IMU pada Qube 640? Di atasnya, boresight `.profile` (sudut kecil) diterapkan lebih dulu (`docs/frames.md`).
 2. Apakah waktu paket Hesai UTC (GPST = UTC + 18 s, sesuai manual) atau sudah GPST?
 
 ## Metode
@@ -36,7 +36,7 @@ Matriks kandidat 19 (baris = sumbu badan dalam sumbu sensor): `[0, 0, 1]`, `[-1,
 
 ## Kesimpulan
 
-- **`QUBE240_AXIS_MAP = AxisMap::ALL[19]`.** Ia satu-satunya kandidat dengan median sebaran di bawah 1 m pada kedua penerbangan. Runner-up lebih dari 10 kali lebih buruk: rasio 0,035 (sample1) dan 0,098 (sample2) pada tes data yang memakai subsampel stride 4. Tes `geo/tests/georef_data.rs` menjaga hasil ini dengan `AXIS_MARGIN_RATIO` = 0,3.
+- **`QUBE640_AXIS_MAP = AxisMap::ALL[19]`.** Ia satu-satunya kandidat dengan median sebaran di bawah 1 m pada kedua penerbangan. Runner-up lebih dari 10 kali lebih buruk: rasio 0,035 (sample1) dan 0,098 (sample2) pada tes data yang memakai subsampel stride 4. Tes `geo/tests/georef_data.rs` menjaga hasil ini dengan `AXIS_MARGIN_RATIO` = 0,3.
 - **Waktu paket Hesai adalah UTC**, seperti di manual. Dengan leap 0 semua kandidat buruk (19–35 m).
 - **Konvensi yang ikut teruji bersama:** frame sensor dengan X ke kanan, badan FRD, NED, Euler ZYX, dan tinggi ellipsoid. Ini bukan bukti terpisah untuk tiap konvensi: kombinasinya konsisten dengan data. Sumbu X ke kanan didukung karena frame sensor yang tercermin tidak dapat dikoreksi oleh rotasi murni mana pun.
 
