@@ -25,3 +25,12 @@ pub const ROTATION: f64 = 1e-12;
 /// Largest allowed difference of a computed coordinate from a documented example, metres.
 /// About ten ulp at Earth-radius magnitudes (one ulp of 6.4e6 m is about 9e-10 m).
 pub const EXAMPLE_M: f64 = 1e-8;
+
+/// Side of the square N-E cells of the QC spread metric (`qc::spread_metric`), metres. One metre
+/// is small enough that terrain slope adds little to the vertical spread and large enough to hold
+/// returns of two overlapping strips.
+pub const QC_CELL_M: f64 = 1.0;
+
+/// Fewest points a cell needs to enter the QC spread metric; with fewer, the p10 and p90 of the
+/// down component are not stable.
+pub const QC_MIN_CELL_POINTS: usize = 10;

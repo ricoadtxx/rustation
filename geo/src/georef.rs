@@ -1,0 +1,227 @@
+//! Georeferencing: a lidar point in the sensor frame to ECEF, using the pose at the firing time
+//! and the mounting. Formula and frames: `docs/frames.md`.
+//!
+//! Sensitive data: positions and calibration, so `Debug` of the types here prints nothing of them.
+use std::fmt;
+
+use rustation_parse::calib::{LidarCalibration, Mounting};
+use rustation_parse::hesai::LidarReturn;
+
+use crate::axis_map::AxisMap;
+use crate::frame::{Body, Ecef, Ned, Rot, Sensor, Vec3};
+use crate::sensor::hesai_point;
+use crate::trajectory::{Pose, Trajectory};
+
+/// Number of Hesai channels.
+const CHANNELS: usize = 32;
+
+/// Nominal Hesai-to-IMU axis map of the Qube 240 (rows: body x = sensor z, body y = -sensor x,
+/// body z = -sensor y). Chosen by `axis_search` on both sample flights: it is the only candidate
+/// with a sub-metre median cell spread (see `docs/research/georef-axis.md`).
+pub const QUBE240_AXIS_MAP: AxisMap = AxisMap::ALL[19];
+
+/// Lidar mounting in the body frame: `R_bs` (sensor to body) and the lever arm `l_b` (metres).
+#[derive(Clone, Copy)]
+pub struct LidarMount {
+    pub r_bs: Rot<Sensor, Body>,
+    pub lever_b: Vec3<Body>,
+}
+
+impl fmt::Debug for LidarMount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("LidarMount { .. }")
+    }
+}
+
+impl LidarMount {
+    /// `R_bs = R_boresight * R_nominal(axis)`, lever arm as given.
+    pub fn new(m: &Mounting, axis: AxisMap) -> Self {
+        let [x, y, z] = m.lever_arm_m;
+        Self {
+            r_bs: Rot::<Sensor, Body>::mounting(m.boresight_rad, axis),
+            lever_b: Vec3::new(x, y, z),
+        }
+    }
+}
+
+/// `p_e = r_e + R_ne * R_nb * (R_bs * p_s + l_b)`.
+pub fn georeference(p_s: Vec3<Sensor>, pose: &Pose, mount: &LidarMount) -> Vec3<Ecef> {
+    let p_b = mount.r_bs * p_s + mount.lever_b;
+    pose.position + pose.r_ne * (pose.r_nb * p_b)
+}
+
+/// Georeferences returns of one flight: trajectory, the 32 per-channel mountings, and the axis map.
+pub struct Georeferencer<'a> {
+    trajectory: &'a Trajectory,
+    mounts: [LidarMount; CHANNELS],
+}
+
+impl fmt::Debug for Georeferencer<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Georeferencer { .. }")
+    }
+}
+
+impl<'a> Georeferencer<'a> {
+    /// `None` when a channel has no mounting (cannot happen for a parsed `.profile`).
+    pub fn new(
+        trajectory: &'a Trajectory,
+        lidar: &LidarCalibration,
+        axis: AxisMap,
+    ) -> Option<Self> {
+        let mut mounts = [LidarMount {
+            r_bs: axis.to_rot(),
+            lever_b: Vec3::new(0.0, 0.0, 0.0),
+        }; CHANNELS];
+        for (i, slot) in mounts.iter_mut().enumerate() {
+            *slot = LidarMount::new(lidar.mounting_for_channel(u8::try_from(i + 1).ok()?)?, axis);
+        }
+        Some(Self { trajectory, mounts })
+    }
+
+    /// ECEF position of a return. `None` outside the trajectory (or in a gap), or for a channel
+    /// outside 1..=32.
+    pub fn point(&self, r: &LidarReturn) -> Option<Vec3<Ecef>> {
+        let mount = self.mounts.get(usize::from(r.channel).checked_sub(1)?)?;
+        let pose = self.trajectory.pose(r.time)?;
+        Some(georeference(
+            hesai_point(r.range_m, r.azimuth_rad, r.elevation_rad),
+            &pose,
+            mount,
+        ))
+    }
+}
+
+/// Local tangent frame at an origin pose, for QC. Not a CRS.
+#[derive(Clone, Copy)]
+pub struct LocalNed {
+    origin: Vec3<Ecef>,
+    r_ne: Rot<Ned, Ecef>,
+}
+
+impl fmt::Debug for LocalNed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("LocalNed { .. }")
+    }
+}
+
+impl LocalNed {
+    pub fn new(origin: &Pose) -> Self {
+        Self {
+            origin: origin.position,
+            r_ne: origin.r_ne,
+        }
+    }
+
+    pub fn to_ned(&self, p: Vec3<Ecef>) -> Vec3<Ned> {
+        self.r_ne.inverse() * (p - self.origin)
+    }
+
+    pub fn to_ecef(&self, p: Vec3<Ned>) -> Vec3<Ecef> {
+        self.origin + self.r_ne * p
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tolerance::{EXAMPLE_M, ROUNDTRIP_M};
+    use crate::wgs84::{A, Geodetic};
+    use proptest::prelude::*;
+    use std::f64::consts::FRAC_PI_2;
+
+    fn pose_at(lat_deg: f64, lon_deg: f64, rpy: [f64; 3]) -> Pose {
+        let g = Geodetic {
+            lat_rad: lat_deg.to_radians(),
+            lon_rad: lon_deg.to_radians(),
+            h_m: 100.0,
+        };
+        Pose {
+            t: rustation_time::GpsTime::from_ns(0),
+            position: g.to_ecef(),
+            r_ne: Rot::<Ned, Ecef>::at(g.lat_rad, g.lon_rad),
+            r_nb: Rot::<Body, Ned>::from_rpy(rpy[0], rpy[1], rpy[2]),
+        }
+    }
+
+    fn mount(axis: AxisMap, lever: [f64; 3]) -> LidarMount {
+        LidarMount {
+            r_bs: axis.to_rot(),
+            lever_b: Vec3::new(lever[0], lever[1], lever[2]),
+        }
+    }
+
+    fn close(v: Vec3<Ecef>, want: [f64; 3]) {
+        assert!((v.x() - want[0]).abs() < EXAMPLE_M, "x {v:?}");
+        assert!((v.y() - want[1]).abs() < EXAMPLE_M, "y {v:?}");
+        assert!((v.z() - want[2]).abs() < EXAMPLE_M, "z {v:?}");
+    }
+
+    // At (0, 0): N = +Z, E = +Y, D = -X (ECEF), height 100 m -> r_e = (A + 100, 0, 0).
+    #[test]
+    fn identity_attitude_at_the_equator() {
+        let pose = pose_at(0.0, 0.0, [0.0; 3]);
+        // body x (forward) = north, y = east, z = down
+        let p = georeference(
+            Vec3::new(1.0, 2.0, 3.0),
+            &pose,
+            &mount(AxisMap::ALL[0], [0.0; 3]),
+        );
+        close(p, [A + 100.0 - 3.0, 2.0, 1.0]);
+    }
+
+    #[test]
+    fn lever_arm_only() {
+        let pose = pose_at(0.0, 0.0, [0.0; 3]);
+        let p = georeference(
+            Vec3::new(0.0, 0.0, 0.0),
+            &pose,
+            &mount(AxisMap::ALL[0], [0.5, -0.25, 0.1]),
+        );
+        close(p, [A + 100.0 - 0.1, -0.25, 0.5]);
+    }
+
+    #[test]
+    fn yaw_90_turns_forward_to_east() {
+        let pose = pose_at(0.0, 0.0, [0.0, 0.0, FRAC_PI_2]);
+        let p = georeference(
+            Vec3::new(10.0, 0.0, 0.0),
+            &pose,
+            &mount(AxisMap::ALL[0], [0.0; 3]),
+        );
+        close(p, [A + 100.0, 10.0, 0.0]);
+    }
+
+    #[test]
+    fn local_ned_roundtrip_and_axes() {
+        let pose = pose_at(-6.2, 106.8, [0.0; 3]);
+        let l = LocalNed::new(&pose);
+        let n = l.to_ned(pose.position);
+        assert!(n.norm() < ROUNDTRIP_M);
+        let q = Vec3::<Ned>::new(12.0, -7.0, 3.5);
+        let back = l.to_ned(l.to_ecef(q));
+        assert!((back - q).norm() < ROUNDTRIP_M);
+        // 10 m up in ECEF terms is -10 m down
+        let up = pose.position + pose.r_ne * Vec3::new(0.0, 0.0, -10.0);
+        assert!((l.to_ned(up).z() + 10.0).abs() < ROUNDTRIP_M);
+    }
+
+    proptest! {
+        #[test]
+        fn distance_from_the_lever_point_is_preserved(
+            lat in -80.0f64..80.0, lon in -180.0f64..180.0,
+            roll in -3.1f64..3.1, pitch in -1.5f64..1.5, yaw in -3.1f64..3.1,
+            idx in 0usize..24,
+            ps in prop::array::uniform3(-100.0f64..100.0),
+            lever in prop::array::uniform3(-1.0f64..1.0),
+        ) {
+            let pose = pose_at(lat, lon, [roll, pitch, yaw]);
+            let m = mount(AxisMap::ALL[idx], lever);
+            let p = georeference(Vec3::new(ps[0], ps[1], ps[2]), &pose, &m);
+            let anchor = georeference(Vec3::new(0.0, 0.0, 0.0), &pose, &m);
+            let norm = (ps[0] * ps[0] + ps[1] * ps[1] + ps[2] * ps[2]).sqrt();
+            // 1e-8 m: ECEF values near 6.4e6 m carry about 1e-9 m of rounding
+            prop_assert!(((p - anchor).norm() - norm).abs() < EXAMPLE_M);
+        }
+    }
+}

@@ -7,14 +7,15 @@ Dokumen ini adalah sumber kebenaran konvensi frame untuk georeferensi (AGENTS.md
 - **[manual]**: tertulis di manual vendor.
 - **[T via QC prototipe]**: tidak ada dokumen; prototipe lama menemukan konvensi ini dari QC data (pemeriksaan kualitas), bukan dari dokumentasi. Dikonfirmasi data di langkah 2.4.
 - **[asumsi]**: belum ada sumber. Wajib dicek di langkah 2.4. Jangan dianggap fakta.
+- **[konsisten data 2.4a]**: georeferensi pada kedua penerbangan hanya cocok antar-jalur bila konvensi ini dipakai bersama ([georef-axis.md](research/georef-axis.md)). Bukti gabungan, bukan bukti terpisah per konvensi.
 
 ## Frame
 
 | Frame | Tipe | Sumbu | Status |
 |---|---|---|---|
-| Sensor (Hesai XT32M2X) | `Sensor` | Z = sumbu putar (atas), Y = azimut 0°, X ke kanan (tangan kanan) | Z, Y, tanda azimut, tanda elevasi: [manual]. Arah X: [asumsi] (hanya ada di gambar manual yang belum terbaca) |
-| Badan (body) | `Body` | FRD: x maju, y kanan, z bawah | [T via QC prototipe] |
-| Navigasi | `Ned` | NED: x utara, y timur, z bawah | [T via QC prototipe] |
+| Sensor (Hesai XT32M2X) | `Sensor` | Z = sumbu putar (atas), Y = azimut 0°, X ke kanan (tangan kanan) | Z, Y, tanda azimut, tanda elevasi: [manual]. Arah X: [konsisten data 2.4a] (gambar manual belum terbaca) |
+| Badan (body) | `Body` | FRD: x maju, y kanan, z bawah | [T via QC prototipe], [konsisten data 2.4a] |
+| Navigasi | `Ned` | NED: x utara, y timur, z bawah | [T via QC prototipe], [konsisten data 2.4a] |
 | ECEF | `Ecef` | WGS84, sumbu standar | standar |
 
 ## Sudut sikap
@@ -105,7 +106,7 @@ y = r · cos(el) · cos(az)
 z = r · sin(el)
 ```
 
-Z, Y, dan tanda sudut: [manual]. Arah X ke kanan: [asumsi]. Contoh (tes di `geo/src/sensor.rs`, r = 10 m):
+Z, Y, dan tanda sudut: [manual]. Arah X ke kanan: [konsisten data 2.4a]. Contoh (tes di `geo/src/sensor.rs`, r = 10 m):
 
 | Azimut | Elevasi | Hasil |
 |---|---|---|
@@ -123,7 +124,8 @@ R_boresight = Rz(heading) · Ry(pitch) · Rx(roll)      (dari boresight .profile
 ```
 
 - `R_nominal` adalah salah satu dari 24 pemetaan sumbu (matriks permutasi bertanda dengan det +1; `AxisMap::ALL`, urutan tetap, indeks 0 = identitas). Pilihan `R_nominal` ditetapkan dengan data di langkah 2.4; sampai saat itu tidak ada nilai bawaan.
-- Urutan `R_boresight` di atas dan penerapannya setelah `R_nominal`: [asumsi], dikonfirmasi di 2.4.
+- `R_nominal` untuk Qube 240 = `AxisMap::ALL[19]` (`QUBE240_AXIS_MAP`): x badan = z sensor, y badan = −x sensor, z badan = −y sensor. [konsisten data 2.4a]
+- Urutan `R_boresight` di atas dan penerapannya setelah `R_nominal`: [asumsi]; sudutnya < 1°, di bawah daya pisah metrik 2.4a, dicek terhadap pembanding di 2.6.
 - Lever arm `l_b`: dalam frame badan FRD, meter. [asumsi]
 
 ## Rumus georeferensi

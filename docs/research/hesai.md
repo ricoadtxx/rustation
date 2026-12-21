@@ -96,7 +96,7 @@ Pola return triple (2 juta paket pertama per berkas):
 - F = S ≠ L dan L = S ≠ F masing-masing di bawah 2%; ketiganya berbeda sangat jarang;
 - Last tidak pernah lebih dekat dari First.
 
-Waktu: paket Hesai mencakup 08:44:28–09:12:42 (sample1). UTC_TIME `.sbg` mencakup 08:44:19–09:12:48. Data ini belum bisa membedakan UTC dari GPST (selisih 18 s masih di dalam rentang). Manual menyebut UTC. Kesalahan 18 s akan terlihat jelas saat georeferensi (langkah 2).
+Waktu: paket Hesai mencakup 08:44:28–09:12:42 (sample1). UTC_TIME `.sbg` mencakup 08:44:19–09:12:48. Data ini belum bisa membedakan UTC dari GPST (selisih 18 s masih di dalam rentang). Manual menyebut UTC. Terjawab di langkah 2.4a: waktu paket adalah UTC (GPST = UTC + 18 s); dengan anggapan GPST, georeferensi antar-jalur tidak cocok untuk semua kandidat mounting ([georef-axis.md](georef-axis.md)).
 
 ## Keputusan desain (pemilik, 2026-12-20)
 
