@@ -129,7 +129,10 @@ fn flight(sample: &str, sbg: &str, base_obs: &str, expect_ant_h: Option<f64>, of
             (k.trim() == "ant2-antdelu").then(|| v.split('#').next()?.trim().parse().ok())?
         })
         .expect("ant2-antdelu in conf");
-    assert!(format!("{antdelu:.3}") == format!("{ant_h:.3}"), "antdelu in conf");
+    assert!(
+        format!("{antdelu:.3}") == format!("{ant_h:.3}"),
+        "antdelu in conf"
+    );
     println!("{sample}: base_antenna_h_m={ant_h:.3}");
     let lines = value(&so, "lines") as usize;
     assert!(lines > 0);
