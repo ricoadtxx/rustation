@@ -208,7 +208,9 @@ impl Index {
     /// horizontal distance `d` and at most `dh` above the point sees it at least `atan2(d, dh)` off
     /// nadir, so at least `atan2(d, dh) - max_tilt` off its optical axis.
     fn search(&self, g: &Grid, p: Vec3<Ecef>, at: Vec3<Ned>, best: &mut Best) {
-        let dh = at.z() - g.top_d + BOUND_MARGIN_ALT_M;
+        // At or above the camera height the angle of ring `k` no longer bounds the farther rings;
+        // the horizon does.
+        let dh = (at.z() - g.top_d + BOUND_MARGIN_ALT_M).max(0.0);
         let [n, e] =
             [at.x() - g.origin[0], at.y() - g.origin[1]].map(|x| (x / g.cell_m).floor() as i64);
         let [rows, cols] = g.size;
@@ -714,17 +716,36 @@ mod tests {
         assert_eq!(one(&mut c, p), Err(CameraError::PhotoSize { index: 1 }));
     }
 
+    /// Photos are decoded ahead in parallel, but the error is that of the first photo needed.
+    #[test]
+    fn the_first_needed_bad_photo_is_reported_for_any_thread_count() {
+        let poses: Vec<_> = (0..6)
+            .map(|i| Some(pose(f64::from(i) * 200.0, 0.0, 100.0, 0.0, 0.0, 0.0)))
+            .collect();
+        let points: Vec<_> = [0, 4, 2, 5]
+            .map(|i| geo(f64::from(i) * 200.0, 0.0, 0.0))
+            .into();
+        for threads in [1, 8] {
+            let mut c = Colorizer::new(model(), mount(), &poses, |i| match i {
+                2 | 4 => Err(std::io::ErrorKind::NotFound.into()),
+                _ => Ok(JPEG.to_vec()),
+            });
+            c.threads = threads;
+            assert_eq!(c.colors(&points), Err(CameraError::PhotoRead { index: 4 }));
+        }
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
-        /// The index search finds the photo brute force finds, with tilted cameras, uneven ground
-        /// and points outside every footprint.
+        /// The index search finds the photo brute force finds, with cameras tilted up to the
+        /// horizon, uneven ground, points above the cameras and points outside every footprint.
         #[test]
         fn index_matches_brute_force(
             shots in prop::collection::vec(
                 (-300.0f64..300.0, -300.0f64..300.0, 40.0f64..120.0,
-                 -0.7f64..0.7, -0.5f64..0.5, -3.2f64..3.2), 1..60),
+                 -1.3f64..1.3, -0.5f64..0.5, -3.2f64..3.2), 1..60),
             points in prop::collection::vec(
-                (-400.0f64..400.0, -400.0f64..400.0, -30.0f64..90.0), 50),
+                (-400.0f64..400.0, -400.0f64..400.0, -30.0f64..150.0), 50),
             steep in 0.0f64..1.0,
         ) {
             let poses: Vec<_> = shots
