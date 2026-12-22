@@ -105,7 +105,7 @@ Buka **Strip adjustment**.
 Buka **Pewarnaan** dan pilih **Sumber warna point cloud**.
 
 - **Tanpa warna** (bawaan).
-- **Foto udara dari penerbangan**: butuh foto dan satu berkas kalibrasi kamera (`.camera`). Kosongkan kolom folder untuk memakai `EmbeddedCameraPhotos` dan `calibration\Camera` milik penerbangan. **Latensi foto** 0.25 detik bila kosong. Ukuran foto harus sama dengan ukuran citra di kalibrasi.
+- **Foto udara dari penerbangan**: butuh foto dan satu berkas kalibrasi kamera (`.camera`). Kosongkan kolom folder untuk memakai `EmbeddedCameraPhotos` dan `calibration\Camera` milik penerbangan. **Latensi foto** 0.25 detik bila kosong. Ukuran foto harus sama dengan ukuran citra di kalibrasi. Pakai set `.jpg` asli yang lengkap, tanpa ada yang dihapus. Bila foto disimpan di luar folder penerbangan, isi foldernya di pengaturan pewarnaan sendiri tiap penerbangan.
 - **Ortomosaik (GeoTIFF)**: GeoTIFF RGB, 8 atau 16 bit, di **zona UTM (WGS84) yang sama** dengan keluaran, mencakup seluruh area survei.
 
 Batasan:

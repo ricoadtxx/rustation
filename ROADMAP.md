@@ -4,7 +4,7 @@ RUSTATION is built in milestones. A milestone is done when its exit criteria are
 
 ## Where we are
 
-- **v0.1 is in preparation; nothing is released yet.** The parsers, PPK through RTKLIB, the INS filter and smoother, georeferencing, strip adjustment with GCP, the CLI and the desktop app are in the code. Colouring is being added to the CLI and the app. The Windows package and the user guide exist. The exit criteria below are still open.
+- **v0.1 is in preparation; nothing is released yet.** The parsers, PPK through RTKLIB, the INS filter and smoother, georeferencing, strip adjustment with GCP, colouring from photos or an orthomosaic, the CLI and the desktop app are in the code. The Windows package and the user guide exist. The exit criteria below are still open.
 - **v0.1 is the whole pipeline, up to colorization.** The first release is an application (CLI and desktop app) that takes raw flight files to a corrected, colored LAS. It is built in the internal steps listed under v0.1, each one measured against the result of the step before it.
 - This is a new design, not a port. An earlier Python prototype exists outside this repository; it is prior art and a source of lessons, nothing more. There is no parity target, no golden files from it, and no promise to carry its features over. A feature enters this project only through a milestone below.
 - Ground truth is external: CloudStation output on the same flights, survey control points (GCP), and the sensor vendor's documented formats.

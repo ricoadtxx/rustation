@@ -13,6 +13,7 @@ name = "rustation"
 path = "src/main.rs"
 
 [dependencies]
+rustation-camera = { path = "../camera" }
 rustation-geo = { path = "../geo" }
 rustation-gnss = { path = "../gnss" }
 rustation-ins = { path = "../ins" }
@@ -21,6 +22,7 @@ rustation-parse = { path = "../parse" }
 rustation-time = { path = "../time" }
 
 [dev-dependencies]
+tiff.workspace = true
 rustation-testdata = { path = "../testdata" }
 
 # Not a data-path crate: the workspace no-panic lints are not inherited (ADR-001).

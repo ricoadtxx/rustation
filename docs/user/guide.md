@@ -105,7 +105,7 @@ Open **Strip adjustment**.
 Open **Colouring** and choose the **Source of the point colour**.
 
 - **No colour** (default).
-- **Aerial photos of the flight**: needs the photos and one camera calibration file (`.camera`). Leave the folder fields empty to use `EmbeddedCameraPhotos` and `calibration\Camera` of the flight. **Photo latency** is 0.25 seconds when empty. The photos must have the image size of the calibration.
+- **Aerial photos of the flight**: needs the photos and one camera calibration file (`.camera`). Leave the folder fields empty to use `EmbeddedCameraPhotos` and `calibration\Camera` of the flight. **Photo latency** is 0.25 seconds when empty. The photos must have the image size of the calibration. Use the complete original `.jpg` set, none deleted. If the photos are kept outside the flight folder, set their folder in each flight's own colouring settings.
 - **Orthomosaic (GeoTIFF)**: an RGB GeoTIFF, 8 or 16 bit, in the **same UTM zone (WGS84)** as the output, covering the whole survey area.
 
 Limits:

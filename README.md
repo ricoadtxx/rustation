@@ -14,10 +14,8 @@ User guide: [English](docs/user/guide.md), [Indonesian](docs/user/panduan.md).
 - Georeferencing to LAS 1.4 (point format 6) or LAZ in UTM WGS84 with ellipsoid heights, from the real-time EKF or the own trajectory
 - Strip adjustment, ground control point check and height tie, HTML report
 - `rustation` command line
-- Desktop app (Indonesian and English): projects, several flights with resume, trajectory and calibration settings, 3D viewer with a line timeline
-
-**Still being added for v0.1**
 - Colouring from aerial photos or a GeoTIFF orthomosaic (LAS point format 7)
+- Desktop app (Indonesian and English): projects, several flights with resume, trajectory, calibration and colour settings, 3D viewer with a line timeline
 
 **Later**
 - v0.2: better colour quality (occlusion, blending between photos) and faster colouring

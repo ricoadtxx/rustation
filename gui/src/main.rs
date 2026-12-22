@@ -5,7 +5,7 @@ mod view;
 
 use eframe::egui;
 use rustation_gui::job::{self, Batch, Spawner, Wake};
-use rustation_gui::options;
+use rustation_gui::options::{self, Field, Problem};
 use rustation_gui::probe::{self, Card, Files, Found};
 use rustation_gui::project::{AddError, FILE_NAME, Project};
 use rustation_gui::settings::Settings;
@@ -294,14 +294,20 @@ impl App {
         let mut incomplete = Vec::new();
         for i in wanted {
             let values = project.effective(i);
-            let Some(files) = probe::problems(&values, &self.files) else {
+            let flight = &project.flights[i];
+            let Some(files) = probe::flight_problems(&values, &flight.folder, &self.files) else {
                 // changed since the look: look again first
                 self.pending = Some(again);
                 self.stale = true;
                 return;
             };
-            let name = &project.flights[i].name;
-            let problems = options::check(&values).into_iter().chain(files);
+            let name = &flight.name;
+            let shared = probe::shared_photos(project, i)
+                .then_some((Field::PhotoFolder, Problem::SharedPhotos));
+            let problems = options::check(&values)
+                .into_iter()
+                .chain(files)
+                .chain(shared);
             incomplete.extend(
                 problems.map(|(f, p)| format!("{name}: {}", text::field_problem(lang, f, p))),
             );

@@ -12,6 +12,7 @@ publish.workspace = true
 rustation-geo = { path = "../geo" }
 rustation-parse = { path = "../parse" }
 rustation-time = { path = "../time" }
+tiff.workspace = true
 zune-core.workspace = true
 zune-jpeg.workspace = true
 

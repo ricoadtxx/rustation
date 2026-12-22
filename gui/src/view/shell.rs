@@ -28,13 +28,13 @@ impl App {
         for (icon, name, kind) in [
             (Icon::Trajectory, Text::Trajectory, Kind::Trajectory),
             (Icon::Strips, Text::Strips, Kind::Strips),
+            (Icon::Palette, Text::Colour, Kind::Colour),
         ] {
             let response = button(ui, open, icon, name, dialog == Some(kind));
             if response.clicked() {
                 self.open_dialog(kind, response.id);
             }
         }
-        button(ui, false, Icon::Palette, Text::Colour, false);
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             let active = dialog == Some(Kind::Settings);
             let response = button(ui, true, Icon::Gear, Text::Settings, active);

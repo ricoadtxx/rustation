@@ -167,6 +167,16 @@ impl CameraModel {
         )
     }
 
+    /// Image width in pixels, from the calibration.
+    pub fn width(&self) -> f64 {
+        self.width
+    }
+
+    /// Image height in pixels, from the calibration.
+    pub fn height(&self) -> f64 {
+        self.height
+    }
+
     /// Pixel `[u, v]` (u right, v down, origin at the top left corner) of a point. `None` behind
     /// the camera, beyond the radius where the distortion folds back, or outside the image.
     pub fn project(&self, p: Vec3<Camera>) -> Option<[f64; 2]> {
