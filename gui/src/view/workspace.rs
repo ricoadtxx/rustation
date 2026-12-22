@@ -7,6 +7,7 @@ use rustation_gui::job::{KEPT, NOT_DELETED};
 use rustation_gui::project::{CUT, Flight, Issue, State};
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
+use rustation_gui::viewer::Viewer;
 use std::path::PathBuf;
 
 fn state_text(state: State) -> (Text, Color32) {
@@ -59,7 +60,7 @@ fn result(ui: &mut egui::Ui, lang: Lang, f: &Flight) {
 impl App {
     pub(crate) fn project_panel(&mut self, ui: &mut egui::Ui) {
         let lang = self.settings.lang;
-        let mut process = false;
+        let mut process = None;
         let bottom = egui::Frame::new().inner_margin(egui::Margin {
             top: style::PANEL_MARGIN.top,
             ..Default::default()
@@ -71,15 +72,21 @@ impl App {
             let ready = self.project.as_ref().is_some_and(|p| !p.flights.is_empty())
                 && self.pending.is_none();
             ui.add_enabled_ui(ready, |ui| {
-                process = style::process_button(ui, Text::ProcessAll.get(lang)).clicked();
+                let button = style::process_button(ui, Text::ProcessAll.get(lang));
+                process = button.clicked().then_some(button.id);
             });
         });
         egui::ScrollArea::vertical()
             .auto_shrink(false)
-            .show(ui, |ui| self.project_contents(ui));
-        if process {
+            .show(ui, |ui| {
+                // egui keeps the undo history per id: not to be shared between projects
+                let dir = self.project.as_ref().map(|p| p.dir.clone());
+                ui.push_id(dir, |ui| self.project_contents(ui));
+            });
+        if process.is_some() {
             // runs when the look is back
             self.pending = Some(None);
+            self.return_focus = process;
             self.stale = true;
         }
     }
@@ -119,6 +126,10 @@ impl App {
                         .wrap();
                     if ui.add(name).clicked() {
                         self.selected = Some(i);
+                        // a click also retries a load that failed
+                        if self.viewer.as_ref().is_some_and(Viewer::failed) {
+                            self.shown = None;
+                        }
                     }
                     ui.label(
                         RichText::new(f.folder.display().to_string())
@@ -137,8 +148,9 @@ impl App {
                     }
                     if outdated[i] {
                         ui.label(RichText::new(Text::Outdated.get(lang)).color(style::WARN));
-                        if ui.button(text::process_again(lang, &f.name)).clicked() {
-                            again = Some(i);
+                        let button = ui.button(text::process_again(lang, &f.name));
+                        if button.clicked() {
+                            again = Some((i, button.id));
                         }
                     }
                     result(ui, lang, f);
@@ -195,8 +207,9 @@ impl App {
             self.fields.import.clear();
             self.import(folders);
         }
-        if let Some(i) = again {
+        if let Some((i, button)) = again {
             self.pending = Some(Some(i));
+            self.return_focus = Some(button);
             self.stale = true;
         }
     }

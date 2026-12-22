@@ -596,6 +596,9 @@ fn end(
         f.report = cut(&c.report, REPORT_LINES, usize::MAX);
     }
     f.report.extend(note);
+    if state == State::Done {
+        f.made_in = c.job.temp.parent().map(Path::to_owned);
+    }
     f.state = state;
     f.error = error;
     project.save()
@@ -766,6 +769,10 @@ mod tests {
         until(&mut batch, &mut p, Batch::is_finished);
         assert_eq!(p.flights[0].used, used);
         assert_eq!(files(&p.output), ["f0", "f0_2"]);
+        // another output folder does not lose the result
+        let laz = p.output.join("f0_2").join("f0.laz");
+        p.output = p.dir.join("elsewhere");
+        assert_eq!(p.result_file(0), Some(laz));
         std::fs::remove_dir_all(&p.dir).unwrap();
     }
 

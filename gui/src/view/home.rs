@@ -139,13 +139,13 @@ impl App {
                                     }
                                 }
                                 ui.label(RichText::new(dir).small().color(style::MUTED));
-                                if let Some(Some((name, _))) = card {
-                                    if ui.button(text::open_named(lang, name)).clicked() {
-                                        open = Some(PathBuf::from(dir));
-                                    }
-                                } else if ui
-                                    .button(text::remove_recent(lang, folder_name(dir)))
-                                    .clicked()
+                                let read = card.and_then(Option::as_ref);
+                                let name = read.map_or_else(|| folder_name(dir), |(n, _)| n);
+                                if ui.button(text::open_named(lang, name)).clicked() {
+                                    open = Some(PathBuf::from(dir));
+                                }
+                                if read.is_none()
+                                    && ui.button(text::remove_recent(lang, name)).clicked()
                                 {
                                     remove = Some(dir.clone());
                                 }
