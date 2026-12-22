@@ -88,7 +88,18 @@ pub const PRIMARY_PADDING: Vec2 = vec2(18.0, 6.0);
 pub const PROCESS_PADDING: f32 = 10.0;
 pub const WINDOW_SIZE: Vec2 = vec2(1400.0, 850.0);
 pub const WINDOW_MIN_SIZE: Vec2 = vec2(900.0, 700.0);
-pub const HOME_CARD_WIDTH: f32 = 260.0;
+pub const HOME_CARD_WIDTH: f32 = 280.0;
+pub const HOME_CARD_HEIGHT: f32 = 132.0;
+/// The folder tile of a project card, and the icon in it.
+pub const CARD_TILE: f32 = 36.0;
+/// The "..." button of a project card.
+pub const CARD_MENU: Vec2 = vec2(26.0, 20.0);
+/// Lines of the reason an unreadable project shows.
+pub const CARD_REASON_ROWS: usize = 3;
+pub const SEARCH_WIDTH: f32 = 220.0;
+pub const EMPTY_ICON: f32 = 48.0;
+pub const EMPTY_TOP: f32 = 80.0;
+pub const BROWSE_WIDTH: f32 = 66.0;
 /// Widest text field of the home screen.
 pub const HOME_FIELD_WIDTH: f32 = 420.0;
 /// Least room between a dialog or the progress card and the window edge.
@@ -249,6 +260,12 @@ pub enum Icon {
     Strips,
     Palette,
     Gear,
+    Folder,
+}
+
+/// Draws `icon` to fill the square `area`.
+pub fn paint_icon(ui: &Ui, icon: Icon, area: egui::Rect, color: Color32) {
+    ui.painter().extend(icon_shapes(icon, area, color));
 }
 
 /// An icon button of the rail. `name` is both the tooltip and the screen reader name.
@@ -284,6 +301,16 @@ fn icon_shapes(icon: Icon, area: egui::Rect, color: Color32) -> Vec<Shape> {
     };
     let dot = |x, y, r| Shape::circle_stroke(at(x, y), r, stroke);
     match icon {
+        Icon::Folder => vec![line(&[
+            (2.0, 7.0),
+            (2.0, 4.0),
+            (9.0, 4.0),
+            (11.0, 7.0),
+            (20.0, 7.0),
+            (20.0, 19.0),
+            (2.0, 19.0),
+            (2.0, 7.0),
+        ])],
         Icon::Home => vec![
             line(&[(2.0, 11.0), (11.0, 3.0), (20.0, 11.0)]),
             line(&[(5.0, 9.0), (5.0, 19.0), (17.0, 19.0), (17.0, 9.0)]),

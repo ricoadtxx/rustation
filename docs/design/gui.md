@@ -17,7 +17,7 @@ Dokumen ini berisi nilai desain saja. Kode prototipe tidak disalin. Semua nilai 
 ```
 
 - **Rel ikon** (lebar 56, selalu tampil): Beranda, Impor, Trajektori, Strip adjustment, Pewarnaan; di bawah: Pengaturan. Tombol 40 × 40, ikon 22. Setiap ikon punya tooltip dan nama untuk pembaca layar, dan bisa dicapai dengan keyboard.
-- **Beranda**: judul, kotak cari, "Buka proyek", "Proyek baru", lalu kartu proyek terakhir (nama, jumlah penerbangan, tanggal, folder).
+- **Beranda**: di kiri judul "Proyek" dengan jumlah proyek tersimpan; di kanan kotak cari, "Buka proyek", "Proyek baru" (utama). Di bawahnya grid kartu 280 × 132: ikon folder, nama, jumlah penerbangan, garis, waktu perubahan (UTC), folder. Seluruh kartu bisa diklik; menu di klik kanan atau tombol "...". Keadaan kosong: ikon di tengah, "Belum ada proyek", petunjuk, tombol "Proyek baru".
 - **Ruang kerja**: panel proyek di kiri dengan daftar penerbangan dan jalurnya, tombol "Proses" besar di bawah panel; penampil 3D di kanan; timeline di bawahnya.
 - **Wizard dan pengaturan** (dialog 1000 × 620 dan 1080 × 640, mengecil bila jendela lebih kecil): navigasi halaman di kiri selebar 230, isi di kanan, tombol di kanan bawah. Halaman trajektori: Base, Payload, Ringkasan. Halaman pengaturan: Umum, LiDAR, Kamera.
 - **Progres**: kartu 420 di tengah, bagian belakang diredupkan dan dikunci, tombol Batal.

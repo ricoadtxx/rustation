@@ -101,9 +101,67 @@ pub enum Issue {
     Multiple(&'static str),
 }
 
+/// The files that make a flight.
+const KINDS: [&str; 3] = ["sbg", "hesai", "ys"];
+
+/// What dropped paths stand for: a flight file means the folder it is in. Each folder once.
+pub fn dropped_folders(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut folders = Vec::new();
+    for path in paths {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let flight_file = KINDS.iter().any(|k| ext.eq_ignore_ascii_case(k)) && path.is_file();
+        let folder = match path.parent() {
+            Some(parent) if flight_file => parent.to_owned(),
+            _ => path,
+        };
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    folders
+}
+
+/// A folder name made from a project name; empty if nothing is left of it.
+pub fn safe_name(name: &str) -> String {
+    let replaced: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || "<>:\"/\\|?*".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = replaced.trim_start().trim_end_matches([' ', '.']);
+    // Windows reserves these also with an extension ("nul.txt")
+    let stem = trimmed.split('.').next().unwrap_or_default().trim_end();
+    let upper = stem.to_ascii_uppercase();
+    let numbered = ["COM", "LPT"].iter().any(|p| {
+        upper
+            .strip_prefix(p)
+            .is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))
+    });
+    if numbered || ["CON", "PRN", "AUX", "NUL"].contains(&upper.as_str()) {
+        let (head, tail) = trimmed.split_at(stem.len());
+        format!("{head}_{tail}")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// `Documents/RUSTATION` in the user's home; empty if the home is unknown.
+pub fn default_location() -> String {
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(home)
+        .filter(|v| !v.is_empty())
+        .map(|h| PathBuf::from(h).join("Documents").join("RUSTATION"))
+        .and_then(|p| p.into_os_string().into_string().ok())
+        .unwrap_or_default()
+}
+
 /// Exactly one `.sbg`, `.hesai` and `.ys` in the root of the folder.
 pub fn check_flight(folder: &Path) -> Vec<Issue> {
-    const KINDS: [&str; 3] = ["sbg", "hesai", "ys"];
     let Ok(entries) = std::fs::read_dir(folder) else {
         return vec![Issue::Unreadable];
     };
@@ -518,6 +576,40 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn project_names_become_folder_names() {
+        for (typed, folder) in [
+            ("Block A", "Block A"),
+            (" a<b>c:d\"e/f\\g|h?i*j\tk ", "a_b_c_d_e_f_g_h_i_j_k"),
+            ("name. . ", "name"),
+            ("..", ""),
+            ("   ", ""),
+            ("CON", "CON_"),
+            ("nul.txt", "nul_.txt"),
+            ("Com7", "Com7_"),
+            ("COM0", "COM0"),
+            ("Console", "Console"),
+            ("Survei é", "Survei é"),
+        ] {
+            assert_eq!(safe_name(typed), folder, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn dropped_flight_files_stand_for_their_folder() {
+        let root = temp("dropped");
+        let dir = flight(&root, "f");
+        let other = root.join("notes.txt");
+        std::fs::write(&other, "").unwrap();
+        let files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        let dropped = [files, vec![dir.clone(), other.clone()]].concat();
+        assert_eq!(dropped_folders(dropped), [dir, other]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// A folder that passes [`check_flight`].

@@ -1,6 +1,6 @@
 //! The open project: the panel with its flights, and the 3D viewer beside it.
 
-use crate::view::field;
+use crate::view::pick::{Pick, browse_button, path_field};
 use crate::{App, typed};
 use eframe::egui::{self, Color32, RichText};
 use rustation_gui::job::{KEPT, NOT_DELETED};
@@ -106,7 +106,9 @@ impl App {
                 .small()
                 .color(style::MUTED),
         );
-        let commit = field(ui, Text::OutputFolder.get(lang), &mut self.fields.output).lost_focus();
+        let label = Text::OutputFolder.get(lang);
+        let (output, browse_output) = path_field(ui, lang, label, &mut self.fields.output);
+        let commit = output.lost_focus();
         ui.separator();
         ui.label(RichText::new(Text::Flights.get(lang)).size(style::FONT_CARD_TITLE));
         if project.flights.is_empty() {
@@ -170,19 +172,22 @@ impl App {
         }
         ui.separator();
         let label = ui.label(Text::FlightFolders.get(lang)).id;
-        let import = ui
-            .add(
-                egui::TextEdit::multiline(&mut self.fields.import)
-                    .desired_rows(style::IMPORT_ROWS)
-                    .desired_width(f32::INFINITY),
-            )
-            .labelled_by(label);
-        if std::mem::take(&mut self.focus_import) {
-            import.request_focus();
-            import.scroll_to_me(None);
-        }
+        ui.add(
+            egui::TextEdit::multiline(&mut self.fields.import)
+                .desired_rows(style::IMPORT_ROWS)
+                .desired_width(f32::INFINITY),
+        )
+        .labelled_by(label);
         ui.label(RichText::new(Text::DropHint.get(lang)).small());
-        let add = ui.button(Text::Add.get(lang)).clicked();
+        let (browse_import, add) = ui
+            .horizontal(|ui| {
+                let name = Text::FlightFolders.get(lang);
+                (
+                    browse_button(ui, lang, name),
+                    ui.button(Text::Add.get(lang)).clicked(),
+                )
+            })
+            .inner;
         if self.batch.is_none() && !self.leftovers.is_empty() {
             ui.label(RichText::new(Text::Leftovers.get(lang)).color(style::WARN));
             for name in &self.leftovers {
@@ -194,6 +199,14 @@ impl App {
         }
         if commit {
             self.commit_output();
+        }
+        if browse_output || browse_import {
+            self.pick = Some(if browse_output {
+                Pick::Output
+            } else {
+                Pick::Import
+            });
+            ui.ctx().request_repaint();
         }
         if add {
             let folders = self

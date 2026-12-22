@@ -50,11 +50,11 @@ Do not rename or edit the raw files.
 
 The application starts in Indonesian. To switch: **Pengaturan** (gear icon, bottom left) > **Umum** > **Bahasa** > **English**. Leave **RTKLIB tools folder (optional)** empty.
 
-There is no folder selection window yet: type or paste full folder paths (in Explorer, hold Shift, right-click the folder, **Copy as path**), or drag folders onto the window.
+Every path field has a **Browse...** button. You can also type or paste full paths (in Explorer, hold Shift, right-click the folder, **Copy as path**), or drag folders onto the window. Dropping a `.sbg`, `.hesai` or `.ys` file adds the folder it is in.
 
-1. On the home screen choose **New project**. Fill in **Project name** and **Project folder (full path)**, then **Create project**. Later use **Open project**, or a card under **Recent projects**.
+1. On the home screen choose **New project**. Fill in **Project name** and **Location (full path)** (by default `Documents\RUSTATION`); the line below shows the folder that will be made. Then **Create project**. Later use **Open project**, or click the project's card. Right-click a card, or use its **...** button, to remove it from the list (the folder is not deleted). The date on a card is in UTC.
 2. **Output folder (full path)**: by default the folder `output` inside the project folder.
-3. In **Flight folders, one full path per line**, enter the flights and choose **Add**. A warning starting with "Problem:" means a file is missing or appears twice.
+3. Choose the **Add flights** icon on the left and select one or more flight folders (or type them in **Flight folders, one full path per line** and choose **Add**). A warning starting with "Problem:" means a file is missing or appears twice.
 4. Open **Trajectory** (icon on the left), page **Trajectory source**:
    - **Real-time EKF from the .sbg file**: the default, for a quick look only, not for survey work (about 1.7 m height RMSE on one test flight).
    - **Own trajectory (PPK with a base station, then INS)**: use this for survey work.

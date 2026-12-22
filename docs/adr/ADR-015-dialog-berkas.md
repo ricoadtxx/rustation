@@ -17,7 +17,7 @@ Pemilik meminta aplikasi desktop setara prototipe, yang punya tombol pilih berka
 | Versi terkunci | `rfd` 0.18.0 |
 | Lisensi | MIT, diizinkan `deny.toml` |
 | Dependensi langsung di Windows (`cargo tree`) | `log`, `raw-window-handle`, `windows-sys`: semuanya sudah dipakai lewat `eframe` |
-| Crate baru di `Cargo.lock` | satu: `rfd` |
+| Crate baru di `Cargo.lock` | satu: `rfd`; di macOS juga versi kedua `objc2-uniform-type-identifiers` (0.3.2 di samping 0.2.2) |
 
 Dialog dipanggil di thread UI (syarat macOS) dan dikunci pada jendela aplikasi. Selama dialog terbuka jendela tidak digambar ulang; dialog tidak bisa dibuka selama pemrosesan berjalan. Kolom teks tetap ada, jadi jalur masih bisa ditempel atau diketik.
 

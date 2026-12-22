@@ -3,6 +3,7 @@
 pub mod calibration;
 pub mod dialog;
 pub mod home;
+pub mod pick;
 pub mod processing;
 pub mod shell;
 pub mod trajectory;
@@ -29,6 +30,8 @@ pub struct Form<'a> {
     pub problems: Vec<(Field, Problem)>,
     /// A field was left or a choice was made: time to save.
     pub save: bool,
+    /// The path field whose "Browse..." was pressed.
+    pub pick: Option<Field>,
 }
 
 impl<'a> Form<'a> {
@@ -41,6 +44,7 @@ impl<'a> Form<'a> {
             problems,
             values,
             save: false,
+            pick: None,
         }
     }
 
@@ -70,7 +74,16 @@ impl<'a> Form<'a> {
             return;
         }
         let mut s = self.values.get(&f).cloned().unwrap_or_default();
-        let response = field(ui, text::field_label(self.lang, f), &mut s);
+        let label = text::field_label(self.lang, f);
+        let response = if options::PATHS.contains(&f) {
+            let (response, browse) = pick::path_field(ui, self.lang, label, &mut s);
+            if browse {
+                self.pick = Some(f);
+            }
+            response
+        } else {
+            field(ui, label, &mut s)
+        };
         if response.changed() {
             self.values.insert(f, s);
         }

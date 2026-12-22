@@ -2,7 +2,8 @@
 //! the left.
 
 use crate::App;
-use crate::view::{Form, calibration, field, processing, trajectory};
+use crate::view::pick::{Pick, path_field};
+use crate::view::{Form, calibration, processing, trajectory};
 use eframe::egui::{self, RichText};
 use rustation_gui::options::{Field, Group};
 use rustation_gui::project::{Flight, Own};
@@ -223,6 +224,7 @@ impl App {
         let owner = scope.and_then(|i| project.flights.get(i));
         let id = (project.dir.clone(), owner.map(|f| f.name.clone()));
         let mut save = false;
+        let mut pick = None;
         let values = match (group, scope.and_then(|i| project.flights.get_mut(i))) {
             (Some(group), Some(flight)) => {
                 let name = &flight.name;
@@ -267,12 +269,19 @@ impl App {
                 Page::General => {}
             });
             save |= form.save;
+            pick = form
+                .pick
+                .map(|f| Pick::Option(f, scope.filter(|_| group.is_some())));
         } else {
             ui.label(Text::UsesProject.get(lang));
         }
         if save {
             self.stale = true;
             self.save_project();
+        }
+        if pick.is_some() {
+            self.pick = pick;
+            ui.ctx().request_repaint();
         }
     }
 
@@ -289,8 +298,14 @@ impl App {
         if a.changed() || b.changed() {
             self.save_settings();
         }
-        if field(ui, Text::RtklibFolder.get(lang), &mut self.settings.rtklib).lost_focus() {
+        let label = Text::RtklibFolder.get(lang);
+        let (response, browse) = path_field(ui, lang, label, &mut self.settings.rtklib);
+        if response.lost_focus() {
             self.save_settings();
+        }
+        if browse {
+            self.pick = Some(Pick::Rtklib);
+            ui.ctx().request_repaint();
         }
     }
 }
