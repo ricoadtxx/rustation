@@ -39,7 +39,7 @@ Each flight is one folder:
 | In the folder | Needed |
 |---|---|
 | exactly one `.sbg`, one `.hesai` and one `.ys` file | yes |
-| `calibration\LiDAR\` with one `.profile` file | yes, unless you give your own calibration folder |
+| `calibration\LiDAR\` with one `.profile` file | yes, unless you choose your own file in Settings |
 | `calibration\Camera\` with one `.camera` file | for colour from photos |
 | `EmbeddedCameraPhotos\` with the `.jpg` photos | for colour from photos |
 | one base station observation file (`.obs`, or a RINEX file such as `.26o`) | for an own trajectory, unless you choose the file in the app |
@@ -52,7 +52,7 @@ The application starts in Indonesian. To switch: **Pengaturan** (gear icon, bott
 
 Every path field has a **Browse...** button. You can also type or paste full paths (in Explorer, hold Shift, right-click the folder, **Copy as path**), or drag folders onto the window. Dropping a `.sbg`, `.hesai` or `.ys` file adds the folder it is in.
 
-1. On the home screen choose **New project**. Fill in **Project name** and **Location (full path)** (by default `Documents\RUSTATION`); the line below shows the folder that will be made. Then **Create project**. Later use **Open project**, or click the project's card. Right-click a card, or use its **...** button, to remove it from the list (the folder is not deleted). The date on a card is in UTC.
+1. On the home screen choose **New project**. In the card that appears fill in **Project name** and **Location** (by default `Documents\RUSTATION`); the line below shows the folder that will be made. Then **Create project**. Later use **Open project**, or click the project's card. Right-click a card, or use its **...** button, to remove it from the list (the folder is not deleted). The date on a card is in UTC.
 2. **Output folder (full path)**: by default the folder `output` inside the project folder.
 3. Choose the **Add flights** icon on the left and select one or more flight folders (or type them in **Flight folders, one full path per line** and choose **Add**). A warning starting with "Problem:" means a file is missing or appears twice.
 4. Open **Trajectory** (icon on the left). Go through its pages with **Next** and **Back**. Page **Trajectory source**:
@@ -83,9 +83,9 @@ As soon as a flight is selected, its trajectory is drawn in the 3D view, read fr
 
 The trajectory drawn is the real-time solution of the sensor, so a result made with your own trajectory (PPK) can sit slightly beside it.
 
-Calibration settings are under **Settings** (gear icon) > **Calibration**, shown when a project is open. To type values, choose **Typed values (LiDAR and Camera pages)** there. Typed LiDAR values replace the mounting of all beams; fill all six or none.
+Calibration files are chosen under **Settings** (gear icon) > **LiDAR** and **Camera**. Usually nothing has to change: the file in the flight folder (marked **Default**) is used automatically. Click a file in the list, or **Choose file...**, to use another one; it then applies to all flights of the project. When the flight folder holds several files, click one. To replace values, open **Change values by hand (advanced)** and choose **Typed values** or a YAML override file. Typed LiDAR values replace the mounting of all beams; fill all six or none. Changes in Settings take effect only after **Save**.
 
-The settings apply to the whole project. In a dialog, **Settings for** lets you give one flight its own trajectory, calibration or colouring. After a change, **Process again: <name>** appears; the old result is kept.
+The settings apply to the whole project. In a dialog, **Settings for** lets you give one flight its own trajectory or colouring. After a change, **Process again: <name>** appears; the old result is kept.
 
 ### Past flights
 
@@ -93,7 +93,7 @@ The home screen has a second tab, **Past flights**. Press **Add data folder** an
 
 ### Looking at a calibration
 
-In **Settings**, the pages **LiDAR** and **Camera** show what the calibration files hold: the file processing will use (or that the folder is ambiguous), the boresight and lever arm, the per-beam table, and the camera intrinsics. Nothing can be edited there. **Browse...** looks at another folder without saving it, and **Reload** reads the folder again. What processing will use is only said for the folder of your settings, and the Camera page tells you when the colour source is not aerial photos. Digits in file names, and long numbers at the end of the folder path, are hidden because they may be serial numbers. Calibration values are sensitive: take care with screenshots.
+Beside the list, the pages **LiDAR** and **Camera** show what the chosen file holds: name, calibration date, boresight and lever arm, the per-beam table, and the camera intrinsics. Digits in file names and serial numbers are hidden. Calibration values are sensitive: take care with screenshots.
 
 ## 6. Base station coordinates
 
@@ -143,7 +143,7 @@ When it has finished, the button **Strip adjustment result: <name>** appears und
 Open **Colouring** and choose the **Source of the point colour**.
 
 - **No colour** (default).
-- **Aerial photos of the flight**: needs the photos and one camera calibration file (`.camera`). Leave the folder fields empty to use `EmbeddedCameraPhotos` and `calibration\Camera` of the flight. **Photo latency** is 0.25 seconds when empty. The photos must have the image size of the calibration. Use the complete original `.jpg` set, none deleted. If the photos are kept outside the flight folder, set their folder in each flight's own colouring settings.
+- **Aerial photos of the flight**: needs the photos and one camera calibration file (`.camera`). Leave the fields empty to use `EmbeddedCameraPhotos` and the file in `calibration\Camera` of the flight. **Photo latency** is 0.25 seconds when empty. The photos must have the image size of the calibration. Use the complete original `.jpg` set, none deleted. If the photos are kept outside the flight folder, set their folder in each flight's own colouring settings.
 - **Orthomosaic (GeoTIFF)**: an RGB GeoTIFF, 8 or 16 bit, in the **same UTM zone (WGS84)** as the output, covering the whole survey area.
 
 Limits:
@@ -216,7 +216,7 @@ In the 3D view the buttons at the top are **Top view**, **Perspective**, **Fit**
 
 `sbet` also writes `out_sbet_report.html` next to `out.sbet`: the run settings, PPK fix percentages, filter figures and a plot of the estimated uncertainty, without positions or file names. Its figures are the filter's own estimate, not measured accuracy.
 
-Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <for example 48S>`, `--scan-angle <deg>`, `--lines <file>` (own survey lines, one `<start> <end>` per row in GPS seconds since 1980-01-06; only returns inside them are written; not with `--from`/`--to`), `--calib <folder>`, `--overrides <yaml>`, `--color` (with `--photos`, `--camera-calib`, `--photo-latency`), `--ortho <file.tif>`, `--progress`. Options of `ppk` and `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` with `--geoid-n <metres>|sbg`, `--base-ant-h <metres>|header`, `--snr-mask <dB-Hz>|off`. Put quotes around paths that contain spaces.
+Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <for example 48S>`, `--scan-angle <deg>`, `--lines <file>` (own survey lines, one `<start> <end>` per row in GPS seconds since 1980-01-06; only returns inside them are written; not with `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (with `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <file.tif>`, `--progress`. Options of `ppk` and `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` with `--geoid-n <metres>|sbg`, `--base-ant-h <metres>|header`, `--snr-mask <dB-Hz>|off`. Put quotes around paths that contain spaces.
 
 ## 13. Known limits
 

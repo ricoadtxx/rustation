@@ -247,9 +247,7 @@ impl App {
                 }
             }
             Some(Target::New) => {
-                if !self.new_form {
-                    self.toggle_new_form();
-                }
+                self.open_new_project(None);
                 self.past.add_checked = true;
                 ui.ctx().request_repaint();
             }

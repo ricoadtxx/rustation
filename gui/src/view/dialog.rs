@@ -3,10 +3,10 @@
 
 use crate::App;
 use crate::view::pick::{Pick, path_field};
-use crate::view::{Form, calibration, processing, strips, trajectory};
+use crate::view::{Form, processing, strips, trajectory};
 use eframe::egui::{self, RichText};
 use rustation_gui::calib_view;
-use rustation_gui::options::{Field, Group, get};
+use rustation_gui::options::{Group, Values};
 use rustation_gui::project::{Flight, Own, Project};
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
@@ -29,7 +29,6 @@ enum Page {
     Summary,
     Colour,
     General,
-    Calibration,
     Lidar,
     Camera,
     Export,
@@ -45,7 +44,6 @@ impl Page {
             Self::Summary => Text::PageSummary,
             Self::Colour => Text::PageColour,
             Self::General => Text::PageGeneral,
-            Self::Calibration => Text::Calibration,
             Self::Lidar => Text::PageLidar,
             Self::Camera => Text::PageCamera,
         }
@@ -55,27 +53,21 @@ impl Page {
     fn own_group(self) -> Option<Group> {
         match self {
             Self::Source | Self::Base | Self::Options | Self::Summary => Some(Group::Trajectory),
-            Self::Calibration | Self::Lidar | Self::Camera => Some(Group::Calibration),
             Self::Colour => Some(Group::Color),
-            Self::General | Self::Export => None,
+            Self::General | Self::Export | Self::Lidar | Self::Camera => None,
         }
     }
 }
 
 impl Kind {
-    /// Without a project only the application's own settings can be shown.
-    fn pages(self, project: bool) -> &'static [Page] {
+    fn pages(self) -> &'static [Page] {
         match self {
             Self::Trajectory => &[Page::Source, Page::Base, Page::Options, Page::Summary],
             Self::Export => &[Page::Export],
             // drawn by `strips`, without a page list
             Self::Strips | Self::StripResult => &[],
             Self::Colour => &[Page::Colour],
-            Self::Settings if project => {
-                &[Page::General, Page::Calibration, Page::Lidar, Page::Camera]
-            }
-            // calibration folders can be looked at without a project
-            Self::Settings => &[Page::General, Page::Lidar, Page::Camera],
+            Self::Settings => &[Page::Lidar, Page::Camera, Page::General],
         }
     }
 
@@ -98,6 +90,14 @@ impl Kind {
             Self::Colour | Self::Export | Self::Settings => style::SETTINGS_SIZE,
         }
     }
+}
+
+/// What the settings dialog can change, as it was when it opened: put back unless saved.
+pub struct Before {
+    lang: Lang,
+    rtklib: String,
+    /// The project's options and each flight's own calibration.
+    project: Option<(Values, Vec<Option<Own>>)>,
 }
 
 pub struct Dialog {
@@ -137,6 +137,16 @@ impl App {
             lidar: Default::default(),
             camera: Default::default(),
         });
+        if kind == Kind::Settings {
+            self.before = Some(Before {
+                lang: self.settings.lang,
+                rtklib: self.settings.rtklib.clone(),
+                project: self.project.as_ref().map(|p| {
+                    let own = p.flights.iter().map(|f| f.calib.clone()).collect();
+                    (p.options.clone(), own)
+                }),
+            });
+        }
         self.return_focus = Some(from);
         // results may have come or gone outside the application
         self.stale = true;
@@ -144,11 +154,28 @@ impl App {
         self.pending = None;
     }
 
+    /// Takes back what the settings dialog changed and did not save.
+    pub(crate) fn restore_settings(&mut self) {
+        let Some(before) = self.before.take() else {
+            return;
+        };
+        self.settings.lang = before.lang;
+        self.settings.rtklib = before.rtklib;
+        if let (Some(project), Some((options, own))) = (&mut self.project, before.project) {
+            project.options = options;
+            for (flight, calib) in project.flights.iter_mut().zip(own) {
+                flight.calib = calib;
+            }
+        }
+        self.stale = true;
+    }
+
     /// Also saves what a field with the cursor still in it holds.
     pub(crate) fn close_dialog(&mut self) {
         if self.dialog.take().is_none() {
             return;
         }
+        self.restore_settings();
         self.stale = true;
         self.save_project();
         self.save_settings();
@@ -163,7 +190,7 @@ impl App {
             return;
         }
         let lang = self.settings.lang;
-        let pages = dialog.kind.pages(self.project.is_some());
+        let pages = dialog.kind.pages();
         dialog.page = dialog.page.min(pages.len() - 1);
         let room = ctx.content_rect().size() - egui::Vec2::splat(2.0 * style::DIALOG_GAP);
         let size = dialog.kind.size().min(room);
@@ -238,12 +265,20 @@ impl App {
 
                 let mut ui_footer = part(ui, "footer", footer - style::DIALOG_BAR_MARGIN);
                 ui_footer.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let response = ui.button(Text::Close.get(lang));
+                    let settings = dialog.kind == Kind::Settings;
+                    // drawn from the right: Save, then Cancel
+                    if settings && style::primary_button(ui, Text::Save.get(lang)).clicked() {
+                        // kept: closing saves
+                        self.before = None;
+                        close = true;
+                    }
+                    let name = if settings { Text::Discard } else { Text::Close };
+                    let response = ui.button(name.get(lang));
                     // without a page list the focus starts here
                     if std::mem::take(&mut dialog.fresh) {
                         response.request_focus();
                     }
-                    close = response.clicked();
+                    close |= response.clicked();
                     if !listed {
                         self.export_button(ui);
                     }
@@ -277,33 +312,10 @@ impl App {
     }
 
     fn page(&mut self, ui: &mut egui::Ui, page: Page, dialog: &mut Dialog) {
-        self.settings_page(ui, page, &mut dialog.scope);
         match page {
-            Page::Lidar => self.calibration_view(ui, calib_view::Kind::Lidar, dialog),
-            Page::Camera => self.calibration_view(ui, calib_view::Kind::Camera, dialog),
-            _ => {}
-        }
-    }
-
-    /// What the calibration files of the folder in effect, or of a browsed one, hold.
-    fn calibration_view(&mut self, ui: &mut egui::Ui, kind: calib_view::Kind, dialog: &mut Dialog) {
-        let lang = self.settings.lang;
-        let flight = dialog.scope.or(self.selected);
-        let in_effect = self
-            .project
-            .as_ref()
-            .and_then(|p| calib_view::project_folder(p, flight, kind));
-        let overridden = self.project.as_ref().is_some_and(|p| {
-            let values = match flight {
-                Some(i) => p.effective(i),
-                None => p.options.clone(),
-            };
-            !get(&values, Field::Override).is_empty()
-        });
-        ui.separator();
-        if calibration::files(ui, lang, kind, dialog.view(kind), in_effect, overridden) {
-            self.pick = Some(Pick::ViewCalibration(kind));
-            ui.ctx().request_repaint();
+            Page::Lidar => self.calibration_page(ui, calib_view::Kind::Lidar, &mut dialog.lidar),
+            Page::Camera => self.calibration_page(ui, calib_view::Kind::Camera, &mut dialog.camera),
+            _ => self.settings_page(ui, page, &mut dialog.scope),
         }
     }
 
@@ -341,8 +353,7 @@ impl App {
                 let name = &flight.name;
                 let (own, label) = match group {
                     Group::Trajectory => (&mut flight.trajectory, text::own_trajectory(lang, name)),
-                    Group::Color => (&mut flight.color, text::own_colour(lang, name)),
-                    _ => (&mut flight.calib, text::own_calibration(lang, name)),
+                    _ => (&mut flight.color, text::own_colour(lang, name)),
                 };
                 let mut on = own.as_ref().is_some_and(|o| o.on);
                 if ui.checkbox(&mut on, label).changed() {
@@ -376,11 +387,8 @@ impl App {
                         open_report = report.clone();
                     }
                 }
-                Page::Calibration => calibration::general(ui, &mut form),
-                Page::Lidar => calibration::lidar(ui, &mut form),
-                Page::Camera => calibration::camera(ui, &mut form),
                 Page::Colour => processing::colour(ui, &mut form),
-                Page::General | Page::Export => {}
+                Page::General | Page::Export | Page::Lidar | Page::Camera => {}
             });
             save |= form.save;
             pick = form
@@ -423,6 +431,7 @@ impl App {
             self.stale = true;
             self.save_settings();
         }
+        ui.small(Text::NoteRtklib.get(lang));
         if browse {
             self.pick = Some(Pick::Rtklib);
             ui.ctx().request_repaint();
@@ -475,4 +484,60 @@ fn choose_scope(ui: &mut egui::Ui, lang: Lang, flights: &[Flight], scope: &mut O
             .labelled_by(label);
     });
     ui.separator();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustation_gui::options::Field;
+
+    #[test]
+    fn settings_take_effect_only_with_save() {
+        let dir = std::env::temp_dir().join(format!("rustation-settings-{}", std::process::id()));
+        let flight = dir.join("flight");
+        std::fs::create_dir_all(&flight).unwrap();
+        let mut project = Project::create(&dir.join("p"), "p").unwrap();
+        project.add_flight(&flight).unwrap();
+        project.flights[0].calib = Some(Own {
+            on: true,
+            values: Default::default(),
+        });
+        project.save().unwrap();
+        let mut app = App {
+            project: Some(project),
+            ..Default::default()
+        };
+        let change = |app: &mut App| {
+            app.settings.lang = Lang::En;
+            app.settings.rtklib = "r".into();
+            let project = app.project.as_mut().unwrap();
+            project.options.insert(Field::CalibFolder, "c".into());
+            project.flights[0].calib = None;
+            app.save_project();
+        };
+        let saved = || Project::open(&dir.join("p")).unwrap();
+        let from = egui::Id::unique("from");
+
+        app.open_dialog(Kind::Settings, from);
+        change(&mut app);
+        assert!(saved().options.is_empty(), "nothing is written before Save");
+        app.close_dialog();
+        let project = app.project.as_ref().unwrap();
+        assert!(project.options.is_empty() && project.flights[0].calib.is_some());
+        assert_eq!(
+            (app.settings.lang, app.settings.rtklib.as_str()),
+            (Lang::Id, "")
+        );
+
+        app.open_dialog(Kind::Settings, from);
+        change(&mut app);
+        // what the Save button does
+        app.before = None;
+        app.close_dialog();
+        assert_eq!(app.settings.lang, Lang::En);
+        let project = saved();
+        assert_eq!(project.options.len(), 1);
+        assert!(project.flights[0].calib.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

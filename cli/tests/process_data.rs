@@ -99,7 +99,8 @@ fn flight(sample: &str, stem: &str) {
     assert_eq!(header_count, written);
 
     // determinism: a second run is byte-identical
-    let out = process(dir, calib, &b, &[]);
+    // the file itself gives the same bytes as the folder that holds it
+    let out = process(dir, &profile, &b, &[]);
     assert!(out.status.success());
     assert_eq!(bytes, fs::read(&b).expect("read second laz"));
 

@@ -14,6 +14,7 @@ pub mod workspace;
 
 use eframe::egui;
 use eframe::egui::RichText;
+use rustation_gui::calib_view::mask_path;
 use rustation_gui::options::{self, Field, Problem, Values};
 use rustation_gui::probe::{self, Files};
 use rustation_gui::style;
@@ -78,6 +79,23 @@ impl<'a> Form<'a> {
         }
         let mut s = self.values.get(&f).cloned().unwrap_or_default();
         let label = text::field_label(self.lang, f);
+        // the name of a camera file holds a serial number: shown masked, so not to be typed in
+        let masked = mask_path(&s);
+        if f == Field::CameraFolder && masked != s {
+            ui.label(label);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(masked);
+                if pick::browse_button(ui, self.lang, label) {
+                    self.pick = Some(f);
+                }
+                if ui.button(Text::ClearField.get(self.lang)).clicked() {
+                    self.values.remove(&f);
+                    self.save = true;
+                }
+            });
+            self.problem(ui, f);
+            return;
+        }
         let response = if options::PATHS.contains(&f) {
             let (response, browse) = pick::path_field(ui, self.lang, label, &mut s);
             if browse {
@@ -152,5 +170,29 @@ mod tests {
         assert!(!group.children().is_empty());
         // and it is not written on the page as well
         assert!(!nodes.iter().any(|(_, n)| n.value() == Some(name)));
+    }
+
+    #[test]
+    fn the_serial_in_a_camera_path_is_not_shown() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let path = "C:/kal/SYN-123456.camera";
+        let mut values = Values::from([
+            (Field::ColorSource, "photos".to_owned()),
+            (Field::CameraFolder, path.to_owned()),
+        ]);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            Form::new(Lang::En, &mut values, &Files::new()).input(ui, Field::CameraFolder);
+        });
+        out.textures_delta.clear();
+        let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+        let shown = |s: &str| {
+            let holds = |t: Option<&str>| t.is_some_and(|t| t.contains(s));
+            nodes
+                .iter()
+                .any(|(_, n)| holds(n.value()) || holds(n.label()))
+        };
+        assert!(shown("SYN-****56") && !shown("123456"));
+        assert_eq!(values[&Field::CameraFolder], path);
     }
 }

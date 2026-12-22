@@ -21,8 +21,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
-use view::dialog::Dialog;
+use view::dialog::{Before, Dialog};
 use view::export::ExportForm;
+use view::home::NewProject;
 use view::past::Past;
 use view::pick::Pick;
 
@@ -97,8 +98,8 @@ struct App {
     pending: Option<Option<usize>>,
     /// What the search field of the home screen holds.
     search: String,
-    /// Whether the "new project" form of the home screen is open.
-    new_form: bool,
+    /// The "new project" card of the home screen, while it is open.
+    new_form: Option<NewProject>,
     /// The past flights tab of the home screen.
     past: Past,
     /// The file or folder dialog to open next.
@@ -117,6 +118,8 @@ struct App {
     selected: Option<usize>,
     shown: Option<PathBuf>,
     dialog: Option<Dialog>,
+    /// Set while the settings dialog holds changes that are not saved; nothing is written then.
+    before: Option<Before>,
     /// Gets the focus when the dialog or progress card is gone.
     return_focus: Option<egui::Id>,
     give_focus: Option<egui::Id>,
@@ -180,12 +183,13 @@ impl App {
     fn close_project(&mut self, ctx: &egui::Context) {
         self.forget();
         self.project = None;
-        self.new_form = false;
+        self.new_form = None;
         self.read_recent(ctx);
     }
 
     fn save_settings(&mut self) {
-        if let Some(path) = &self.settings_path
+        if self.before.is_none()
+            && let Some(path) = &self.settings_path
             && let Err(e) = self.settings.save(path)
         {
             self.notice = Some((Text::SettingsError, e.to_string()));
@@ -195,7 +199,9 @@ impl App {
     /// `false`, with a notice, if there is a project and it could not be saved.
     fn save_project(&mut self) -> bool {
         self.leaving = None;
-        if let Some(Err(e)) = self.project.as_ref().map(Project::save) {
+        if self.before.is_none()
+            && let Some(Err(e)) = self.project.as_ref().map(Project::save)
+        {
             let detail = text::file_error(self.settings.lang, &e);
             self.notice = Some((Text::ProjectError, detail));
             return false;
@@ -252,6 +258,7 @@ impl App {
                     ..Default::default()
                 };
                 self.project = Some(p);
+                self.new_form = None;
                 self.past.leave();
                 self.forget();
                 self.stale = true;
@@ -292,7 +299,8 @@ impl App {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        if paths.is_empty() || self.busy() {
+        // the settings can only take back what was there when they opened
+        if paths.is_empty() || self.busy() || self.before.is_some() {
             return;
         }
         paths = dropped_folders(paths);
@@ -312,8 +320,7 @@ impl App {
                     self.fields.name = name.to_owned();
                     self.fields.location = parent.to_owned();
                 }
-                self.new_form = true;
-                self.past.add_checked = false;
+                self.open_new_project(None);
             }
         }
     }
@@ -441,6 +448,7 @@ impl App {
 impl eframe::App for App {
     // Closing with the cursor still in a field must not lose what was typed there.
     fn on_exit(&mut self) {
+        self.restore_settings();
         if self.project.is_some() && !self.discarded {
             self.commit_output();
             self.save_project();
@@ -540,6 +548,11 @@ impl eframe::App for App {
         }
         let closing = ctx.input(|i| i.viewport().close_requested());
         if closing && !self.busy() && self.project.is_some() && !self.discarded {
+            // unsaved settings go first: while they are open nothing is written, nor its failure seen
+            if self.before.is_some() {
+                self.restore_settings();
+                self.dialog = None;
+            }
             self.commit_output();
             if !self.save_project() {
                 self.leaving = Some(Leave::App);
@@ -623,11 +636,18 @@ impl eframe::App for App {
                         .show(ui, |ui| self.home(ui));
                 });
         }
+        if self.project.is_none() {
+            self.new_project_card(&ctx);
+        }
         self.dialog(&ctx);
         self.progress_card(&ctx);
         // Asked for after the screen is drawn, and a frame after the dialog, which still holds
         // the lower layers out of focus in the frame it closes.
-        if self.dialog.is_none() && !self.busy() && self.pending.is_none() {
+        if self.dialog.is_none()
+            && self.new_form.is_none()
+            && !self.busy()
+            && self.pending.is_none()
+        {
             if let Some(id) = self.return_focus.take() {
                 self.give_focus = Some(id);
                 ctx.request_repaint();

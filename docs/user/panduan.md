@@ -39,7 +39,7 @@ Satu penerbangan adalah satu folder:
 | Isi folder | Perlu |
 |---|---|
 | tepat satu berkas `.sbg`, satu `.hesai`, dan satu `.ys` | ya |
-| `calibration\LiDAR\` berisi satu berkas `.profile` | ya, kecuali Anda memberi folder kalibrasi sendiri |
+| `calibration\LiDAR\` berisi satu berkas `.profile` | ya, kecuali Anda memilih berkas sendiri di Pengaturan |
 | `calibration\Camera\` berisi satu berkas `.camera` | untuk warna dari foto |
 | `EmbeddedCameraPhotos\` berisi foto `.jpg` | untuk warna dari foto |
 | satu berkas observasi base station (`.obs`, atau RINEX seperti `.26o`) | untuk trajektori sendiri, kecuali berkasnya dipilih di aplikasi |
@@ -52,7 +52,7 @@ Aplikasi terbuka dalam bahasa Indonesia. Bahasa diganti di **Pengaturan** (ikon 
 
 Setiap kolom jalur punya tombol **Pilih...**. Jalur lengkap juga bisa diketik atau ditempel (di Explorer, tahan Shift, klik kanan folder, **Copy as path**), atau folder diseret ke jendela. Menyeret berkas `.sbg`, `.hesai`, atau `.ys` menambahkan folder yang memuatnya.
 
-1. Di beranda pilih **Proyek baru**. Isi **Nama proyek** dan **Lokasi (jalur lengkap)** (bawaan `Documents\RUSTATION`); baris di bawahnya menunjukkan folder yang akan dibuat. Lalu **Buat proyek**. Lain kali pakai **Buka proyek**, atau klik kartu proyeknya. Klik kanan kartu, atau tombol **...**, untuk menghapusnya dari daftar (folder tidak dihapus). Tanggal di kartu dalam UTC.
+1. Di beranda pilih **Proyek baru**. Di kartu yang muncul isi **Nama proyek** dan **Lokasi** (bawaan `Documents\RUSTATION`); baris di bawahnya menunjukkan folder yang akan dibuat. Lalu **Buat proyek**. Lain kali pakai **Buka proyek**, atau klik kartu proyeknya. Klik kanan kartu, atau tombol **...**, untuk menghapusnya dari daftar (folder tidak dihapus). Tanggal di kartu dalam UTC.
 2. **Folder keluaran (jalur lengkap)**: bawaannya folder `output` di dalam folder proyek.
 3. Pilih ikon **Tambah penerbangan** di kiri dan pilih satu atau beberapa folder penerbangan (atau ketik di **Folder penerbangan, satu jalur lengkap per baris** lalu pilih **Tambah**). Peringatan berawalan "Masalah:" berarti ada berkas yang tidak ada atau ganda.
 4. Buka **Trajektori** (ikon di kiri). Pindah halaman dengan **Lanjut** dan **Kembali**. Halaman **Sumber trajektori**:
@@ -83,9 +83,9 @@ Begitu sebuah penerbangan dipilih, trajektorinya digambar di tampilan 3D, dibaca
 
 Trajektori yang digambar adalah solusi waktu nyata dari sensor, jadi hasil yang dibuat dengan trajektori sendiri (PPK) bisa sedikit bergeser darinya.
 
-Pengaturan kalibrasi ada di **Pengaturan** (ikon roda gigi) > **Kalibrasi**, tampil bila ada proyek yang terbuka. Untuk mengetik nilai, pilih **Ketik nilai (halaman LiDAR dan Kamera)** di sana. Nilai LiDAR yang diketik menggantikan pemasangan semua beam; isi keenamnya atau kosongkan semua.
+Berkas kalibrasi dipilih di **Pengaturan** (ikon roda gigi) > **LiDAR** dan **Kamera**. Biasanya tidak perlu diubah: berkas di folder penerbangan (bertanda **Bawaan**) dipakai otomatis. Klik berkas di daftar, atau **Pilih berkas...**, untuk memakai yang lain; berkas itu berlaku untuk semua penerbangan proyek. Bila folder penerbangan memuat beberapa berkas, klik salah satu. Untuk mengganti nilai, buka **Ubah nilai secara manual (lanjutan)** dan pilih **Ketik nilai** atau berkas penimpaan YAML. Nilai LiDAR yang diketik menggantikan pemasangan semua beam; isi keenamnya atau kosongkan semua. Perubahan di Pengaturan baru berlaku setelah **Simpan**.
 
-Pengaturan berlaku untuk seluruh proyek. Di dalam dialog, **Pengaturan untuk** memberi satu penerbangan pengaturan trajektori, kalibrasi, atau pewarnaan sendiri. Setelah ada perubahan, muncul **Proses lagi: <nama>**; hasil lama tetap disimpan.
+Pengaturan berlaku untuk seluruh proyek. Di dalam dialog, **Pengaturan untuk** memberi satu penerbangan pengaturan trajektori atau pewarnaan sendiri. Setelah ada perubahan, muncul **Proses lagi: <nama>**; hasil lama tetap disimpan.
 
 ### Penerbangan lama
 
@@ -93,7 +93,7 @@ Beranda punya tab kedua, **Penerbangan lama**. Tekan **Tambah folder data** dan 
 
 ### Melihat isi kalibrasi
 
-Di **Pengaturan**, halaman **LiDAR** dan **Kamera** menampilkan isi berkas kalibrasi: berkas yang akan dipakai pemrosesan (atau bahwa foldernya ambigu), boresight dan lever arm, tabel per beam, dan intrinsik kamera. Di situ tidak ada yang bisa diubah. **Pilih...** melihat folder lain tanpa menyimpannya, dan **Muat ulang** membaca folder lagi. Berkas mana yang dipakai pemrosesan hanya disebut untuk folder dari pengaturan Anda, dan halaman Kamera memberi tahu bila sumber warna bukan foto udara. Angka di nama berkas, dan deret angka panjang di ujung jalur folder, disembunyikan karena bisa berupa nomor seri. Nilai kalibrasi bersifat sensitif: berhati-hatilah dengan tangkapan layar.
+Di samping daftar, halaman **LiDAR** dan **Kamera** menampilkan isi berkas terpilih: nama, tanggal kalibrasi, boresight dan lever arm, tabel per beam, serta intrinsik kamera. Angka di nama berkas dan nomor seri disembunyikan. Nilai kalibrasi bersifat sensitif: berhati-hatilah dengan tangkapan layar.
 
 ## 6. Koordinat base station
 
@@ -143,7 +143,7 @@ Setelah selesai, tombol **Hasil strip adjustment: <nama>** muncul di bawah pener
 Buka **Pewarnaan** dan pilih **Sumber warna point cloud**.
 
 - **Tanpa warna** (bawaan).
-- **Foto udara dari penerbangan**: butuh foto dan satu berkas kalibrasi kamera (`.camera`). Kosongkan kolom folder untuk memakai `EmbeddedCameraPhotos` dan `calibration\Camera` milik penerbangan. **Latensi foto** 0.25 detik bila kosong. Ukuran foto harus sama dengan ukuran citra di kalibrasi. Pakai set `.jpg` asli yang lengkap, tanpa ada yang dihapus. Bila foto disimpan di luar folder penerbangan, isi foldernya di pengaturan pewarnaan sendiri tiap penerbangan.
+- **Foto udara dari penerbangan**: butuh foto dan satu berkas kalibrasi kamera (`.camera`). Kosongkan kolomnya untuk memakai `EmbeddedCameraPhotos` dan berkas di `calibration\Camera` milik penerbangan. **Latensi foto** 0.25 detik bila kosong. Ukuran foto harus sama dengan ukuran citra di kalibrasi. Pakai set `.jpg` asli yang lengkap, tanpa ada yang dihapus. Bila foto disimpan di luar folder penerbangan, isi foldernya di pengaturan pewarnaan sendiri tiap penerbangan.
 - **Ortomosaik (GeoTIFF)**: GeoTIFF RGB, 8 atau 16 bit, di **zona UTM (WGS84) yang sama** dengan keluaran, mencakup seluruh area survei.
 
 Batasan:
@@ -216,7 +216,7 @@ Di tampilan 3D, tombol di atas adalah **Tampak atas**, **Perspektif**, **Paskan*
 
 `sbet` juga menulis `out_sbet_report.html` di samping `out.sbet`: pengaturan proses, persentase fix PPK, angka filter, dan grafik ketidakpastian taksiran, tanpa posisi atau nama berkas (teks laporan berbahasa Inggris). Angkanya adalah perkiraan filter sendiri, bukan akurasi terukur.
 
-Opsi `process` yang berguna: `--gcp <berkas>`, `--adjust`, `--strips`, `--zone <misalnya 48S>`, `--scan-angle <derajat>`, `--lines <berkas>` (jalur terbang sendiri, satu `<awal> <akhir>` per baris dalam detik GPS sejak 1980-01-06; hanya return di dalamnya yang ditulis; tidak bisa bersama `--from`/`--to`), `--calib <folder>`, `--overrides <yaml>`, `--color` (dengan `--photos`, `--camera-calib`, `--photo-latency`), `--ortho <berkas.tif>`, `--progress`. Opsi `ppk` dan `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` dengan `--geoid-n <meter>|sbg`, `--base-ant-h <meter>|header`, `--snr-mask <dB-Hz>|off`. Beri tanda kutip pada jalur yang memuat spasi.
+Opsi `process` yang berguna: `--gcp <berkas>`, `--adjust`, `--strips`, `--zone <misalnya 48S>`, `--scan-angle <derajat>`, `--lines <berkas>` (jalur terbang sendiri, satu `<awal> <akhir>` per baris dalam detik GPS sejak 1980-01-06; hanya return di dalamnya yang ditulis; tidak bisa bersama `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (dengan `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <berkas.tif>`, `--progress`. Opsi `ppk` dan `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` dengan `--geoid-n <meter>|sbg`, `--base-ant-h <meter>|header`, `--snr-mask <dB-Hz>|off`. Beri tanda kutip pada jalur yang memuat spasi.
 
 ## 13. Batasan yang diketahui
 

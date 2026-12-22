@@ -309,7 +309,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let calib_dir = a
         .calib
         .map_or_else(|| a.flight.join("calibration/LiDAR"), Path::to_path_buf);
-    let profile = find_one(&calib_dir, "profile", "calibration folder")?
+    let profile = calibration_file(&calib_dir, "profile", "calibration folder")?
         .ok_or_else(|| fail("no *.profile file in the calibration folder"))?;
 
     let (sbg_traj, report) = trajectory_from_sbg(BufReader::new(open(&sbg, "sbg")?))
@@ -619,13 +619,24 @@ impl Progress {
     }
 }
 
+/// `path` is the calibration file itself, or the folder that holds exactly one.
+fn calibration_file(path: &Path, ext: &str, place: &str) -> Result<Option<PathBuf>, CliError> {
+    let named = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(ext));
+    if named && path.is_file() {
+        return Ok(Some(path.to_path_buf()));
+    }
+    find_one(path, ext, place)
+}
+
 /// Camera calibration, photo list, photo times and poses: everything that can fail before the long
 /// work, except decoding.
 fn colorizer(a: &Args, sbg: &Path, traj: &Trajectory) -> Result<Photos, CliError> {
     let dir = a
         .camera_calib
         .map_or_else(|| a.flight.join("calibration/Camera"), Path::to_path_buf);
-    let file = find_one(&dir, "camera", "camera calibration folder")?
+    let file = calibration_file(&dir, "camera", "camera calibration folder")?
         .ok_or_else(|| fail("no *.camera file in the camera calibration folder"))?;
     let mut cameras = CameraCalibration::from_yaml(&read_text(&file, "camera")?)
         .map_err(|e| fail(e.to_string()))?;
@@ -967,6 +978,28 @@ fn strip_summary(r: &StripReport, prefix: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_calibration_is_named_by_its_file_or_its_folder() {
+        let dir = std::env::temp_dir().join(format!("rustation-calib-arg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a-1.Profile");
+        std::fs::write(&file, "").unwrap();
+        let find = |p: &Path| {
+            calibration_file(p, "profile", "calibration folder")
+                .ok()
+                .flatten()
+        };
+        assert_eq!(find(&file), Some(file.clone()));
+        assert_eq!(find(&dir), Some(file.clone()));
+        assert_eq!(find(&dir.join("gone.profile")), None);
+        // a second file makes the folder ambiguous, not the file
+        std::fs::write(dir.join("b.profile"), "").unwrap();
+        assert_eq!(find(&file), Some(file.clone()));
+        let refused = calibration_file(&dir, "profile", "calibration folder");
+        assert!(refused.is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn progress_only_grows_over_two_passes() {

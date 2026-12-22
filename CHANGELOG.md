@@ -5,6 +5,9 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ## Unreleased
 
 ### Changed
+- Desktop application: the settings have the pages LiDAR, Camera and General. The calibration is chosen as a file from a list (the flight's own file is the default), its details show beside it, values typed by hand moved to an "advanced" section, and changes take effect only with Save.
+- Desktop application: "New project" opens a card over the home screen.
+- `rustation process --calib` and `--camera-calib` accept the calibration file itself as well as a folder with one file.
 - Desktop application: the Strip adjustment dialog of a flight (flight lines, optional GCP file with its point count, run or save), and a result dialog with the figures before and after, a table per line, and the report to open or save.
 - Desktop application: a flight whose chosen lines cannot be used is left out of a run with the reason; reverting or reclassifying a line never cuts another line; Escape cancels a drag on the timeline.
 - Desktop application: survey lines can be checked or unchecked, their start and end dragged on the timeline, and turns or transits made into lines (or lines into transits). Processing then writes only the points inside the checked survey lines; turns and transits are left out unless turned into survey lines. A result made from other lines is marked as out of date.
