@@ -4,6 +4,7 @@ mod camera;
 mod cloud;
 mod gpu;
 mod load;
+mod timeline;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,8 +17,8 @@ use eframe::egui_wgpu::{self, wgpu};
 
 use crate::style;
 use crate::text::{Lang, Text};
-pub use cloud::ColorMode;
 use cloud::{CLASS_COLORS, HEIGHT_RAMP, INTENSITY_GREY, Info};
+pub use cloud::{ColorMode, SegmentKind};
 
 pub const DEFAULT_MAX_POINTS: usize = 5_000_000;
 pub const MAX_POINTS_LIMIT: usize = 20_000_000;
@@ -50,6 +51,8 @@ pub struct Viewer {
     max_points: usize,
     /// The fit needs the widget's aspect ratio, known only while drawing.
     needs_fit: bool,
+    /// The one segment shown, an index into `Info::segments`.
+    selected: Option<usize>,
 }
 
 impl Viewer {
@@ -65,6 +68,7 @@ impl Viewer {
             single_pixel: false,
             max_points: DEFAULT_MAX_POINTS,
             needs_fit: false,
+            selected: None,
         }
     }
 
@@ -90,6 +94,7 @@ impl Viewer {
         self.load = None;
         self.scene = None;
         self.error = None;
+        self.selected = None;
     }
 
     fn poll(&mut self) {
@@ -219,6 +224,7 @@ impl Viewer {
             2.0 * ppp,
             mode as u32,
             range,
+            self.selected.map_or(gpu::ALL_SEGMENTS, |i| i as u32),
         );
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             on_screen,
