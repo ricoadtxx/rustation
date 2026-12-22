@@ -4,6 +4,7 @@ mod camera;
 mod cloud;
 mod gpu;
 mod load;
+mod timeline;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,8 +17,8 @@ use eframe::egui_wgpu::{self, wgpu};
 
 use crate::style;
 use crate::text::{Lang, Text};
-pub use cloud::ColorMode;
 use cloud::{CLASS_COLORS, HEIGHT_RAMP, INTENSITY_GREY, Info};
+pub use cloud::{ColorMode, SegmentKind};
 
 pub const DEFAULT_MAX_POINTS: usize = 5_000_000;
 pub const MAX_POINTS_LIMIT: usize = 20_000_000;
@@ -50,6 +51,8 @@ pub struct Viewer {
     max_points: usize,
     /// The fit needs the widget's aspect ratio, known only while drawing.
     needs_fit: bool,
+    /// The one segment shown, an index into `Info::segments`.
+    selected: Option<usize>,
 }
 
 impl Viewer {
@@ -65,6 +68,7 @@ impl Viewer {
             single_pixel: false,
             max_points: DEFAULT_MAX_POINTS,
             needs_fit: false,
+            selected: None,
         }
     }
 
@@ -90,6 +94,12 @@ impl Viewer {
         self.load = None;
         self.scene = None;
         self.error = None;
+        self.selected = None;
+    }
+
+    /// The last load ended in an error.
+    pub fn failed(&self) -> bool {
+        self.error.is_some()
     }
 
     fn poll(&mut self) {
@@ -219,6 +229,7 @@ impl Viewer {
             2.0 * ppp,
             mode as u32,
             range,
+            self.selected.map_or(gpu::ALL_SEGMENTS, |i| i as u32),
         );
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             on_screen,
@@ -233,6 +244,7 @@ impl Viewer {
 
     /// Message in the middle: empty, loading or failed.
     fn status(&self, ui: &mut Ui, rect: Rect, lang: Lang) {
+        let failed = |detail: &str| format!("{}\n{detail}", Text::ViewerError.get(lang));
         let text = if let Some(load) = &self.load {
             format!(
                 "{} {:.0}%",
@@ -240,8 +252,11 @@ impl Viewer {
                 load.progress() * 100.0
             )
         } else if let Some(error) = &self.error {
-            let detail = error.as_deref().unwrap_or(Text::ViewerStopped.get(lang));
-            format!("{}\n{detail}", Text::ViewerError.get(lang))
+            match error {
+                load::Failure::Missing => Text::ResultGone.get(lang).to_owned(),
+                load::Failure::Stopped => failed(Text::ViewerStopped.get(lang)),
+                load::Failure::Read(detail) => failed(detail),
+            }
         } else if let Some(scene) = &self.scene {
             if scene.info.shown > 0 {
                 return;
@@ -264,12 +279,17 @@ impl Viewer {
 
     /// Returns the area the card covers.
     fn overlay(ui: &Ui, rect: Rect, id: &str, pivot: Align2, add: impl FnOnce(&mut Ui)) -> Rect {
+        // An area does not inherit the disabled state of the view it floats over.
+        let enabled = ui.is_enabled();
         egui::Area::new(ui.scope_id().with(id))
             .fixed_pos(pivot.pos_in_rect(&rect.shrink(INSET)))
             .pivot(pivot)
             .constrain_to(rect)
             .show(ui.ctx(), |ui| {
                 ui.set_max_width(rect.width() - 2.0 * INSET);
+                if !enabled {
+                    ui.disable();
+                }
                 style::card().show(ui, add);
             })
             .response
@@ -386,7 +406,7 @@ fn color32([r, g, b]: [u8; 3]) -> Color32 {
 }
 
 fn gradient(ui: &mut Ui, stops: &[[u8; 3]], low: String, high: String) {
-    let (bar, _) = ui.allocate_exact_size(vec2(160.0, 10.0), Sense::hover());
+    let (bar, _) = ui.allocate_exact_size(style::GRADIENT, Sense::hover());
     let mut mesh = Mesh::default();
     for (i, &stop) in stops.iter().enumerate() {
         let x = bar.left() + bar.width() * i as f32 / (stops.len() - 1) as f32;
@@ -404,7 +424,7 @@ fn gradient(ui: &mut Ui, stops: &[[u8; 3]], low: String, high: String) {
 
 fn swatch(ui: &mut Ui, index: usize, label: &str) {
     ui.horizontal(|ui| {
-        let (square, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+        let (square, _) = ui.allocate_exact_size(style::SWATCH, Sense::hover());
         let color = color32(CLASS_COLORS[index % CLASS_COLORS.len()]);
         ui.painter().rect_filled(square, 2.0, color);
         ui.label(RichText::new(label).small());

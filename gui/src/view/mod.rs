@@ -1,12 +1,18 @@
-//! The settings screens: one function per page, all working on a [`Form`].
+//! The screens. The settings pages are one function each, all working on a [`Form`].
 
 pub mod calibration;
+pub mod dialog;
+pub mod home;
 pub mod processing;
+pub mod shell;
 pub mod trajectory;
+pub mod workspace;
 
 use eframe::egui;
+use eframe::egui::RichText;
 use rustation_gui::options::{self, Field, Problem, Values};
 use rustation_gui::probe::{self, Files};
+use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
 
 /// A text field with its label, also for screen readers.
@@ -49,7 +55,8 @@ impl<'a> Form<'a> {
     /// The problem of the field, in words, right below it.
     pub fn problem(&self, ui: &mut egui::Ui, f: Field) {
         for &(_, why) in self.problems.iter().filter(|p| p.0 == f) {
-            ui.strong(text::field_problem(self.lang, f, why));
+            let problem = text::field_problem(self.lang, f, why);
+            ui.label(RichText::new(problem).strong().color(style::ERROR));
         }
     }
 
