@@ -378,13 +378,18 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     }
     let mut sinks = new_sinks(true, false);
     sinks.colorizer = colorizer.take();
-    let n = scan_pass(
+    let scanned = scan_pass(
         &scan,
         &g,
         adjustment.as_ref().or(saved.as_ref()),
         &mut sinks,
         progress.as_mut().map(|p| (p, passes - 1)),
-    )?;
+    );
+    if scanned.is_err() && sinks.writer.take().is_some() {
+        // Half a cloud would look like a valid file. The error of the pass is the one to report.
+        let _ = std::fs::remove_file(a.out);
+    }
+    let n = scanned?;
     let colors = sinks.colorizer.as_ref().map(Colorizer::counts);
     let gcp = sinks.gcp.take().map(GcpTally::finish);
     let strip = sinks.strip.take().map(StripTally::finish);
