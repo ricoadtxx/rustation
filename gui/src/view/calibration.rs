@@ -4,12 +4,13 @@ use super::Form;
 use super::home::fitted;
 use super::pick::browse_button;
 use eframe::egui::{self, RichText};
-use rustation_gui::calib_view::{Content, File, Kind, Page, Use, degrees, metres, used};
+use rustation_gui::calib_view::{
+    Content, File, InEffect, Kind, Page, Use, degrees, mask_path, metres, used,
+};
 use rustation_gui::options::{Field, INTRINSICS, VECTORS};
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
 use rustation_parse::calib::{CameraCalibration, LidarCalibration, LidarSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 pub fn general(ui: &mut egui::Ui, form: &mut Form) {
@@ -61,21 +62,30 @@ pub fn camera(ui: &mut egui::Ui, form: &mut Form) {
     }
 }
 
-/// The read-only view of the calibration files; `true` when "Browse..." was pressed.
+/// The read-only view of the calibration files; `true` when "Browse..." was pressed. What
+/// processing does with them is said only of the folder in effect, never of a browsed one.
 pub fn files(
     ui: &mut egui::Ui,
     lang: Lang,
     kind: Kind,
     page: &mut Page,
-    in_effect: Option<(PathBuf, Option<&str>)>,
+    in_effect: Option<InEffect>,
+    overridden: bool,
 ) -> bool {
     ui.label(Text::NoteView.get(lang));
+    let claims = page.browsed.is_none() && in_effect.as_ref().is_some_and(|e| e.used);
+    if page.browsed.is_none() && in_effect.as_ref().is_some_and(|e| !e.used) {
+        ui.label(RichText::new(Text::CameraNotUsed.get(lang)).color(style::WARN));
+    }
+    if claims && overridden {
+        ui.label(RichText::new(Text::NoteViewOverride.get(lang)).color(style::WARN));
+    }
     let folder = page.browsed.clone().or_else(|| {
-        let (folder, flight) = in_effect?;
-        if let Some(flight) = flight {
+        let in_effect = in_effect?;
+        if let Some(flight) = in_effect.flight {
             ui.label(text::calibration_of(lang, flight));
         }
-        Some(folder)
+        Some(in_effect.folder)
     });
     let mut browse = false;
     ui.horizontal(|ui| {
@@ -83,12 +93,15 @@ pub fn files(
         if page.browsed.is_some() && ui.button(Text::ViewProjectFolder.get(lang)).clicked() {
             page.browsed = None;
         }
+        if folder.is_some() && ui.button(Text::Reload.get(lang)).clicked() {
+            page.reload();
+        }
     });
     let Some(folder) = folder else {
         ui.label(Text::NoViewFolder.get(lang));
         return browse;
     };
-    let shown = folder.display().to_string();
+    let shown = mask_path(&folder.display().to_string());
     let elided = fitted(ui, &shown, ui.available_width());
     ui.label(RichText::new(elided).color(style::MUTED))
         .on_hover_text(shown);
@@ -102,19 +115,35 @@ pub fn files(
             ui.label(Text::ReadingCalibration.get(lang));
         }
         Some((Err(e), _)) => {
-            ui.label(RichText::new(text::calibration_error(lang, e)).color(style::ERROR));
+            let why = e.as_ref().map_or_else(
+                || Text::ReadStopped.get(lang).to_owned(),
+                |e| text::calibration_error(lang, e),
+            );
+            ui.label(RichText::new(why).color(style::ERROR));
         }
-        Some((Ok(list), selected)) => listing(ui, lang, kind, list, selected),
+        Some((Ok(list), selected)) => listing(ui, lang, kind, list, selected, claims),
     }
     browse
 }
 
-fn listing(ui: &mut egui::Ui, lang: Lang, kind: Kind, list: &[File], selected: &mut usize) {
+fn listing(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    kind: Kind,
+    list: &[File],
+    selected: &mut usize,
+    claims: bool,
+) {
     let state = used(list.len());
-    let (none, ambiguous) = match kind {
-        Kind::Lidar => (Text::NoProfile, Text::AmbiguousProfile),
-        Kind::Camera => (Text::NoCamera, Text::AmbiguousCamera),
+    let (none, refused, several) = match kind {
+        Kind::Lidar => (
+            Text::NoProfile,
+            Text::AmbiguousProfile,
+            Text::SeveralProfiles,
+        ),
+        Kind::Camera => (Text::NoCamera, Text::AmbiguousCamera, Text::SeveralCameras),
     };
+    let ambiguous = if claims { refused } else { several };
     match state {
         Use::None => {
             ui.label(RichText::new(none.get(lang)).color(style::WARN));
@@ -125,7 +154,7 @@ fn listing(ui: &mut egui::Ui, lang: Lang, kind: Kind, list: &[File], selected: &
         Use::One => {}
     }
     for (i, file) in list.iter().enumerate() {
-        let name = if state == Use::One {
+        let name = if claims && state == Use::One {
             format!("{} ({})", file.name, Text::UsedByPipeline.get(lang))
         } else {
             file.name.clone()
@@ -143,7 +172,7 @@ fn listing(ui: &mut egui::Ui, lang: Lang, kind: Kind, list: &[File], selected: &
             ui.label(RichText::new(text::calibration_error(lang, e)).color(style::ERROR));
         }
         Ok(Content::Lidar(lidar)) => lidar_values(ui, lang, lidar),
-        Ok(Content::Camera(cameras)) => camera_values(ui, lang, cameras),
+        Ok(Content::Camera(cameras)) => camera_values(ui, lang, cameras, claims),
     }
 }
 
@@ -190,8 +219,8 @@ fn lidar_values(ui: &mut egui::Ui, lang: Lang, lidar: &LidarCalibration) {
         });
 }
 
-fn camera_values(ui: &mut egui::Ui, lang: Lang, cameras: &[CameraCalibration]) {
-    if cameras.len() != 1 {
+fn camera_values(ui: &mut egui::Ui, lang: Lang, cameras: &[CameraCalibration], claims: bool) {
+    if claims && cameras.len() != 1 {
         ui.label(RichText::new(Text::ManyCameras.get(lang)).color(style::WARN));
     }
     for (i, c) in cameras.iter().enumerate() {

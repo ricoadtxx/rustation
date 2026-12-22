@@ -133,6 +133,8 @@ pub const PAST_FLAG_WIDTH: f32 = 40.0;
 pub const PAST_NAME_SHARE: f32 = 0.6;
 /// Least height of the rows of the past flights table.
 pub const PAST_LIST_MIN_HEIGHT: f32 = 200.0;
+/// Characters of a label of the "add to project" menu.
+pub const MENU_LABEL_CHARS: usize = 60;
 /// The per-beam table of a LiDAR calibration.
 pub const BEAM_TABLE_HEIGHT: f32 = 260.0;
 /// Widest text field of the home screen.

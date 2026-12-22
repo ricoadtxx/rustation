@@ -248,10 +248,7 @@ impl App {
             !get(&values, Field::Override).is_empty()
         });
         ui.separator();
-        if overridden {
-            ui.label(RichText::new(Text::NoteViewOverride.get(lang)).color(style::WARN));
-        }
-        if calibration::files(ui, lang, kind, dialog.view(kind), in_effect) {
+        if calibration::files(ui, lang, kind, dialog.view(kind), in_effect, overridden) {
             self.pick = Some(Pick::ViewCalibration(kind));
             ui.ctx().request_repaint();
         }

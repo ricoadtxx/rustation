@@ -86,7 +86,7 @@ Beranda punya tab kedua, **Penerbangan lama**. Tekan **Tambah folder data** dan 
 
 ### Melihat isi kalibrasi
 
-Di **Pengaturan**, halaman **LiDAR** dan **Kamera** menampilkan isi berkas kalibrasi: berkas yang akan dipakai pemrosesan (atau bahwa foldernya ambigu), boresight dan lever arm, tabel per beam, dan intrinsik kamera. Di situ tidak ada yang bisa diubah. **Pilih...** melihat folder lain tanpa menyimpannya. Angka di nama berkas disembunyikan karena memuat nomor seri. Nilai kalibrasi bersifat sensitif: berhati-hatilah dengan tangkapan layar.
+Di **Pengaturan**, halaman **LiDAR** dan **Kamera** menampilkan isi berkas kalibrasi: berkas yang akan dipakai pemrosesan (atau bahwa foldernya ambigu), boresight dan lever arm, tabel per beam, dan intrinsik kamera. Di situ tidak ada yang bisa diubah. **Pilih...** melihat folder lain tanpa menyimpannya, dan **Muat ulang** membaca folder lagi. Berkas mana yang dipakai pemrosesan hanya disebut untuk folder dari pengaturan Anda, dan halaman Kamera memberi tahu bila sumber warna bukan foto udara. Angka di nama berkas, dan deret angka panjang di ujung jalur folder, disembunyikan karena bisa berupa nomor seri. Nilai kalibrasi bersifat sensitif: berhati-hatilah dengan tangkapan layar.
 
 ## 6. Koordinat base station
 

@@ -4,11 +4,13 @@ use crate::App;
 use crate::view::home::fitted;
 use crate::view::pick::Pick;
 use eframe::egui::{self, RichText, Role, WidgetInfo};
-use rustation_gui::flights::{Entry, MAX_VISITED, Scan, checked_folders, matches, projects_of};
+use rustation_gui::flights::{
+    Entry, MAX_VISITED, Scan, checked_folders, matches, membership, target_label,
+};
 use rustation_gui::project::Project;
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -18,8 +20,10 @@ pub struct Past {
     pub shown: bool,
     scan: Option<Scan>,
     checked: BTreeSet<PathBuf>,
-    /// Flights that the project being made with the "new project" form gets.
-    pub add_after_create: Vec<PathBuf>,
+    /// Whether the project made with the "new project" form gets the checked flights.
+    pub add_checked: bool,
+    /// The recent projects of each flight folder; `None` until made from the cards.
+    members: Option<BTreeMap<PathBuf, Vec<String>>>,
 }
 
 impl Past {
@@ -28,12 +32,23 @@ impl Past {
         self.scan = None;
     }
 
+    pub fn cards_changed(&mut self) {
+        self.members = None;
+    }
+
+    /// The checked flights of the list, in its order.
+    pub fn chosen(&self) -> Vec<PathBuf> {
+        let list = self.scan.as_ref().map(|s| &s.flights[..]);
+        checked_folders(list.unwrap_or_default(), &self.checked)
+    }
+
     /// The tab is left: the scan and the checks are dropped.
     pub fn leave(&mut self) {
         self.shown = false;
         self.rescan();
         self.checked.clear();
-        self.add_after_create.clear();
+        self.add_checked = false;
+        self.cards_changed();
     }
 }
 
@@ -78,7 +93,7 @@ fn row(
     lang: Lang,
     widths: [f32; 7],
     e: &Entry,
-    projects: &[&str],
+    projects: &[String],
     checked: &mut BTreeSet<PathBuf>,
 ) {
     let [check, name, date, size, sbet, las, in_projects] = widths;
@@ -155,13 +170,22 @@ impl App {
                 Some((dir, card.name.as_str(), &card.flights[..]))
             })
             .collect();
+        let members = self.past.members.get_or_insert_with(|| {
+            membership(readable.iter().map(|&(_, name, folders)| (name, folders)))
+        });
         let chosen = checked_folders(&scan.flights, &self.past.checked);
         let mut target = None;
         ui.horizontal(|ui| {
             ui.add_enabled_ui(!chosen.is_empty(), |ui| {
                 ui.menu_button(Text::AddToProject.get(lang), |ui| {
                     for (dir, name, _) in &readable {
-                        if ui.button(*name).on_hover_text(dir.as_str()).clicked() {
+                        let names = readable.iter().map(|&(_, name, _)| name);
+                        let full = target_label(name, dir, names);
+                        let shown = text::elide_middle(&full, style::MENU_LABEL_CHARS);
+                        let button = ui.button(shown).on_hover_text(dir.as_str());
+                        let enabled = ui.is_enabled();
+                        button.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &full));
+                        if button.clicked() {
                             target = Some(Target::Existing((*dir).clone()));
                         }
                     }
@@ -173,13 +197,12 @@ impl App {
             });
             ui.label(text::checked_flights(lang, chosen.len()));
         });
-        let rows: Vec<(&Entry, Vec<&str>)> = scan
+        let rows: Vec<(&Entry, &[String])> = scan
             .flights
             .iter()
             .filter_map(|e| {
-                let projects = readable.iter().map(|&(_, name, folders)| (name, folders));
-                let projects = projects_of(&e.folder, projects);
-                matches(e, &projects, &self.search).then_some((e, projects))
+                let projects = members.get(&e.key).map_or(&[][..], Vec::as_slice);
+                matches(e, projects, &self.search).then_some((e, projects))
             })
             .collect();
         if rows.is_empty() {
@@ -227,7 +250,7 @@ impl App {
                 if !self.new_form {
                     self.toggle_new_form();
                 }
-                self.past.add_after_create = chosen;
+                self.past.add_checked = true;
                 ui.ctx().request_repaint();
             }
             None => {}

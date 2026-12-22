@@ -86,7 +86,7 @@ The home screen has a second tab, **Past flights**. Press **Add data folder** an
 
 ### Looking at a calibration
 
-In **Settings**, the pages **LiDAR** and **Camera** show what the calibration files hold: the file processing will use (or that the folder is ambiguous), the boresight and lever arm, the per-beam table, and the camera intrinsics. Nothing can be edited there. **Browse...** looks at another folder without saving it. Digits in file names are hidden because they hold serial numbers. Calibration values are sensitive: take care with screenshots.
+In **Settings**, the pages **LiDAR** and **Camera** show what the calibration files hold: the file processing will use (or that the folder is ambiguous), the boresight and lever arm, the per-beam table, and the camera intrinsics. Nothing can be edited there. **Browse...** looks at another folder without saving it, and **Reload** reads the folder again. What processing will use is only said for the folder of your settings, and the Camera page tells you when the colour source is not aerial photos. Digits in file names, and long numbers at the end of the folder path, are hidden because they may be serial numbers. Calibration values are sensitive: take care with screenshots.
 
 ## 6. Base station coordinates
 

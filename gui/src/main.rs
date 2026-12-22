@@ -137,6 +137,7 @@ impl App {
 
     fn read_recent(&mut self, ctx: &egui::Context) {
         self.cards.clear();
+        self.past.cards_changed();
         let ctx = ctx.clone();
         self.reading = Some(probe::recent(
             &self.settings.recent,
@@ -302,7 +303,7 @@ impl App {
                     self.fields.location = parent.to_owned();
                 }
                 self.new_form = true;
-                self.past.add_after_create.clear();
+                self.past.add_checked = false;
             }
         }
     }
@@ -409,6 +410,7 @@ impl eframe::App for App {
         }
         while let Some((dir, card)) = self.reading.as_ref().and_then(|r| r.try_recv().ok()) {
             self.cards.insert(dir, card);
+            self.past.cards_changed();
         }
         if let Some(found) = self.looking.as_ref().and_then(|r| r.try_recv().ok()) {
             self.looking = None;

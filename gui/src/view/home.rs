@@ -280,7 +280,7 @@ impl App {
     }
 
     pub(crate) fn toggle_new_form(&mut self) {
-        self.past.add_after_create.clear();
+        self.past.add_checked = false;
         self.new_form = !self.new_form;
         if self.fields.location.is_empty() {
             self.fields.location = project::default_location();
@@ -302,20 +302,22 @@ impl App {
         if let Some(dir) = &dir {
             ui.label(RichText::new(dir.display().to_string()).color(style::MUTED));
         }
-        let waiting = self.past.add_after_create.len();
-        if waiting > 0 {
-            ui.label(text::checked_flights(lang, waiting));
+        if self.past.add_checked {
+            ui.label(text::checked_flights(lang, self.past.chosen().len()));
         }
         if ui
             .add_enabled(dir.is_some(), egui::Button::new(Text::Create.get(lang)))
             .clicked()
             && let Some(dir) = dir
         {
-            let add = std::mem::take(&mut self.past.add_after_create);
+            // taken before `show_project`, which drops the checks
+            let add = if self.past.add_checked {
+                self.past.chosen()
+            } else {
+                Vec::new()
+            };
             self.show_project(Project::create(&dir, self.fields.name.trim()));
-            if self.project.is_none() {
-                self.past.add_after_create = add;
-            } else if !add.is_empty() {
+            if self.project.is_some() && !add.is_empty() {
                 self.import(add);
             }
         }

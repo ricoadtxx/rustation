@@ -14,7 +14,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 
 ### Added
 - Desktop application: a "Past flights" tab on the home screen that searches your data folders for flight folders, lists them with date, size and existing results, and adds the checked ones to a new or recent project.
-- Desktop application: the LiDAR and Camera pages of the settings show what the calibration files hold (read only; serial numbers in file names are masked) and which file processing uses.
+- Desktop application: the LiDAR and Camera pages of the settings show what the calibration files hold (read only, with a reload button; serial numbers in file names and long numbers at the end of the folder path are masked) and which file processing uses for the folder of the current settings.
 - Desktop application: "Browse..." buttons with native file and folder dialogs beside every path field; "Import" on the rail and "Open project" open the folder dialog directly; a new project is made from a name and a location (default `Documents/RUSTATION`); dropping a `.sbg`, `.hesai` or `.ys` file imports its folder; the home screen shows project cards with the date of the last change and a menu to open a project or remove it from the list.
 - `rustation convert <in.las|in.laz> -o <out.las|out.laz>` rewrites a RUSTATION point cloud as LAS or LAZ without changing its points or header; `--overwrite` and `--progress`.
 - `rustation sbet` writes `<out_stem>_sbet_report.html`: a self-contained page (printable to PDF) with the run settings, PPK fix percentages per survey line, filter figures, forward/backward separation and a plot of the estimated standard deviations. No positions or file names.
