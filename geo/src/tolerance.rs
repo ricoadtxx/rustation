@@ -62,6 +62,10 @@ pub const LINE_HEADING_RAD: f64 = 10.0 * std::f64::consts::PI / 180.0;
 /// Shortest duration of a segment that is kept as a survey line, seconds. Owner-approved 2026-12-22.
 pub const LINE_MIN_DURATION_S: f64 = 20.0;
 
+/// Largest axial angle between a survey line and the flight's main axis. Owner-approved 2026-12-22
+/// (sample1: 14 survey lines within 0.3 degrees of each other, transit legs 7 degrees and more off).
+pub const LINE_PARALLEL_RAD: f64 = 5.0 * std::f64::consts::PI / 180.0;
+
 /// Horizontal radius around a GCP within which written points count as on the GCP, metres. Assumption (`asumsi`): small enough to stay on a
 /// flat target, large enough to hold a few returns at survey density; to be set from the first measurement.
 pub const GCP_RADIUS_M: f64 = 0.5;
