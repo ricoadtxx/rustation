@@ -89,7 +89,7 @@ Keputusan pemilik untuk 2.1: waktu GPS = Adjusted Standard GPS Time, skala koord
 | Sub-langkah | Isi | Status |
 |---|---|---|
 | 7.0 | Spike penampil (ADR-005) dan ADR bahasa UI (ADR-013) | selesai 2026-12-22 ([spike-gui.md](../research/spike-gui.md)) |
-| 7a | Kerangka aplikasi: pengaturan, dua bahasa, beranda proyek, impor banyak penerbangan yang bisa dilanjutkan, proses anak dengan overlay progres dan pembatalan | belum |
+| 7a | Kerangka aplikasi: pengaturan, dua bahasa, beranda proyek, impor banyak penerbangan yang bisa dilanjutkan, proses anak dengan overlay progres dan pembatalan | selesai 2026-12-22 ([gui/SPEC.md](../../gui/SPEC.md)); NVDA/Narrator dan navigasi keyboard menunggu uji manusia |
 | 7b | Wizard trajektori (koordinat base, cek tanda lintang/bujur, datum tinggi), pengaturan kalibrasi, GCP, dan strip adjustment | belum |
 | 7c | Timeline per jalur dan penampil 3D dengan mode warna | belum |
 | 7d | Dialog sumber warna (foto atau ortomosaik), setelah 6b dan 6c | belum |

@@ -36,7 +36,7 @@ Cadangan bila spike gagal: Slint, asalkan lisensinya cocok dengan ADR-007.
 Angka lengkap: [spike-gui.md](../research/spike-gui.md). Rincian di bawah diputuskan di bawah mandat otonom pemilik.
 
 - **Lulus di mesin dev:** 5 juta titik pada 314 FPS dan 50 juta pada 38 FPS (kotak 2 px, RTX 4090). GPU lemah belum diukur; ukur di laptop penguji beta.
-- **Dependensi:** `eframe` 0.38 (`default-features = false`; `accesskit`, `system_fonts`, `wgpu_no_default_features`), `wgpu` 30 (`std`, `parking_lot`, `dx12`, `vulkan`, `wgsl`), dan `bytemuck` 1. Lisensi semuanya ada di daftar `deny.toml`. Font bawaan egui tidak dipakai karena lisensinya tidak ada di daftar itu.
+- **Dependensi:** `eframe` 0.38 (`default-features = false`; `accesskit`, `system_fonts`, `wgpu_no_default_features`), `wgpu` 30 (`std`, `parking_lot`, `dx12`, `vulkan`, `wgsl`), dan `bytemuck` 1. Di Linux `winit` 0.30 disebut langsung hanya untuk fitur `wayland-dlopen` dan `wayland-csd-adwaita` (sudah menjadi dependensi `eframe`). Lisensi semuanya ada di daftar `deny.toml`. Font bawaan egui tidak dipakai karena lisensinya tidak ada di daftar itu.
 - **Batas tampil:** 5 juta titik secara bawaan, bisa dinaikkan sampai 20 juta. Titik di atas batas disubsampel. Angka 5 juta adalah asumsi untuk GPU lemah.
 - **Pipeline dijalankan sebagai proses anak:** GUI memanggil biner `rustation` yang ada di folder yang sama, bukan menyalin alur `process`, `ppk`, dan `sbet`. UI tidak bisa terkunci atau ikut mati bila pipeline gagal, pembatalan berarti menghentikan proses, dan GUI selalu memberi hasil yang sama dengan CLI. Alternatif yang ditolak: memindahkan alur itu ke crate bersama, karena perubahannya besar tanpa manfaat bagi pengguna v0.1.
 
