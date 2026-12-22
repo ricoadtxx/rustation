@@ -418,21 +418,26 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         &mut sinks,
         progress.as_mut().map(|p| (p, passes - 1)),
     );
-    if scanned.is_err() && sinks.writer.take().is_some() {
-        // Half a cloud would look like a valid file. The error of the pass is the one to report.
+    let writer = sinks.writer.take();
+    let created = writer.is_some();
+    // The writer is closed when this returns, on success and on error.
+    let cloud = scanned.and_then(|n| {
+        let written = writer
+            .ok_or_else(|| fail("no return lies inside the trajectory and the time window"))?
+            .finish()
+            .map_err(|e| fail(e.to_string()))?;
+        if written.points != n.points_written {
+            return Err(fail("point count differs from the writer's count"));
+        }
+        Ok(n)
+    });
+    if cloud.is_err() && created {
+        // Half a cloud would look like a valid file. The first error is the one to report.
         let _ = std::fs::remove_file(a.out);
     }
-    let n = scanned?;
+    let n = cloud?;
     let gcp = sinks.gcp.take().map(GcpTally::finish);
     let strip = sinks.strip.take().map(StripTally::finish);
-    let written = sinks
-        .writer
-        .ok_or_else(|| fail("no return lies inside the trajectory and the time window"))?
-        .finish()
-        .map_err(|e| fail(e.to_string()))?;
-    if written.points != n.points_written {
-        return Err(fail("point count differs from the writer's count"));
-    }
 
     let adjust = match (&adjustment, &saved) {
         (Some(_), _) => "solved",

@@ -7,8 +7,8 @@ use std::path::PathBuf;
 
 use proptest::prelude::*;
 use rustation_camera::{OrthoError, Orthomosaic};
-use tiff::encoder::TiffEncoder;
 use tiff::encoder::compression::{CompressionAlgorithm, Deflate, Lzw};
+use tiff::encoder::{TiffEncoder, TiffKind};
 use tiff::tags::Tag;
 
 const EPSG: u32 = 32748;
@@ -42,6 +42,8 @@ struct Tif {
     nodata: Option<&'static str>,
     /// Encoded strips or tiles, instead of `pixel`.
     chunks: Option<Vec<Vec<u8>>>,
+    jpeg_tables: Option<Vec<u8>>,
+    big_tiff: bool,
     pixel: fn(u32, u32, u16) -> u16,
 }
 
@@ -65,6 +67,8 @@ impl Default for Tif {
             matrix: None,
             nodata: None,
             chunks: None,
+            jpeg_tables: None,
+            big_tiff: false,
             pixel: |col, row, c| match c {
                 0 => col as u16,
                 1 => row as u16,
@@ -125,7 +129,15 @@ impl Tif {
     }
 
     fn write(&self, path: &PathBuf) {
-        let mut tiff = TiffEncoder::new(File::create(path).unwrap()).unwrap();
+        let file = File::create(path).unwrap();
+        if self.big_tiff {
+            self.write_to(TiffEncoder::new_big(file).unwrap());
+        } else {
+            self.write_to(TiffEncoder::new(file).unwrap());
+        }
+    }
+
+    fn write_to<K: TiffKind>(&self, mut tiff: TiffEncoder<File, K>) {
         let mut d = tiff.image_directory().unwrap();
         let chunks = self.chunks.clone().unwrap_or_else(|| self.encode_chunks());
         let (mut offsets, mut counts) = (Vec::new(), Vec::new());
@@ -178,6 +190,9 @@ impl Tif {
         }
         if let Some(n) = self.nodata {
             d.write_tag(Tag::GdalNodata, n).unwrap();
+        }
+        if let Some(t) = &self.jpeg_tables {
+            d.write_tag(Tag::JPEGTables, &t[..]).unwrap();
         }
         d.finish().unwrap();
     }
@@ -485,10 +500,14 @@ fn gdal_nodata_needs_every_band() {
 
 /// Baseline JPEG of one MCU: 2 x 2 flat luma blocks and one flat block per chroma channel.
 fn jpeg_mcu(luma: [u8; 4], cb: u8, cr: u8) -> Vec<u8> {
+    let (tables, frame) = jpeg_parts(luma, cb, cr);
+    [&tables[..tables.len() - 2], &frame[2..]].concat()
+}
+
+/// The same stream as TIFF splits it: a tables-only stream (tag 347) and an abbreviated image.
+fn jpeg_parts(luma: [u8; 4], cb: u8, cr: u8) -> (Vec<u8>, Vec<u8>) {
     let mut b = vec![0xff, 0xd8, 0xff, 0xdb, 0, 67, 0];
     b.extend([1; 64]); // quantisation by 1
-    b.extend([0xff, 0xc0, 0, 17, 8, 0, 16, 0, 16, 3]);
-    b.extend([1, 0x22, 0, 2, 0x11, 0, 3, 0x11, 0]);
     // DC: the categories 0..=11 as 4-bit codes. AC: only "end of block", code 0.
     b.extend([0xff, 0xc4, 0, 31, 0, 0, 0, 0, 12]);
     b.extend([0; 12]);
@@ -496,6 +515,10 @@ fn jpeg_mcu(luma: [u8; 4], cb: u8, cr: u8) -> Vec<u8> {
     b.extend([0xff, 0xc4, 0, 20, 0x10, 1]);
     b.extend([0; 15]);
     b.push(0);
+    let mut tables = std::mem::replace(&mut b, vec![0xff, 0xd8]);
+    tables.extend([0xff, 0xd9]);
+    b.extend([0xff, 0xc0, 0, 17, 8, 0, 16, 0, 16, 3]);
+    b.extend([1, 0x22, 0, 2, 0x11, 0, 3, 0x11, 0]);
     b.extend([0xff, 0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 63, 0]);
 
     let mut bits = Vec::new();
@@ -521,7 +544,7 @@ fn jpeg_mcu(luma: [u8; 4], cb: u8, cr: u8) -> Vec<u8> {
         }
     }
     b.extend([0xff, 0xd9]);
-    b
+    (tables, b)
 }
 
 #[test]
@@ -546,6 +569,185 @@ fn jpeg_ycbcr_is_converted_to_rgb() {
                 assert_eq!(centre(&m, col + 16, row), Some(want[i]), "tile 2");
             }
         }
+    }
+}
+
+/// One 16 x 16 JPEG strip holding `mcu`.
+fn jpeg_tif(mcu: Vec<u8>, photometric: u16) -> Tif {
+    Tif {
+        size: [16, 16],
+        photometric,
+        compression: 7,
+        rows_per_strip: 16,
+        chunks: Some(vec![mcu]),
+        ..Tif::default()
+    }
+}
+
+#[test]
+fn jpeg_shared_tables_and_rgb_components() {
+    let (tables, frame) = jpeg_parts([50, 100, 150, 200], 90, 170);
+    let t = Tif {
+        jpeg_tables: Some(tables),
+        ..jpeg_tif(frame, 6)
+    };
+    let m = t.open("tables").unwrap();
+    assert_eq!(centre(&m, 3, 3), Some([109, 33, 0]));
+    assert_eq!(centre(&m, 11, 11), Some([255, 183, 133]));
+    // photometric RGB: the three JPEG components are the colour, unconverted
+    let m = jpeg_tif(jpeg_mcu([50, 100, 150, 200], 90, 170), 2)
+        .open("jpegrgb")
+        .unwrap();
+    assert_eq!(centre(&m, 3, 3), Some([50, 90, 170]));
+    assert_eq!(centre(&m, 11, 11), Some([200, 90, 170]));
+}
+
+#[test]
+fn jpeg_frame_size_must_match_the_strip_or_tile() {
+    let mcu = || jpeg_mcu([50; 4], 128, 128);
+    let base = jpeg_tif(mcu(), 6);
+    let corrupt = |t: Tif| assert_eq!(t.open("frame").unwrap_err(), OrthoError::Corrupt);
+    // frame 16 x 16: wrong width, too low, no frame at all
+    for size in [[15, 16], [17, 16], [16, 17]] {
+        corrupt(Tif {
+            size,
+            rows_per_strip: size[1],
+            ..base.clone()
+        });
+    }
+    corrupt(jpeg_tif(vec![0xff, 0xd8, 0xff, 0xd9], 6));
+    // a strip cut by the image, and a last strip coded at the full strip height
+    for (size, rows_per_strip, strips) in [([16, 10], 16, 1), ([16, 20], 16, 2)] {
+        let t = Tif {
+            size,
+            rows_per_strip,
+            chunks: Some(vec![mcu(); strips]),
+            ..base.clone()
+        };
+        assert!(t.open("laststrip").is_ok(), "{size:?}");
+    }
+}
+
+#[test]
+fn jpeg_over_the_decoder_limit_is_refused_before_decoding() {
+    for (size, tile) in [([16_385, 1], None), ([16, 16], Some([16_400, 16]))] {
+        let t = Tif {
+            size,
+            tile,
+            rows_per_strip: u32::MAX,
+            chunks: Some(vec![vec![0; 8]]),
+            ..jpeg_tif(vec![], 6)
+        };
+        let e = t.open("jpegwide").unwrap_err();
+        assert!(e.to_string().contains("16384"), "{e}");
+        assert!(matches!(e, OrthoError::Unsupported(_)));
+    }
+}
+
+#[test]
+fn fourth_sample_is_alpha_only_when_declared() {
+    // the fourth sample is zero everywhere and must not hide anything
+    let t = Tif {
+        samples: 4,
+        pixel: |col, row, c| [col as u16, row as u16, 7, 0][usize::from(c)],
+        ..Tif::default()
+    };
+    for predictor in [false, true] {
+        let t = Tif {
+            predictor,
+            ..t.clone()
+        };
+        assert_all(&t.open("undeclared").unwrap(), [5, 3]);
+    }
+    // declared alpha behind another extra sample, or behind an undeclared fourth
+    for (samples, extra) in [(5, vec![0, 2]), (5, vec![0, 1]), (5, vec![2])] {
+        let t = Tif {
+            samples,
+            extra,
+            ..Tif::default()
+        };
+        let e = t.open("latealpha").unwrap_err();
+        assert!(matches!(e, OrthoError::Unsupported(_)), "{e:?}");
+    }
+}
+
+#[test]
+fn big_tiff() {
+    let t = Tif {
+        big_tiff: true,
+        compression: 8,
+        predictor: true,
+        ..Tif::default()
+    };
+    let bytes = t.bytes("bigtiff-head");
+    assert_eq!(bytes[2], 43);
+    assert_all(&t.open("bigtiff").unwrap(), [5, 3]);
+}
+
+/// Big-endian 5 x 3 RGB16 raster in one strip; the encoder of `tiff` writes native order only.
+fn big_endian_rgb16(predictor: bool) -> Vec<u8> {
+    let be16 = |v: &[u16]| v.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>();
+    let be64 = |v: &[f64]| v.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>();
+    let mut pixels = Vec::new();
+    for row in 0..3_u16 {
+        let mut line: Vec<u16> = (0..5)
+            .flat_map(|col| [col << 8 | 0xff, row << 8, 0x07ab])
+            .collect();
+        if predictor {
+            for i in (3..line.len()).rev() {
+                line[i] = line[i].wrapping_sub(line[i - 3]);
+            }
+        }
+        pixels.extend(be16(&line));
+    }
+    let long = |v: u32| v.to_be_bytes().to_vec();
+    // (tag, type, count, value), in tag order; type 3 SHORT, 4 LONG, 12 DOUBLE
+    let entries: [(u16, u16, u32, Vec<u8>); 13] = [
+        (256, 4, 1, long(5)),
+        (257, 4, 1, long(3)),
+        (258, 3, 3, be16(&[16; 3])),
+        (259, 3, 1, be16(&[1])),
+        (262, 3, 1, be16(&[2])),
+        (273, 4, 1, long(8)),
+        (277, 3, 1, be16(&[3])),
+        (279, 4, 1, long(pixels.len() as u32)),
+        (284, 3, 1, be16(&[1])),
+        (317, 3, 1, be16(&[if predictor { 2 } else { 1 }])),
+        (33550, 12, 3, be64(&[0.5, 0.5, 0.0])),
+        (33922, 12, 6, be64(&[0.0, 0.0, 0.0, E0, N0, 0.0])),
+        (34735, 3, 8, be16(&[1, 1, 0, 1, 3072, 0, 1, 32748])),
+    ];
+    let ifd = 8 + pixels.len();
+    let mut tail_at = ifd + 2 + 12 * entries.len() + 4;
+    let (mut head, mut tail) = (be16(&[entries.len() as u16]), Vec::new());
+    for (tag, kind, count, mut value) in entries {
+        head.extend(be16(&[tag, kind]));
+        head.extend(long(count));
+        if value.len() <= 4 {
+            value.resize(4, 0);
+            head.extend(value);
+        } else {
+            head.extend(long(tail_at as u32));
+            tail_at += value.len();
+            tail.extend(value);
+        }
+    }
+    [
+        b"MM\0*".to_vec(),
+        long(ifd as u32),
+        pixels,
+        head,
+        long(0),
+        tail,
+    ]
+    .concat()
+}
+
+#[test]
+fn big_endian_sixteen_bit() {
+    for predictor in [false, true] {
+        let m = open_bytes("bigendian", &big_endian_rgb16(predictor)).unwrap();
+        assert_all(&m, [5, 3]);
     }
 }
 

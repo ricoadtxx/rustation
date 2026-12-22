@@ -90,28 +90,11 @@ fn write_ortho(path: &Path, epsg: u16, [width, height]: [u32; 2], [left, top]: [
     image.write_data(&data).expect("pixels");
 }
 
-#[test]
-fn points_take_the_colour_of_their_position() {
-    let Some(sbg) = data_file("sample1/YS-20261126-084418.sbg") else {
-        println!("skip: data not available");
-        return;
-    };
-    if data_file_with_ext("calibration/LiDAR", "profile").is_none() {
-        println!("skip: calibration not available");
-        return;
-    }
-    let flight = sbg.parent().expect("flight folder");
-    let lidar = flight
-        .parent()
-        .expect("data folder")
-        .join("calibration/LiDAR");
-    let lidar = lidar.to_str().expect("utf-8 path");
-    let tmp = std::env::temp_dir().join(format!("rustation-ortho-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&tmp);
-    fs::create_dir_all(&tmp).expect("create scratch dir");
-
+/// Run without and with a raster over the western half of the points, both with the extra
+/// arguments `zone`, and check every colour. Returns the output EPSG code and the raster corner.
+fn check_colours(flight: &Path, tmp: &Path, lidar: &str, zone: &[&str]) -> (u16, [f64; 2]) {
     let plain_path = tmp.join("plain.las");
-    let o = process(flight, &plain_path, &["--calib", lidar]);
+    let o = process(flight, &plain_path, &[&["--calib", lidar], zone].concat());
     assert!(o.status.success(), "process exited with {:?}", o.status);
     let plain_out = String::from_utf8(o.stdout).expect("utf-8 output");
     assert!(!plain_out.contains("color_source"));
@@ -142,7 +125,11 @@ fn points_take_the_colour_of_their_position() {
 
     let path = tmp.join("ortho.las");
     let tif_arg = tif.to_str().expect("utf-8 path");
-    let o = process(flight, &path, &["--calib", lidar, "--ortho", tif_arg]);
+    let o = process(
+        flight,
+        &path,
+        &[&["--calib", lidar, "--ortho", tif_arg], zone].concat(),
+    );
     assert!(o.status.success(), "process exited with {:?}", o.status);
     let out = String::from_utf8(o.stdout).expect("utf-8 output");
     assert_eq!(value(&out, "color_source"), "orthomosaic");
@@ -180,9 +167,45 @@ fn points_take_the_colour_of_their_position() {
         (points.len() as u64 - colored).to_string()
     );
 
+    (epsg, [left, top])
+}
+
+#[test]
+fn points_take_the_colour_of_their_position() {
+    let Some(sbg) = data_file("sample1/YS-20261126-084418.sbg") else {
+        println!("skip: data not available");
+        return;
+    };
+    if data_file_with_ext("calibration/LiDAR", "profile").is_none() {
+        println!("skip: calibration not available");
+        return;
+    }
+    let flight = sbg.parent().expect("flight folder");
+    let lidar = flight
+        .parent()
+        .expect("data folder")
+        .join("calibration/LiDAR");
+    let lidar = lidar.to_str().expect("utf-8 path");
+    let tmp = std::env::temp_dir().join(format!("rustation-ortho-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("create scratch dir");
+
+    let (epsg, corner) = check_colours(flight, &tmp, lidar, &[]);
+    // the neighbouring UTM zone: the raster CRS and the lookup follow `--zone`
+    let next = if epsg % 100 > 1 { epsg - 1 } else { epsg + 1 };
+    let name = format!(
+        "{}{}",
+        next % 100,
+        if next / 100 == 327 { 'S' } else { 'N' }
+    );
+    let (chosen, _) = check_colours(flight, &tmp, lidar, &["--zone", &name]);
+    assert_eq!(chosen, next);
+    let tif = tmp.join("ortho.tif");
+    let tif_arg = tif.to_str().expect("utf-8 path");
+
     // another zone: refused, and nothing is written
     let other = if epsg == 32601 { 32602 } else { 32601 };
-    write_ortho(&tif, other, [4, 4], [left, top]);
+    write_ortho(&tif, other, [4, 4], corner);
     let refused = tmp.join("refused.las");
     let o = process(flight, &refused, &["--calib", lidar, "--ortho", tif_arg]);
     assert_eq!(o.status.code(), Some(1));

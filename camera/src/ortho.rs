@@ -2,7 +2,7 @@
 //! Georeferencing rules and supported pixel formats: `SPEC.md` ("Ortomosaik").
 
 use std::fs::File;
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
@@ -19,6 +19,10 @@ pub const MAX_DECODED_BYTES: u64 = 4 << 30;
 const MAX_SIDE_PX: u32 = 1 << 20;
 const MAX_TILE_SIDE_PX: u32 = 1 << 16;
 const MAX_SAMPLES: u16 = 16;
+/// Default frame size limit of `zune-jpeg`, pixels per side.
+const MAX_JPEG_SIDE_PX: u32 = 1 << 14;
+/// Marker segments searched for the frame header of a JPEG strip or tile.
+const MAX_JPEG_SEGMENTS: usize = 64;
 
 const KEY_RASTER_TYPE: u16 = 1025;
 const KEY_PROJECTED_CRS: u16 = 3072;
@@ -251,6 +255,38 @@ fn ycbcr_to_rgb([y, cb, cr]: [u16; 3]) -> [u16; 3] {
     .map(|v| v.round().clamp(0.0, 255.0) as u16)
 }
 
+/// `(width, height)` in the frame header of the JPEG stream of `len` bytes at `offset`.
+fn jpeg_frame_size(file: &mut BufReader<File>, offset: u64, len: u64) -> Option<(u32, u32)> {
+    fn bytes<const N: usize>(r: &mut impl Read) -> Option<[u8; N]> {
+        let mut b = [0; N];
+        r.read_exact(&mut b).ok()?;
+        Some(b)
+    }
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    let mut r = file.take(len);
+    if bytes(&mut r)? != [0xff, 0xd8] {
+        return None;
+    }
+    for _ in 0..MAX_JPEG_SEGMENTS {
+        let [0xff, mut marker] = bytes(&mut r)? else {
+            return None;
+        };
+        // fill bytes before a marker
+        while marker == 0xff {
+            [marker] = bytes(&mut r)?;
+        }
+        let body = u16::from_be_bytes(bytes(&mut r)?).checked_sub(2)?;
+        // SOF0..SOF15 without DHT, JPG and DAC
+        if matches!(marker, 0xc0..=0xcf) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
+            let [_, h0, h1, w0, w1] = bytes(&mut r)?;
+            let side = |b| u32::from(u16::from_be_bytes(b));
+            return Some((side([w0, w1]), side([h0, h1])));
+        }
+        io::copy(&mut (&mut r).take(body.into()), &mut io::sink()).ok()?;
+    }
+    None
+}
+
 /// `a * b * c` as a buffer length within [`MAX_DECODED_BYTES`].
 fn decoded_len(a: u32, b: u32, c: usize) -> Result<usize, OrthoError> {
     u64::from(a)
@@ -303,6 +339,22 @@ fn read(file: BufReader<File>, epsg: u32) -> Result<Orthomosaic, OrthoError> {
     {
         return Err(OrthoError::Unsupported("planar sample layout"));
     }
+    // Extra samples are the last ones. `tiff` takes a fourth sample for alpha even when nothing
+    // declares it, and sees a declared alpha only as the first extra sample.
+    let extra = d
+        .find_tag_unsigned_vec::<u16>(Tag::ExtraSamples)?
+        .unwrap_or_default();
+    let first_extra = usize::from(samples).saturating_sub(extra.len());
+    let mut alpha = false;
+    for (i, &kind) in extra.iter().enumerate() {
+        // 1: associated alpha, 2: unassociated alpha
+        if matches!(kind, 1 | 2) {
+            if first_extra + i != 3 {
+                return Err(OrthoError::Unsupported("alpha is not the fourth sample"));
+            }
+            alpha = true;
+        }
+    }
     // `tiff` 0.11 applies the predictor with the wrong stride when it drops extra samples.
     if usize::from(samples) != out && d.find_tag_unsigned(Tag::Predictor)?.unwrap_or(1_u16) != 1 {
         return Err(OrthoError::Unsupported(
@@ -310,7 +362,7 @@ fn read(file: BufReader<File>, epsg: u32) -> Result<Orthomosaic, OrthoError> {
         ));
     }
     let nodata = no_data(&mut d)?;
-    let bpp: usize = if out == 4 || nodata.is_some() { 4 } else { 3 };
+    let bpp: usize = if alpha || nodata.is_some() { 4 } else { 3 };
     let total = decoded_len(width, height, bpp)?;
 
     let tiled = d.get_chunk_type() == ChunkType::Tile;
@@ -323,10 +375,32 @@ fn read(file: BufReader<File>, epsg: u32) -> Result<Orthomosaic, OrthoError> {
     if tiled && chunk_w.max(chunk_h) > MAX_TILE_SIDE_PX {
         return Err(OrthoError::TooLarge);
     }
+    let jpeg = compression == CompressionMethod::ModernJPEG.to_u16();
+    // Tiles are coded at their full size, strips end with the image.
+    let (coded_w, coded_h) = if tiled {
+        (chunk_w, chunk_h)
+    } else {
+        (width, chunk_h.min(height))
+    };
+    if jpeg && coded_w.max(coded_h) > MAX_JPEG_SIDE_PX {
+        return Err(OrthoError::Unsupported(
+            "JPEG strips or tiles over 16384 pixels per side are not supported, \
+             save the file as tiled",
+        ));
+    }
+    let offsets_tag = if tiled {
+        Tag::TileOffsets
+    } else {
+        Tag::StripOffsets
+    };
+    let offsets = d
+        .find_tag_unsigned_vec::<u64>(offsets_tag)?
+        .ok_or(OrthoError::Corrupt)?;
+    let counts = d
+        .find_tag_unsigned_vec::<u64>(counts_tag)?
+        .ok_or(OrthoError::Corrupt)?;
     // A sparse file marks empty blocks with length 0; uncompressed, those would read as pixels.
-    if d.find_tag_unsigned_vec::<u64>(counts_tag)?
-        .is_some_and(|v| v.contains(&0))
-    {
+    if counts.contains(&0) {
         return Err(OrthoError::Unsupported(
             "sparse file (empty strips or tiles)",
         ));
@@ -350,6 +424,18 @@ fn read(file: BufReader<File>, epsg: u32) -> Result<Orthomosaic, OrthoError> {
         let len = decoded_len(w, h, out * bytes)?;
         if d.image_chunk_buffer_layout(i)?.len != len {
             return Err(OrthoError::Corrupt);
+        }
+        // The decoder takes the JPEG rows as they come: a frame of another width would shear.
+        if jpeg {
+            let (Some(&offset), Some(&count)) = (offsets.get(i as usize), counts.get(i as usize))
+            else {
+                return Err(OrthoError::Corrupt);
+            };
+            let fits = jpeg_frame_size(d.inner(), offset, count)
+                .is_some_and(|(fw, fh)| fw == chunk_w && (h..=chunk_h).contains(&fh));
+            if !fits {
+                return Err(OrthoError::Corrupt);
+            }
         }
         zeroed(&mut buf, len)?;
         d.read_chunk_bytes(i, &mut buf)?;
@@ -383,7 +469,7 @@ fn read(file: BufReader<File>, epsg: u32) -> Result<Orthomosaic, OrthoError> {
                     *t = (v >> (8 * (bytes - 1))) as u8;
                 }
                 if bpp == 4 {
-                    let transparent = out == 4 && sample(3) == 0;
+                    let transparent = alpha && sample(3) == 0;
                     let empty = nodata.is_some_and(|n| rgb.iter().all(|&v| v == n));
                     t[3] = u8::from(!(transparent || empty));
                 }

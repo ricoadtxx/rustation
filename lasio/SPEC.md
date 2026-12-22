@@ -66,6 +66,7 @@ pub struct CloudPoint {
 ```
 - Ekstensi `.laz` (huruf besar/kecil tidak dibedakan) menulis LAZ, `.las` menulis LAS, selain itu galat `Options`.
 - `Summary::min`/`max` adalah nilai ekstrem titik yang ditulis (nol bila tidak ada titik). Header menyimpan batas yang sama, dilebarkan ke grid 1 mm oleh `las`.
+- Bila `create` gagal sesudah berkas dibuat atau dikosongkan, berkas itu dihapus (penghapusan yang gagal tidak mengganti galat asli).
 - `finish` wajib dipanggil. `Writer` yang dibuang tanpa `finish` menutup berkasnya (supaya `las` tidak panic), tetapi hasilnya tidak dianggap lengkap.
 - Tipe `las` tidak muncul di API publik.
 
