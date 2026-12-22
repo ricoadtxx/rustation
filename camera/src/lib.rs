@@ -1,4 +1,5 @@
-//! Pewarnaan titik dari foto udara: photo times, camera mounting, projection and JPEG decoding.
+//! Pewarnaan titik dari foto udara atau ortomosaik: photo times, camera mounting, projection,
+//! JPEG decoding and GeoTIFF reading.
 //! See `SPEC.md`, `docs/frames.md` and `docs/research/kamera.md`.
 //!
 //! Sensitive data: camera calibration and positions. `Debug` is redacted and errors hold no value.
@@ -7,6 +8,7 @@
 mod colorize;
 mod image;
 mod model;
+mod ortho;
 mod time;
 pub mod tolerance;
 
@@ -16,6 +18,7 @@ pub use model::{
     Boresight, Camera, CameraModel, CameraMount, PrincipalPoint, QUBE640_BORESIGHT,
     QUBE640_CAMERA_AXIS_MAP,
 };
+pub use ortho::{MAX_DECODED_BYTES, OrthoError, Orthomosaic};
 pub use time::{DEFAULT_PHOTO_LATENCY_S, photo_times};
 
 /// Error of the `camera` crate. Never holds a calibration value, position or path.

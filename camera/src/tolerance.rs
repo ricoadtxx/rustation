@@ -2,6 +2,9 @@
 
 /// Points closer than this in front of the camera plane are not projected, metres.
 pub const MIN_DEPTH_M: f64 = 1e-6;
+/// An orthomosaic transformation is singular when |det| is not above this share of the size of
+/// its two products.
+pub const SINGULAR_REL: f64 = 1e-12;
 /// Projection examples, pixels (tests).
 pub const PIXEL: f64 = 1e-6;
 /// Rotation matrix entries (tests).

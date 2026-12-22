@@ -11,6 +11,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 - The scanner model is the YellowScan Qube 640 (was written Qube 240). `geo::QUBE240_AXIS_MAP` is renamed `QUBE640_AXIS_MAP`; its value, measured from flight data, is unchanged.
 
 ### Added
+- `rustation process --ortho <file.tif>` colours the points from a GeoTIFF orthomosaic (nearest pixel) instead of the photos and writes LAS 1.4 point format 7. The orthomosaic must be in the UTM zone of the output (no reprojection), 8 or 16 bit RGB(A), and is held in memory (at most 4 GiB decoded). Library: `camera::Orthomosaic`.
 - `rustation process --color` colours the points from the aerial photos (the most central photo of each point, nearest pixel, no occlusion handling yet) and writes LAS 1.4 point format 7 with 16-bit RGB; `--photos`, `--camera-calib` and `--photo-latency` override the defaults, and `--overrides` applies to the camera calibration too. Decoded photos use about 1.6 GB of memory. Library: `camera::Colorizer`.
 - `rustation process --progress` writes `progress: <0..100>` lines to stderr.
 - Desktop application: trajectory wizard (real-time EKF, or own PPK + INS trajectory), calibration settings with typed or file overrides, GCP file, strip adjustment and scan angle limit, per project and per flight; "Process again" after a change. Paths can be pasted, removing a flight asks first, and cancel also stops the RTKLIB programs.
