@@ -69,3 +69,17 @@ pub const GCP_RADIUS_M: f64 = 0.5;
 /// Fewest points within `GCP_RADIUS_M` that make a GCP (or a line at a GCP) report a median dz.
 /// Assumption (`asumsi`): with fewer, the median is not stable.
 pub const GCP_MIN_POINTS: usize = 5;
+
+/// Side of the square N-E cells of the strip-to-strip check (`strips::StripTally`), metres.
+/// Assumption (`asumsi`): small enough that slope adds little, large enough to hold several returns of a strip.
+pub const STRIP_CELL_M: f64 = 1.0;
+
+/// Fewest points a (cell, line) needs to enter the strip check. Assumption (`asumsi`): with fewer,
+/// the cell mean height is not stable.
+pub const STRIP_MIN_POINTS: usize = 5;
+// The sample std of a cell divides by n - 1.
+const _: () = assert!(STRIP_MIN_POINTS >= 2);
+
+/// Largest sample standard deviation of heights in a (cell, line) that still enters the strip check,
+/// metres. Assumption (`asumsi`): rejects vegetation, edges and steep cells, keeps flat hard surfaces.
+pub const STRIP_MAX_CELL_STD_M: f64 = 0.10;

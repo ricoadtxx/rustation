@@ -8,11 +8,11 @@ use std::io::{BufReader, Write};
 use std::path::Path;
 use std::time::Instant;
 
-use rustation_geo::tolerance::GCP_RADIUS_M;
+use rustation_geo::tolerance::{GCP_RADIUS_M, STRIP_CELL_M};
 use rustation_geo::wgs84::{Geodetic, ecef_to_geodetic};
 use rustation_geo::{
-    Body, GcpTally, Georeferencer, Ned, QUBE640_AXIS_MAP, Rot, Sample, SurveyLine, Trajectory, Utm,
-    read_gcp, survey_lines, trajectory_from_sbg,
+    Body, GcpTally, Georeferencer, Ned, QUBE640_AXIS_MAP, Rot, Sample, StripTally, SurveyLine,
+    Trajectory, Utm, read_gcp, survey_lines, trajectory_from_sbg,
 };
 use rustation_ins::read_sbet;
 use rustation_lasio::{Options, Point, Writer};
@@ -45,6 +45,7 @@ struct Args<'a> {
     to_s: Option<f64>,
     trajectory: Option<&'a Path>,
     gcp: Option<&'a Path>,
+    strips: bool,
 }
 
 #[derive(Default)]
@@ -83,12 +84,18 @@ pub(crate) fn parse_f64(s: &str, name: &str) -> Result<f64, CliError> {
 fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     let (mut flight, mut out, mut calib, mut overrides) = (None, None, None, None);
     let (mut zone, mut scan, mut from_s, mut to_s) = (None, None, None, None);
-    let (mut trajectory, mut gcp) = (None, None);
+    let (mut trajectory, mut gcp, mut strips) = (None, None, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if !a.starts_with('-') {
             if flight.replace(Path::new(a)).is_some() {
                 return Err(usage("process takes one flight folder"));
+            }
+            continue;
+        }
+        if a == "--strips" {
+            if std::mem::replace(&mut strips, true) {
+                return Err(usage("--strips given twice"));
             }
             continue;
         }
@@ -147,6 +154,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         to_s,
         trajectory,
         gcp,
+        strips,
     })
 }
 
@@ -196,6 +204,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         .map(|p| read_gcp(&read_text(p, "gcp")?).map_err(|e| fail(e.to_string())))
         .transpose()?;
     let mut tally = gcps.as_deref().map(|g| GcpTally::new(g, GCP_RADIUS_M));
+    let mut strip_tally = a.strips.then(|| StripTally::new(STRIP_CELL_M));
     let mut lidar = LidarCalibration::from_yaml(&read_text(&profile, "profile")?)
         .map_err(|e| fail(e.to_string()))?;
     if let Some(o) = a.overrides {
@@ -279,6 +288,10 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
             if let Some(t) = &mut tally {
                 t.add(u.easting_m, u.northing_m, u.h_m, line_id);
             }
+            // Single returns only: hard surfaces and ground, fewer vegetation points.
+            if let Some(t) = strip_tally.as_mut().filter(|_| r.number_of_returns == 1) {
+                t.add(u.easting_m, u.northing_m, u.h_m, line_id);
+            }
             // Created at the first point: its return lies inside the trajectory, so its packet
             // carries a real date (not a pre-lock virtual one); the system clock is never used.
             let w = match &mut writer {
@@ -340,6 +353,9 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     );
     if let Some(t) = tally {
         out.push_str(&gcp_summary(t));
+    }
+    if let Some(t) = strip_tally {
+        out.push_str(&strip_summary(t));
     }
     std::io::stdout()
         .write_all(out.as_bytes())
@@ -420,6 +436,27 @@ fn gcp_summary(t: GcpTally) -> String {
         let rmse = (medians.iter().map(|d| d * d).sum::<f64>() / n).sqrt();
         s.push_str(&format!(
             "gcp_mean_dz_m: {mean:.3}\ngcp_rmse_dz_m: {rmse:.3}\n"
+        ));
+    }
+    s
+}
+
+/// Strip-to-strip dz lines: counts and dz statistics only, never coordinates.
+fn strip_summary(t: StripTally) -> String {
+    let r = t.finish();
+    let mut s = format!("strip_pairs: {}\n", r.pairs);
+    for (k, v) in [
+        ("mean_abs", r.mean_abs_m),
+        ("std_abs", r.std_abs_m),
+        ("rmse", r.rmse_m),
+    ] {
+        if let Some(v) = v {
+            s.push_str(&format!("strip_{k}_dz_m: {v:.3}\n"));
+        }
+    }
+    for (line, pairs, rmse) in r.per_line {
+        s.push_str(&format!(
+            "strip line {line}: pairs {pairs} rmse_m {rmse:.3}\n"
         ));
     }
     s
