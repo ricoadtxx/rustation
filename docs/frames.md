@@ -201,6 +201,39 @@ Contoh numerik (tes di `geo/src/georef.rs`):
 | (0, 1, 0) kanan | +90° |
 | (0, −1, 0) kiri | −90° |
 
+## Kamera
+
+Tipe `rustation_camera::Camera`: x ke kanan citra, y ke bawah citra, z ke depan (sumbu optik). Piksel `(u, v)`: u ke kanan, v ke bawah, asal di pojok kiri atas; piksel ke-i menutupi `[i, i+1)`. Status semua butir di bagian ini: diukur dengan konsistensi data pada kedua penerbangan ([kamera.md](research/kamera.md)), bukan dari dokumentasi vendor.
+
+```
+R_bc = R_kecil · R_nominal                 (kamera ke body)
+R_kecil = Rz(−heading') · Ry(−pitch') · Rx(−roll')
+sudut' = sudut boresight .camera dikurangi kelipatan 90° terdekat
+p_c = R_bcᵀ (R_nbᵀ R_neᵀ (p_e − r_e) − l_b)
+```
+
+- `R_nominal` = `AxisMap::ALL[8]` (`QUBE640_CAMERA_AXIS_MAP`): x body = −y kamera, y body = x kamera, z body = z kamera. Jadi kanan citra = +y body, bawah citra = −x body = arah terbang (x body menghadap belakang pesawat).
+- Sudut kecil dipakai dengan tanda dibalik (`QUBE640_BORESIGHT`).
+- `l_b`: lever arm `.camera`, frame badan FRD, meter. [asumsi], tidak teruji terpisah.
+- Waktu foto = EVENT_C + 0,25 s (`DEFAULT_PHOTO_LATENCY_S`); foto ke-i memakai event ke-(i+1).
+
+Proyeksi (pinhole + Brown), `x = X/Z`, `y = Y/Z`, `r² = x² + y²`, `g = 1 + k1 r² + k2 r⁴ + k3 r⁶`:
+
+```
+x_d = x g + t1 (r² + 2x²) + 2 t2 x y
+y_d = y g + 2 t1 x y + t2 (r² + 2y²)
+u = cx + fx x_d + s y_d,   v = cy + fy y_d
+```
+
+Titik di belakang kamera, di luar radius tempat polinomial radial berbalik, atau di luar citra tidak diproyeksikan.
+
+Contoh numerik sintetis (tes `nadir_example_of_frames_md` di `camera/src/model.rs`): kamera 1000 × 800, `f` = 500 px, `(cx, cy)` = (500, 400), tanpa distorsi, lever arm nol, boresight diabaikan, `R_nominal` di atas. Pesawat datar, terbang ke utara (yaw 180°), titik 10 m di utara dan 100 m di bawah:
+
+| Frame | Koordinat |
+|---|---|
+| kamera | (0, 10, 100) m |
+| piksel | u = 500, v = 450 (di bawah pusat, ke arah terbang) |
+
 ## CRS peta
 
 Keluaran LAS memakai WGS 84 / UTM, yaitu EPSG:326zz (utara) atau 327zz (selatan) ([ADR-011](adr/ADR-011-crs.md)). Rumus dan hasil uji ada di [crs-utm.md](research/crs-utm.md).

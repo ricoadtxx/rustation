@@ -59,7 +59,7 @@ cameras:                       # list, 1 entri pada data uji
 
 - Ukuran citra 3280 × 2464. [T prototipe]
 - Mounting: boresight [roll, pitch, heading] dalam derajat, kira-kira rotasi 90° ditambah sudut kecil; lever arm dalam meter. [T struktur, H arti]
-- `time-offset` sekitar 2,7·10⁵ pada data uji. Satuannya belum diketahui (bila µs, 0,27 s). [?]
+- `time-offset`: satuan dan artinya belum diketahui; nilainya tidak ditulis di sini. [?]
 - Arti persis intrinsik (satuan f, px, py dan peran s, a) belum terkonfirmasi. Parser menyimpannya apa adanya. [?]
 
 ## Berkas penimpaan pengguna (keputusan pemilik, 2026-12-20)

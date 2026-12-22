@@ -77,6 +77,13 @@ Keputusan pemilik untuk 2.1: waktu GPS = Adjusted Standard GPS Time, skala koord
 | 5c | Strip adjustment robust: boresight + koreksi per strip, iteratif, tanpa GCP; ikatan tinggi GCP opsional (`process --adjust`) | selesai 2026-12-22; sample1 strip 0,143 → 0,109 m, GCP 0,221 → 0,047 m (vendor akhir 0,075 / 0,048) |
 | 5d | Laporan dan proses ulang otomatis saat koreksi berubah | belum |
 ### Langkah 6: Pewarnaan
+
+| Sub-langkah | Isi | Status |
+|---|---|---|
+| 6a | Crate `camera`: waktu foto, pemasangan, proyeksi, dekode JPEG; konvensi dan latensi diukur pada kedua penerbangan | selesai 2026-12-22 ([kamera.md](../research/kamera.md), [ADR-012](../adr/ADR-012-jpeg.md)); latensi 0,25 ± 0,02 s |
+| 6b | `process` mewarnai titik dari foto paling tengah, LAS PDRF 7 RGB 16 bit | belum |
+| 6c | Ortomosaik GeoTIFF (berkas yang muat di memori) | belum |
+
 ### Langkah 7: Aplikasi desktop dan paket Windows
 
 | Sub-langkah | Isi | Status |

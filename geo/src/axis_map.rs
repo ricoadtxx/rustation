@@ -92,6 +92,12 @@ impl AxisMap {
     }
 
     pub fn to_rot(&self) -> Rot<Sensor, Body> {
+        self.to_rot_from()
+    }
+
+    /// The same permutation read as `F` to body, for a sensor frame defined outside this crate
+    /// (e.g. the camera).
+    pub fn to_rot_from<F>(&self) -> Rot<F, Body> {
         Rot::from_matrix(Matrix3::from_fn(|i, j| f64::from(self.0[i][j])))
     }
 }
