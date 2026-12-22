@@ -111,3 +111,29 @@ Yang mendukung optimum 0,25 s: skor lebih tinggi pada kedua penerbangan, sudut h
 - Unit kamera atau penerbangan lain. Kedua penerbangan memakai satu unit dan satu berkas kalibrasi.
 - Urutan sudut kecil (perbedaan orde kedua).
 - Pasangan foto dengan jalur sejajar searah, dan foto di belokan.
+
+## Pewarnaan di `process` (langkah 6b, 2026-12-22)
+
+`sample1` penuh, build release, trajektori SBET, keluaran LAZ. Mesin 64 utas logis, sedang dipakai pekerjaan lain, jadi waktu hanya indikatif.
+
+| | tanpa `--color` | dengan `--color` |
+|---|---|---|
+| waktu (s) | 924 | 1463 |
+| memori puncak (MB) | 77 | 1787 |
+| ukuran LAZ (MB) | 1172 | 1830 |
+
+186 482 687 titik; 184 088 272 berwarna (98,7%), 2 394 415 tidak tercakup foto mana pun; 846 dari 846 foto terpakai.
+
+**Cache.** Lidar menjangkau beberapa jalur ke tiap sisi. Simulasi LRU pada jendela 200 s (21 juta titik): cache 32 foto gagal 49 858 kali, 64 foto 824 kali, 192 foto 635 kali. Dipakai 64.
+
+**Utas.** Versi pertama (satu utas) butuh 435 s untuk jendela 22 juta titik tanpa dekode sama sekali (termasuk georeferensi). Dengan matriks per foto, indeks per kelas kemiringan, dan utas paralel, jendela yang sama 166 s termasuk dekode. Dekode satu foto sekitar 0,1 s, sehingga dijalankan paralel.
+
+**Cek geometri** (tes `cli/tests/color_data.rs`, trajektori EKF `.sbg`, akhir satu jalur, belokan, dan awal jalur berikut): korelasi luminansi foto dengan intensitas LAS setelah rerata blok 3 m dikurangi.
+
+| Latensi (s) | sample1 | sample2 |
+|---|---|---|
+| 0,25 (bawaan) | 0,034 | 0,056 |
+| −0,05 | −0,001 | −0,001 |
+| 0,55 | −0,002 | 0,005 |
+
+Belum dinilai: tampilan warna, oklusi (atap dan tajuk dapat mewarnai tanah di bawahnya), beda pencahayaan antar-foto, dan perbandingan dengan keluaran CloudStation.

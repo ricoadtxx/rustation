@@ -8,17 +8,22 @@ use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use rustation_camera::{
+    CameraModel, CameraMount, Colorizer, DEFAULT_PHOTO_LATENCY_S, PrincipalPoint,
+    QUBE640_BORESIGHT, QUBE640_CAMERA_AXIS_MAP, photo_times, sort_photos,
+};
 use rustation_geo::tolerance::{GCP_RADIUS_M, STRIP_CELL_M};
 use rustation_geo::wgs84::{Geodetic, ecef_to_geodetic};
 use rustation_geo::{
-    Adjustment, Body, GcpResidual, GcpTally, Georeferencer, Ned, QUBE640_AXIS_MAP, Rot, Sample,
-    StripReport, StripTally, SurveyLine, TieCollector, TiePoint, Trajectory, Utm, read_gcp,
-    survey_lines, trajectory_from_sbg,
+    Adjustment, Body, Ecef, GcpResidual, GcpTally, Georeferencer, Ned, QUBE640_AXIS_MAP, Rot,
+    Sample, StripReport, StripTally, SurveyLine, TieCollector, TiePoint, Trajectory, Utm, Vec3,
+    read_gcp, survey_lines, trajectory_from_sbg,
 };
 use rustation_ins::read_sbet;
 use rustation_lasio::{Options, Point, Writer};
-use rustation_parse::calib::LidarCalibration;
+use rustation_parse::calib::{CameraCalibration, LidarCalibration};
 use rustation_parse::hesai::{DEFAULT_MIN_RANGE_M, HesaiReader};
+use rustation_parse::summary::sbg_event_times;
 use rustation_time::{GpsTime, UtcDateTime};
 
 use crate::info::{applied, fail, find_one, load_overrides, open, read_text, usage};
@@ -35,6 +40,14 @@ const INTENSITY_SCALE: u16 = 256;
 const OFFSET_STEP_M: f64 = 1000.0;
 const MAX_SCAN_ANGLE_DEG: f64 = 180.0;
 const SECONDS_PER_WEEK: i64 = 604_800;
+const MAX_PHOTO_LATENCY_S: f64 = 5.0;
+/// 8-bit photo value to 16-bit LAS colour (255 becomes 65535).
+const COLOR_SCALE: u16 = 257;
+
+/// Points coloured together, so that photos are chosen and decoded in parallel (about 40 MB).
+const COLOR_BATCH: usize = 1 << 18;
+
+type Photos = Colorizer<Box<dyn Fn(usize) -> std::io::Result<Vec<u8>> + Sync>>;
 
 struct Args<'a> {
     flight: &'a Path,
@@ -50,6 +63,11 @@ struct Args<'a> {
     strips: bool,
     adjust: bool,
     apply_adjust: Option<&'a Path>,
+    color: bool,
+    photos: Option<&'a Path>,
+    camera_calib: Option<&'a Path>,
+    photo_latency_s: Option<f64>,
+    progress: bool,
 }
 
 #[derive(Default)]
@@ -90,6 +108,8 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     let (mut zone, mut scan, mut from_s, mut to_s) = (None, None, None, None);
     let (mut trajectory, mut gcp, mut strips, mut adjust) = (None, None, false, false);
     let mut apply = None;
+    let (mut color, mut progress) = (false, false);
+    let (mut photos, mut camera_calib, mut latency) = (None, None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if !a.starts_with('-') {
@@ -107,6 +127,17 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         if a == "--adjust" {
             if std::mem::replace(&mut adjust, true) {
                 return Err(usage("--adjust given twice"));
+            }
+            continue;
+        }
+        if a == "--color" || a == "--progress" {
+            let flag = if a == "--color" {
+                &mut color
+            } else {
+                &mut progress
+            };
+            if std::mem::replace(flag, true) {
+                return Err(usage(format!("{a} given twice")));
             }
             continue;
         }
@@ -130,6 +161,15 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
             "--trajectory" => trajectory.replace(Path::new(v)).is_some(),
             "--gcp" => gcp.replace(Path::new(v)).is_some(),
             "--apply-adjust" => apply.replace(Path::new(v)).is_some(),
+            "--photos" => photos.replace(Path::new(v)).is_some(),
+            "--camera-calib" => camera_calib.replace(Path::new(v)).is_some(),
+            "--photo-latency" => {
+                let s = parse_f64(v, a)?;
+                if s.abs() > MAX_PHOTO_LATENCY_S {
+                    return Err(usage("--photo-latency must be within -5 and 5 seconds"));
+                }
+                latency.replace(s).is_some()
+            }
             "--from" => from_s.replace(parse_f64(v, a)?).is_some(),
             "--to" => to_s.replace(parse_f64(v, a)?).is_some(),
             _ => return Err(usage(format!("unknown option: {a}"))),
@@ -140,6 +180,11 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     }
     if adjust && apply.is_some() {
         return Err(usage("--adjust and --apply-adjust cannot be combined"));
+    }
+    if !color && (photos.is_some() || camera_calib.is_some() || latency.is_some()) {
+        return Err(usage(
+            "--photos, --camera-calib and --photo-latency need --color",
+        ));
     }
     let flight = flight.ok_or_else(|| usage("process needs a flight folder"))?;
     let out = out.ok_or_else(|| usage("process needs -o <out.laz|out.las>"))?;
@@ -172,6 +217,11 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         strips: strips || adjust,
         adjust,
         apply_adjust: apply,
+        color,
+        photos,
+        camera_calib,
+        photo_latency_s: latency,
+        progress,
     })
 }
 
@@ -255,6 +305,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let g = Georeferencer::new(&traj, &lidar, QUBE640_AXIS_MAP)
         .ok_or_else(|| fail("calibration lacks a channel"))?;
 
+    let mut colorizer = a.color.then(|| colorizer(&a, &sbg, &traj)).transpose()?;
     let (t0, t1) = traj.span();
     let mid = traj
         .pose(GpsTime::from_ns(t0.as_ns() + (t1.as_ns() - t0.as_ns()) / 2))
@@ -287,20 +338,26 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         utm,
         offset_m,
         wkt: &wkt,
+        // processed window: the trajectory cut by --from/--to
+        span: [lo.max(t0.as_ns()), hi.min(t1.as_ns())],
     };
+    let passes = if a.adjust { 2 } else { 1 };
+    let mut progress = a.progress.then(|| Progress::new(passes));
     let new_sinks = |write: bool, ties: bool| Sinks {
         gcp: gcps.as_deref().map(|g| GcpTally::new(g, GCP_RADIUS_M)),
         strip: a.strips.then(|| StripTally::new(STRIP_CELL_M)),
         ties: ties.then(|| TieCollector::new(gcps.as_deref().unwrap_or(&[]))),
         writer: None,
         write,
+        colorizer: None,
+        pending: Default::default(),
     };
     // Pass 1 of the adjustment: no LAS, "before" report and the ties.
     let mut before = None;
     let mut adjustment = None;
     if a.adjust {
         let mut k = new_sinks(false, true);
-        scan_pass(&scan, &g, None, &mut k)?;
+        scan_pass(&scan, &g, None, &mut k, progress.as_mut().map(|p| (p, 0)))?;
         let ties = k.ties.take().ok_or_else(|| fail("no ties"))?;
         before = Some((k.strip.take(), k.gcp.take()));
         let adj = ties.solve().map_err(|e| fail(e.to_string()))?;
@@ -320,12 +377,15 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         _ => {}
     }
     let mut sinks = new_sinks(true, false);
+    sinks.colorizer = colorizer.take();
     let n = scan_pass(
         &scan,
         &g,
         adjustment.as_ref().or(saved.as_ref()),
         &mut sinks,
+        progress.as_mut().map(|p| (p, passes - 1)),
     )?;
+    let colors = sinks.colorizer.as_ref().map(Colorizer::counts);
     let gcp = sinks.gcp.take().map(GcpTally::finish);
     let strip = sinks.strip.take().map(StripTally::finish);
     let written = sinks
@@ -356,6 +416,22 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         utm.epsg(),
         start.elapsed().as_secs_f64()
     );
+    let camera_calibration = if a.camera_calib.is_some() {
+        "user"
+    } else {
+        "flight"
+    };
+    if let Some(c) = colors {
+        out.push_str(&format!(
+            "photos: {}\nphotos_without_pose: {}\nphotos_used: {}\nphoto_latency_s: {}\npoints_colored: {}\npoints_uncolored: {}\ncamera_calibration: {camera_calibration}\n",
+            c.photos,
+            c.photos_without_pose,
+            c.photos_used,
+            a.photo_latency_s.unwrap_or(DEFAULT_PHOTO_LATENCY_S),
+            c.points_colored,
+            c.points_uncolored,
+        ));
+    }
     if let Some(adj) = &adjustment {
         out.push_str(&format!(
             "adjust_iterations: {}\nadjust_lines: {}\nadjust_observations: {}\nadjust_robust_sigma_m: {:.3}\nadjust_gcp_used: {}\n",
@@ -377,11 +453,15 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
             out.push_str(&format!("gcp_before_rmse_dz_m: {rmse:.3}\n"));
         }
         if let (Some(adj), Some(b), Some(after)) = (&adjustment, &strip_before, &strip) {
-            let run = [
+            let mut run = vec![
                 ("trajectory", trajectory),
                 ("calibration", calibration),
                 ("overrides", overrides),
+                ("color", if a.color { "photos" } else { "none" }),
             ];
+            if a.color {
+                run.push(("camera calibration", camera_calibration));
+            }
             let html = write_report(
                 &run,
                 b,
@@ -402,7 +482,103 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         .write_all(out.as_bytes())
         .map_err(|e| fail(format!("cannot write output: {e}")))?;
     // Last: the cloud and the summary are complete even when the report cannot be written.
-    report
+    report?;
+    if let Some(p) = &mut progress {
+        p.report(100);
+    }
+    Ok(())
+}
+
+/// Percent lines on stderr for the desktop app: `progress: <0..100>`, only when the number grows.
+struct Progress {
+    passes: i64,
+    last: Option<i64>,
+}
+
+impl Progress {
+    fn new(passes: i64) -> Self {
+        Self { passes, last: None }
+    }
+
+    /// Percent of the whole run at time `t` of pass `pass`; at most 99, 100 is for success.
+    fn percent(&self, pass: i64, t: i64, [t0, t1]: [i64; 2]) -> i64 {
+        let len = t1.saturating_sub(t0).max(1);
+        let done = t.saturating_sub(t0).clamp(0, len);
+        let all = (i128::from(pass) * i128::from(len) + i128::from(done)) * 100
+            / (i128::from(self.passes) * i128::from(len));
+        all.min(99) as i64
+    }
+
+    /// The new value, when it is above the last one.
+    fn advance(&mut self, percent: i64) -> Option<i64> {
+        let new = self.last.is_none_or(|l| percent > l);
+        new.then(|| *self.last.insert(percent))
+    }
+
+    fn report(&mut self, percent: i64) {
+        if let Some(p) = self.advance(percent) {
+            // A closed stderr must not stop the run.
+            let _ = writeln!(std::io::stderr(), "progress: {p}");
+        }
+    }
+}
+
+/// Camera calibration, photo list, photo times and poses: everything that can fail before the long
+/// work, except decoding.
+fn colorizer(a: &Args, sbg: &Path, traj: &Trajectory) -> Result<Photos, CliError> {
+    let dir = a
+        .camera_calib
+        .map_or_else(|| a.flight.join("calibration/Camera"), Path::to_path_buf);
+    let file = find_one(&dir, "camera", "camera calibration folder")?
+        .ok_or_else(|| fail("no *.camera file in the camera calibration folder"))?;
+    let mut cameras = CameraCalibration::from_yaml(&read_text(&file, "camera")?)
+        .map_err(|e| fail(e.to_string()))?;
+    if let Some(o) = a.overrides {
+        load_overrides(o)?
+            .apply_cameras(&mut cameras)
+            .map_err(|e| fail(e.to_string()))?;
+    }
+    let [camera] = cameras.as_slice() else {
+        return Err(fail("the camera calibration must hold exactly one camera"));
+    };
+    let model = CameraModel::from_calibration(camera, PrincipalPoint::Absolute)
+        .map_err(|e| fail(e.to_string()))?;
+    let mount = CameraMount::new(&camera.mounting, QUBE640_CAMERA_AXIS_MAP, QUBE640_BORESIGHT);
+
+    let dir = a
+        .photos
+        .map_or_else(|| a.flight.join("EmbeddedCameraPhotos"), Path::to_path_buf);
+    let list_error = |e: std::io::Error| fail(format!("cannot list the photo folder: {e}"));
+    let mut photos = Vec::<PathBuf>::new();
+    for entry in std::fs::read_dir(dir).map_err(list_error)? {
+        let path = entry.map_err(list_error)?.path();
+        let jpg = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("jpg"));
+        if jpg && path.is_file() {
+            photos.push(path);
+        }
+    }
+    sort_photos(&mut photos);
+    let events = sbg_event_times(BufReader::new(open(sbg, "sbg")?))
+        .map_err(|e| fail(format!("sbg events: {e}")))?;
+    if events.overflows > 0 {
+        return Err(fail(format!(
+            "{} camera event messages report lost events; photos cannot be matched",
+            events.overflows
+        )));
+    }
+    let latency = a.photo_latency_s.unwrap_or(DEFAULT_PHOTO_LATENCY_S);
+    let poses: Vec<_> = photo_times(&events.times, photos.len(), latency)
+        .map_err(|e| fail(e.to_string()))?
+        .into_iter()
+        .map(|t| traj.pose(t))
+        .collect();
+    let load = move |i: usize| match photos.get(i) {
+        Some(p) => std::fs::read(p),
+        None => Err(std::io::ErrorKind::NotFound.into()),
+    };
+    Ok(Colorizer::new(model, mount, &poses, Box::new(load)))
 }
 
 /// Fixed inputs of one pass over the `.hesai` file.
@@ -416,6 +592,7 @@ struct Scan<'a> {
     utm: Utm,
     offset_m: [f64; 3],
     wkt: &'a str,
+    span: [i64; 2],
 }
 
 /// What one pass feeds.
@@ -426,6 +603,10 @@ struct Sinks {
     writer: Option<Writer>,
     /// Create and fill the LAS/LAZ.
     write: bool,
+    /// Colours the written points; the file is then PDRF 7.
+    colorizer: Option<Photos>,
+    /// Points (and their ECEF positions) waiting for a colour.
+    pending: (Vec<Point>, Vec<Vec3<Ecef>>),
 }
 
 /// Georeference every return of the `.hesai` file once. With `adj` the heights get the line
@@ -435,6 +616,7 @@ fn scan_pass(
     g: &Georeferencer,
     adj: Option<&Adjustment>,
     k: &mut Sinks,
+    mut progress: Option<(&mut Progress, i64)>,
 ) -> Result<Counts, CliError> {
     let (a, lo, hi, leap) = (c.a, c.lo, c.hi, c.leap);
     let mut reader = HesaiReader::new(BufReader::with_capacity(1 << 20, open(c.hesai, "hesai")?))
@@ -458,6 +640,9 @@ fn scan_pass(
         // Packets well before the window cannot hold returns in it: skip them unparsed.
         if t_pkt.as_ns() < lo.saturating_sub(PACKET_MARGIN_NS) {
             continue;
+        }
+        if let Some((progress, pass)) = &mut progress {
+            progress.report(progress.percent(*pass, t_pkt.as_ns(), c.span));
         }
         let Ok(rets) = p.returns(&angles, leap, DEFAULT_MIN_RANGE_M) else {
             n.packets_bad_utc += 1;
@@ -520,7 +705,7 @@ fn scan_pass(
                     Writer::create(
                         a.out,
                         Options {
-                            color: false,
+                            color: k.colorizer.is_some(),
                             offset_m: c.offset_m,
                             wkt: c.wkt.to_string(),
                             creation_date: creation_date(&p.utc)?,
@@ -529,7 +714,7 @@ fn scan_pass(
                     .map_err(|e| fail(e.to_string()))?,
                 ),
             };
-            w.write(&Point {
+            let point = Point {
                 x: u.easting_m,
                 y: u.northing_m,
                 z: u.h_m,
@@ -540,11 +725,39 @@ fn scan_pass(
                 scan_angle_rad: angle,
                 point_source_id: line_id,
                 rgb: None,
-            })
-            .map_err(|e| fail(e.to_string()))?;
+            };
+            match &mut k.colorizer {
+                // The point before the strip height correction: consistent with the photo poses.
+                Some(c) => {
+                    k.pending.0.push(point);
+                    k.pending.1.push(ecef);
+                    if k.pending.0.len() >= COLOR_BATCH {
+                        write_colored(w, c, &mut k.pending)?;
+                    }
+                }
+                None => w.write(&point).map_err(|e| fail(e.to_string()))?,
+            }
         }
     }
+    if let (Some(w), Some(c)) = (&mut k.writer, &mut k.colorizer) {
+        write_colored(w, c, &mut k.pending)?;
+    }
     Ok(n)
+}
+
+/// Colour the waiting points (black where no photo covers them) and write them in order.
+fn write_colored(
+    w: &mut Writer,
+    c: &mut Photos,
+    (points, ecef): &mut (Vec<Point>, Vec<Vec3<Ecef>>),
+) -> Result<(), CliError> {
+    let colors = c.colors(ecef).map_err(|e| fail(e.to_string()))?;
+    ecef.clear();
+    for (mut p, rgb) in points.drain(..).zip(colors) {
+        p.rgb = Some(rgb.map_or([0; 3], |v| v.map(|v| u16::from(v) * COLOR_SCALE)));
+        w.write(&p).map_err(|e| fail(e.to_string()))?;
+    }
+    Ok(())
 }
 
 /// `<out_stem>_<suffix>` next to the output.
@@ -661,4 +874,26 @@ fn strip_summary(r: &StripReport, prefix: &str) -> String {
         ));
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_only_grows_over_two_passes() {
+        let mut p = Progress::new(2);
+        let mut seen = Vec::new();
+        // packet times may lie outside the window or step back
+        for pass in 0..2 {
+            for t in [-50, 0, 10, 500, 400, 1000, 5000] {
+                let v = p.percent(pass, t, [0, 1000]);
+                seen.extend(p.advance(v));
+            }
+        }
+        seen.extend(p.advance(100));
+        assert_eq!(seen, [0, 25, 50, 75, 99, 100]);
+        // an empty window does not divide by zero
+        assert_eq!(Progress::new(1).percent(0, 7, [7, 7]), 0);
+    }
 }

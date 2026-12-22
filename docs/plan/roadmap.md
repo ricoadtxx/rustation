@@ -82,7 +82,7 @@ Keputusan pemilik untuk 2.1: waktu GPS = Adjusted Standard GPS Time, skala koord
 | Sub-langkah | Isi | Status |
 |---|---|---|
 | 6a | Crate `camera`: waktu foto, pemasangan, proyeksi, dekode JPEG; konvensi dan latensi diukur pada kedua penerbangan | selesai 2026-12-22 ([kamera.md](../research/kamera.md), [ADR-012](../adr/ADR-012-jpeg.md)); latensi 0,25 ± 0,02 s |
-| 6b | `process` mewarnai titik dari foto paling tengah, LAS PDRF 7 RGB 16 bit | belum |
+| 6b | `process` mewarnai titik dari foto paling tengah, LAS PDRF 7 RGB 16 bit | selesai 2026-12-22 (`--color`, `--progress`; hasil ukur di [kamera.md](../research/kamera.md)) |
 | 6c | Ortomosaik GeoTIFF (berkas yang muat di memori) | belum |
 
 ### Langkah 7: Aplikasi desktop dan paket Windows

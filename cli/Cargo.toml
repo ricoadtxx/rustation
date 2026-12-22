@@ -13,6 +13,7 @@ name = "rustation"
 path = "src/main.rs"
 
 [dependencies]
+rustation-camera = { path = "../camera" }
 rustation-geo = { path = "../geo" }
 rustation-gnss = { path = "../gnss" }
 rustation-ins = { path = "../ins" }
