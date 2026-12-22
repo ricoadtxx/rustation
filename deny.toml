@@ -12,6 +12,8 @@ allow = [
     "Zlib",
     # libFuzzer, fuzz/ workspace only (ADR-009)
     "NCSA",
+    # clipboard on Windows, clipboard-win and error-code (ADR-005)
+    "BSL-1.0",
 ]
 confidence-threshold = 0.9
 

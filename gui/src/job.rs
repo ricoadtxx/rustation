@@ -1,54 +1,151 @@
 //! Runs the pipeline as child processes, one flight at a time.
 
+use crate::options::{self, Values};
 use crate::project::{Flight, Project, State, UNFINISHED, check_flight};
 use crate::yaml::FileError;
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 const REPORT_LINES: usize = 100;
 const ERROR_LINES: usize = 20;
 const LINE_CHARS: usize = 500;
+/// Report line of a complete result that could not be renamed; the path follows.
+pub const KEPT: &str = "kept_in: ";
 
 /// Called from worker threads whenever there is something new to show.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
-/// What to run for one flight.
+/// What to run for one flight. The steps write into `temp`, a folder of this run alone, which is
+/// renamed to `last` only when every step succeeded.
 pub struct Job {
     /// Arguments of each pipeline command, run in order.
     pub steps: Vec<Vec<OsString>>,
-    /// (written by the steps, final name): renamed only when every step succeeded.
-    pub outputs: Vec<(PathBuf, PathBuf)>,
+    pub temp: PathBuf,
+    pub last: PathBuf,
+    /// The options the result is made with.
+    values: Values,
+    /// Typed calibration values, written into `temp` before the first step.
+    overrides: Option<(PathBuf, String)>,
+    /// `temp` was created by this job, so it may be removed by it.
+    created: bool,
 }
 
 impl Job {
-    /// `process` into a temporary name; the final name is one that does not exist yet.
-    pub fn new(flight: &Flight, output: &Path) -> Self {
+    /// `values` are the flight's effective options; an error if they do not pass the check.
+    pub fn new(flight: &Flight, output: &Path, values: Values) -> Result<Self, String> {
+        static RUNS: AtomicU32 = AtomicU32::new(0);
+        if let Some((field, problem)) = options::check(&values).first() {
+            return Err(format!("settings: {}: {problem:?}", field.key()));
+        }
         let name = &flight.name;
-        let mut last = output.join(format!("{name}.laz"));
+        let temp = output.join(format!(
+            "{UNFINISHED}{name}_{}-{}",
+            std::process::id(),
+            RUNS.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut last = output.join(name);
         let mut k = 1;
         while last.exists() {
             k += 1;
-            last = output.join(format!("{name}_{k}.laz"));
+            last = output.join(format!("{name}_{k}"));
         }
-        let temp = output.join(format!("{UNFINISHED}{name}.laz"));
-        let step = vec![
-            "process".into(),
-            flight.folder.clone().into(),
-            "-o".into(),
-            temp.clone().into(),
-        ];
-        Self {
-            steps: vec![step],
-            outputs: vec![(temp, last)],
+        let file = |ext: &str| temp.join(format!("{name}{ext}")).into_os_string();
+        let command = |verb: &str, out: OsString| {
+            vec![verb.into(), flight.folder.clone().into(), "-o".into(), out]
+        };
+        let mut steps = Vec::new();
+        let mut process = command("process", file(".laz"));
+        if let Some(args) = options::sbet_args(&values) {
+            let mut sbet = command("sbet", file(".sbet"));
+            sbet.extend(args);
+            steps.push(sbet);
+            process.extend(["--trajectory".into(), file(".sbet")]);
+        }
+        process.extend(options::process_args(&values));
+        let overrides = options::override_yaml(&values).map(|yaml| {
+            let path = temp.join(format!("{name}_overrides.yaml"));
+            process.extend(["--overrides".into(), path.clone().into()]);
+            (path, yaml)
+        });
+        steps.push(process);
+        Ok(Self {
+            steps,
+            temp,
+            last,
+            values,
+            overrides,
+            created: false,
+        })
+    }
+
+    fn prepare(&mut self) -> std::io::Result<()> {
+        if let Some(output) = self.temp.parent() {
+            std::fs::create_dir_all(output)?;
+        }
+        // an existing folder is someone else's: an error, not ours to use or remove
+        std::fs::create_dir(&self.temp)?;
+        self.created = true;
+        if let Some((path, yaml)) = &self.overrides {
+            std::fs::write(path, yaml).inspect_err(|_| self.discard())?;
+        }
+        Ok(())
+    }
+
+    /// Removes the unfinished folder of this run.
+    fn discard(&self) {
+        if self.created {
+            let _ = std::fs::remove_dir_all(&self.temp);
         }
     }
+
+    /// Gives the finished folder its final name, never over an existing one.
+    fn publish(&self) -> Result<String, String> {
+        let at = |p: &Path, e: &dyn std::fmt::Display| format!("{}: {e}", p.display());
+        if self.last.exists() {
+            return Err(at(&self.last, &"already exists"));
+        }
+        std::fs::rename(&self.temp, &self.last).map_err(|e| at(&self.temp, &e))?;
+        let name = self.last.file_name().unwrap_or_default().to_string_lossy();
+        Ok(format!("output: {name}"))
+    }
+}
+
+fn no_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
+/// Kills the child and everything it started (`sbet` runs the RTKLIB programs).
+fn kill_tree(child: &mut Child) {
+    let id = child.id();
+    let mut cmd;
+    if cfg!(windows) {
+        cmd = Command::new("taskkill");
+        cmd.args(["/PID", &id.to_string(), "/T", "/F"]);
+    } else {
+        // the child leads its own process group (`Runner::start`)
+        cmd = Command::new("kill");
+        cmd.args(["-s", "KILL", "--", &format!("-{id}")]);
+    }
+    no_window(&mut cmd);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let _ = cmd.status();
+    let _ = child.kill();
 }
 
 /// The pipeline command: the `rustation` binary with no console window of its own.
@@ -58,12 +155,7 @@ pub fn command(cli: &Path, rtklib: &str, args: &[OsString]) -> Command {
     if !rtklib.is_empty() {
         cmd.env("RUSTATION_RTKLIB", rtklib);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    no_window(&mut cmd);
     cmd
 }
 
@@ -116,6 +208,11 @@ impl Runner {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
         let mut child = cmd.spawn()?;
         let cancel = Arc::new(AtomicBool::new(false));
         let (send, messages) = channel();
@@ -159,19 +256,17 @@ impl Runner {
                     Ok(Some(status)) => break Ok(status),
                     Ok(None) if flag.load(Ordering::Relaxed) => {
                         cancelled = true;
-                        let _ = child.kill();
+                        kill_tree(&mut child);
                         break child.wait();
                     }
                     Ok(None) => std::thread::sleep(Duration::from_millis(30)),
                     Err(e) => {
-                        let _ = child.kill();
+                        kill_tree(&mut child);
                         let _ = child.wait();
                         break Err(e);
                     }
                 }
             };
-            // shortcut: a grandchild (RTKLIB, for `sbet` in 7b) would outlive the kill and hold
-            // the pipes open; 7b needs a job object or process group before adding those steps.
             let report = out.join().unwrap_or_default();
             let mut error = err.and_then(|t| t.join().ok()).unwrap_or_default();
             let success = matches!(&status, Ok(s) if s.success());
@@ -232,6 +327,7 @@ pub struct Batch {
     total: usize,
     current: usize,
     progress: Option<f32>,
+    cancelling: bool,
 }
 
 impl Batch {
@@ -239,12 +335,32 @@ impl Batch {
         for f in &mut project.flights {
             f.issues = check_flight(&f.folder);
         }
-        let queue: VecDeque<usize> = (0..project.flights.len())
+        Self::of(Self::waiting(project).into(), spawn, wake)
+    }
+
+    /// The flights "process all" would run.
+    pub fn waiting(project: &Project) -> Vec<usize> {
+        (0..project.flights.len())
             .filter(|&i| {
                 let f = &project.flights[i];
-                f.state != State::Done && f.issues.is_empty()
+                f.state != State::Done && check_flight(&f.folder).is_empty()
             })
-            .collect();
+            .collect()
+    }
+
+    /// Flight `i` again, also when done: a new result beside the old one.
+    pub fn again(project: &mut Project, i: usize, spawn: Spawner, wake: Wake) -> Self {
+        let mut queue = VecDeque::new();
+        if let Some(f) = project.flights.get_mut(i) {
+            f.issues = check_flight(&f.folder);
+            if f.issues.is_empty() {
+                queue.push_back(i);
+            }
+        }
+        Self::of(queue, spawn, wake)
+    }
+
+    fn of(queue: VecDeque<usize>, spawn: Spawner, wake: Wake) -> Self {
         Self {
             spawn,
             wake,
@@ -254,12 +370,25 @@ impl Batch {
             started: Instant::now(),
             current: 0,
             progress: None,
+            cancelling: false,
         }
     }
 
     /// (number of the running flight from 1, flights in this batch).
     pub fn position(&self) -> (usize, usize) {
         (self.current, self.total)
+    }
+
+    /// (number of the running step from 1, steps of this flight).
+    pub fn step(&self) -> (usize, usize) {
+        self.active
+            .as_ref()
+            .map_or((0, 0), |(c, _)| (c.step + 1, c.job.steps.len()))
+    }
+
+    /// Cancel was asked for and the child is not gone yet.
+    pub fn cancelling(&self) -> bool {
+        self.cancelling && self.active.is_some()
     }
 
     pub fn flight(&self) -> Option<usize> {
@@ -282,6 +411,7 @@ impl Batch {
     /// Kills the running child and drops the rest; [`Batch::tick`] reports when it is gone.
     pub fn cancel(&mut self) {
         self.queue.clear();
+        self.cancelling = true;
         if let Some((_, runner)) = &self.active {
             runner.cancel();
         }
@@ -306,21 +436,26 @@ impl Batch {
             c.report.extend(e.report);
             c.report.truncate(REPORT_LINES);
             c.step += 1;
-            saved = if e.cancelled {
+            // a cancel can arrive just after a step ended by itself; the next one must not start
+            let stop = self.cancelling && c.step < c.job.steps.len();
+            saved = if e.cancelled || (e.success && stop) {
+                c.job.discard();
                 end(project, &c, State::Cancelled, Vec::new())
             } else if !e.success {
+                c.job.discard();
                 end(project, &c, State::Failed, e.error)
             } else if c.step < c.job.steps.len() {
                 self.start_step(project, c)
             } else {
-                match publish(&c.job) {
-                    Ok(names) => {
-                        c.report.extend(names);
+                match c.job.publish() {
+                    Ok(name) => {
+                        c.report.push(name);
+                        project.flights[c.flight].used = c.job.values.clone();
                         end(project, &c, State::Done, Vec::new())
                     }
+                    // The result is complete: it stays under its temporary name.
                     Err(e) => {
-                        // The cloud is complete: keep it under its temporary name.
-                        c.job.outputs.clear();
+                        c.report.push(format!("{KEPT}{}", c.job.temp.display()));
                         end(project, &c, State::Failed, vec![e])
                     }
                 }
@@ -336,23 +471,32 @@ impl Batch {
     }
 
     fn start_flight(&mut self, project: &mut Project, i: usize) -> Result<(), FileError> {
-        let c = Current {
-            flight: i,
-            job: Job::new(&project.flights[i], &project.output),
-            step: 0,
-            report: Vec::new(),
-        };
+        let job = Job::new(&project.flights[i], &project.output, project.effective(i));
         let flight = &mut project.flights[i];
         flight.state = State::Running;
         flight.report.clear();
         flight.error.clear();
         let saved = project.save();
-        let prepared = std::fs::create_dir_all(&project.output)
-            // A leftover of a crashed run is ours to remove.
-            .and_then(|()| c.job.outputs.iter().try_for_each(|(temp, _)| remove(temp)));
-        saved.and(match prepared {
-            Ok(()) => self.start_step(project, c),
-            Err(e) => end(project, &c, State::Failed, vec![e.to_string()]),
+        let job = job.and_then(|mut job| match job.prepare() {
+            Ok(()) => Ok(job),
+            Err(e) => Err(format!("{}: {e}", job.temp.display())),
+        });
+        saved.and(match job {
+            Ok(job) => self.start_step(
+                project,
+                Current {
+                    flight: i,
+                    job,
+                    step: 0,
+                    report: Vec::new(),
+                },
+            ),
+            Err(e) => {
+                let f = &mut project.flights[i];
+                f.state = State::Failed;
+                f.error = vec![e];
+                project.save()
+            }
         })
     }
 
@@ -363,30 +507,21 @@ impl Batch {
                 self.active = Some((c, runner));
                 Ok(())
             }
-            Err(e) => end(project, &c, State::Failed, vec![e.to_string()]),
+            Err(e) => {
+                c.job.discard();
+                end(project, &c, State::Failed, vec![e.to_string()])
+            }
         }
     }
 }
 
-fn remove(path: &Path) -> std::io::Result<()> {
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
-}
-
-/// Records how a flight ended; unfinished outputs are removed.
+/// Records how a flight ended.
 fn end(
     project: &mut Project,
     c: &Current,
     state: State,
     error: Vec<String>,
 ) -> Result<(), FileError> {
-    if state != State::Done {
-        for (temp, _) in &c.job.outputs {
-            let _ = remove(temp);
-        }
-    }
     let f = &mut project.flights[c.flight];
     f.state = state;
     f.report = c.report.clone();
@@ -394,23 +529,11 @@ fn end(
     project.save()
 }
 
-/// Gives the finished outputs their final names, never over an existing file.
-fn publish(job: &Job) -> Result<Vec<String>, String> {
-    let mut names = Vec::new();
-    for (temp, last) in &job.outputs {
-        if last.exists() {
-            return Err(format!("{}: already exists", last.display()));
-        }
-        std::fs::rename(temp, last).map_err(|e| format!("{}: {e}", temp.display()))?;
-        let name = last.file_name().unwrap_or_default().to_string_lossy();
-        names.push(format!("output: {name}"));
-    }
-    Ok(names)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::options::Field;
+    use crate::project::leftovers;
     use crate::project::tests::{flight, temp};
     use std::io::Write;
 
@@ -424,6 +547,15 @@ mod tests {
             return;
         };
         let out = PathBuf::from(std::env::var_os(OUT).unwrap());
+        // "tree": a child that starts its own child and waits for it, as `sbet` does RTKLIB.
+        if mode == "tree" {
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args(["job::tests::fake_child", "--exact", "--nocapture", "-q"])
+                .env(MODE, "sleep")
+                .status()
+                .unwrap();
+            std::process::exit(status.code().unwrap_or(1));
+        }
         std::fs::write(&out, &mode).unwrap();
         let (mut o, mut e) = (std::io::stdout(), std::io::stderr());
         writeln!(o).unwrap();
@@ -445,7 +577,9 @@ mod tests {
             }
             _ => {
                 writeln!(e, "progress: 12.5").unwrap();
-                let beat = out.with_extension("beat");
+                // in the project folder: the run folder is removed on cancel
+                let project = out.ancestors().nth(3).unwrap();
+                let beat = project.join("f0.beat");
                 for i in 0..3000 {
                     std::fs::write(&beat, i.to_string()).unwrap();
                     std::thread::sleep(Duration::from_millis(10));
@@ -460,7 +594,7 @@ mod tests {
             let mut cmd = Command::new(std::env::current_exe().unwrap());
             cmd.args(["job::tests::fake_child", "--exact", "--nocapture", "-q"])
                 .env(MODE, mode)
-                .env(OUT, args.last().unwrap());
+                .env(OUT, &args[args.iter().position(|a| a == "-o").unwrap() + 1]);
             cmd
         })
     }
@@ -504,22 +638,120 @@ mod tests {
     #[test]
     fn success_renames_and_never_overwrites() {
         let mut p = setup("ok", 2);
-        std::fs::create_dir_all(&p.output).unwrap();
-        std::fs::write(p.output.join("f0.laz"), "earlier").unwrap();
+        std::fs::create_dir_all(p.output.join("f0")).unwrap();
+        std::fs::write(p.output.join("f0/f0.laz"), "earlier").unwrap();
         let batch = run(&mut p, "ok");
         assert_eq!(batch.position(), (2, 2));
-        assert_eq!(files(&p.output), ["f0.laz", "f0_2.laz", "f1.laz"]);
+        assert_eq!(files(&p.output), ["f0", "f0_2", "f1"]);
+        assert_eq!(files(&p.output.join("f0_2")), ["f0.laz"]);
         assert_eq!(
-            std::fs::read_to_string(p.output.join("f0.laz")).unwrap(),
+            std::fs::read_to_string(p.output.join("f0/f0.laz")).unwrap(),
             "earlier"
         );
         assert!(p.flights.iter().all(|f| f.state == State::Done));
-        assert_eq!(
-            p.flights[0].report,
-            ["points_written: 7", "output: f0_2.laz"]
-        );
+        assert_eq!(p.flights[0].report, ["points_written: 7", "output: f0_2"]);
         // Finished flights are skipped.
         assert_eq!(run(&mut p, "ok").position(), (0, 0));
+        std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    fn own_trajectory(p: &mut Project) {
+        for (f, v) in [
+            (Field::Source, "own"),
+            (Field::Lat, "1"),
+            (Field::Lon, "2"),
+            (Field::Height, "3"),
+        ] {
+            p.options.insert(f, v.to_owned());
+        }
+    }
+
+    #[test]
+    fn changed_options_make_a_new_result_beside_the_old_one() {
+        let mut p = setup("again", 1);
+        run(&mut p, "ok");
+        assert!(!p.outdated(0));
+        own_trajectory(&mut p);
+        assert!(p.outdated(0));
+        let mut batch = Batch::again(&mut p, 0, spawner("ok"), Arc::new(|| {}));
+        until(&mut batch, &mut p, Batch::is_finished);
+        assert!(!p.outdated(0));
+        assert_eq!(files(&p.output), ["f0", "f0_2"]);
+        assert_eq!(files(&p.output.join("f0_2")), ["f0.laz", "f0.sbet"]);
+        assert_eq!(
+            p.flights[0].report,
+            ["points_written: 7", "points_written: 7", "output: f0_2"]
+        );
+        // a failed rerun leaves the old results and what they were made with
+        let used = p.flights[0].used.clone();
+        p.options.insert(Field::Height, "4".into());
+        let mut batch = Batch::again(&mut p, 0, spawner("fail"), Arc::new(|| {}));
+        until(&mut batch, &mut p, Batch::is_finished);
+        assert_eq!(p.flights[0].used, used);
+        assert_eq!(files(&p.output), ["f0", "f0_2"]);
+        std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    #[test]
+    fn cancel_right_after_a_step_does_not_start_the_next() {
+        let mut p = setup("cancel-between", 1);
+        own_trajectory(&mut p);
+        let mut batch = Batch::new(&mut p, spawner("ok"), Arc::new(|| {}));
+        batch.tick(&mut p).unwrap();
+        let t = Instant::now();
+        while !batch
+            .active
+            .as_ref()
+            .unwrap()
+            .1
+            .thread
+            .as_ref()
+            .unwrap()
+            .is_finished()
+        {
+            assert!(t.elapsed() < Duration::from_secs(60));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        batch.cancel();
+        batch.tick(&mut p).unwrap();
+        assert!(batch.is_finished());
+        assert_eq!(p.flights[0].state, State::Cancelled);
+        assert!(files(&p.output).is_empty());
+        std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_options_fail_the_flight_without_output() {
+        let mut p = setup("invalid", 1);
+        p.options.insert(Field::ScanAngle, "999".into());
+        run(&mut p, "ok");
+        assert_eq!(p.flights[0].state, State::Failed);
+        assert!(p.flights[0].error[0].starts_with("settings: scan_angle_deg"));
+        assert!(!p.output.join("f0").exists());
+        std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    #[test]
+    fn a_run_only_touches_its_own_folder() {
+        let mut p = setup("own-folder", 1);
+        let other = p.output.join("_unfinished_f0");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("f0.laz"), "x").unwrap();
+        for mode in ["fail", "ok"] {
+            run(&mut p, mode);
+        }
+        assert_eq!(files(&p.output), ["_unfinished_f0", "f0"]);
+        assert_eq!(files(&other), ["f0.laz"]);
+        assert_eq!(leftovers(&p.output), ["_unfinished_f0"]);
+
+        let job = |p: &Project| Job::new(&p.flights[0], &p.output, Values::new()).unwrap();
+        let (mut a, b) = (job(&p), job(&p));
+        assert_ne!(a.temp, b.temp);
+        // a clash is an error, and the folder that was there is kept
+        std::fs::create_dir(&a.temp).unwrap();
+        assert!(a.prepare().is_err());
+        a.discard();
+        assert!(a.temp.is_dir());
         std::fs::remove_dir_all(&p.dir).unwrap();
     }
 
@@ -559,10 +791,10 @@ mod tests {
         assert_eq!(std::fs::read_to_string(beat).unwrap(), before);
     }
 
-    fn running(tag: &str) -> (Project, Batch, PathBuf) {
+    fn running(tag: &str, mode: &'static str) -> (Project, Batch, PathBuf) {
         let mut p = setup(tag, 2);
-        let mut batch = Batch::new(&mut p, spawner("sleep"), Arc::new(|| {}));
-        let beat = p.output.join(format!("{UNFINISHED}f0.beat"));
+        let mut batch = Batch::new(&mut p, spawner(mode), Arc::new(|| {}));
+        let beat = p.dir.join("f0.beat");
         until(&mut batch, &mut p, |b| {
             b.progress() == Some(12.5) && beat.exists()
         });
@@ -572,19 +804,36 @@ mod tests {
 
     #[test]
     fn cancel_kills_the_child_and_leaves_no_output() {
-        let (mut p, mut batch, beat) = running("cancel");
+        let (mut p, mut batch, beat) = running("cancel", "sleep");
+        assert!(!batch.cancelling());
         batch.cancel();
+        assert!(batch.cancelling());
         until(&mut batch, &mut p, Batch::is_finished);
+        assert!(!batch.cancelling());
         assert_dead(&beat);
         assert_eq!(p.flights[0].state, State::Cancelled);
         assert_eq!(p.flights[1].state, State::NotStarted);
-        assert!(!files(&p.output).iter().any(|f| f.ends_with(".laz")));
+        assert_eq!(files(&p.output), [""; 0]);
+        std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    #[test]
+    fn cancel_kills_the_grandchild_too() {
+        let (mut p, mut batch, beat) = running("tree", "tree");
+        let t = Instant::now();
+        batch.cancel();
+        until(&mut batch, &mut p, Batch::is_finished);
+        // a living grandchild would hold the pipes until it ends by itself, after 30 s
+        assert!(t.elapsed() < Duration::from_secs(10));
+        assert_dead(&beat);
+        assert_eq!(p.flights[0].state, State::Cancelled);
+        assert_eq!(files(&p.output), [""; 0]);
         std::fs::remove_dir_all(&p.dir).unwrap();
     }
 
     #[test]
     fn dropping_the_batch_kills_the_child() {
-        let (p, batch, beat) = running("drop");
+        let (p, batch, beat) = running("drop", "sleep");
         drop(batch);
         assert_dead(&beat);
         std::fs::remove_dir_all(&p.dir).unwrap();
@@ -596,10 +845,19 @@ mod tests {
         let mut batch = Batch::new(&mut p, spawner("ok"), Arc::new(|| {}));
         batch.tick(&mut p).unwrap();
         // The final name is taken while the child runs.
-        std::fs::write(p.output.join("f0.laz"), "other").unwrap();
+        std::fs::write(p.output.join("f0"), "other").unwrap();
         until(&mut batch, &mut p, Batch::is_finished);
         assert_eq!(p.flights[0].state, State::Failed);
-        assert_eq!(files(&p.output), ["_unfinished_f0.laz", "f0.laz"]);
+        let kept = leftovers(&p.output).remove(0);
+        let kept = p.output.join(kept);
+        assert_eq!(
+            p.flights[0].report.last().unwrap(),
+            &format!("{KEPT}{}", kept.display())
+        );
+        // the next run keeps that complete result
+        run(&mut p, "ok");
+        assert_eq!(files(&kept), ["f0.laz"]);
+        assert_eq!(p.flights[0].state, State::Done);
         std::fs::remove_dir_all(&p.dir).unwrap();
     }
 
@@ -617,18 +875,22 @@ mod tests {
     fn command_building() {
         let mut p = setup("command", 1);
         p.output = p.dir.join("out put é");
-        let job = Job::new(&p.flights[0], &p.output);
-        let temp = p.output.join("_unfinished_f0.laz");
-        assert_eq!(job.outputs, [(temp.clone(), p.output.join("f0.laz"))]);
+        let folder = p.flights[0].folder.clone();
+        let job = Job::new(&p.flights[0], &p.output, Values::new()).unwrap();
+        let temp = job.temp.file_name().unwrap().to_str().unwrap();
+        assert!(temp.starts_with("_unfinished_f0_"), "{temp}");
+        assert_eq!(job.last, p.output.join("f0"));
+        let laz = job.temp.join("f0.laz");
+        assert_eq!(job.steps.len(), 1);
         let cmd = command(Path::new("rustation"), "tools dir", &job.steps[0]);
         let args: Vec<_> = cmd.get_args().collect();
         assert_eq!(
             args,
             [
                 "process".as_ref(),
-                p.flights[0].folder.as_os_str(),
+                folder.as_os_str(),
                 "-o".as_ref(),
-                temp.as_os_str()
+                laz.as_os_str()
             ]
         );
         let env: Vec<_> = cmd.get_envs().collect();
@@ -638,6 +900,45 @@ mod tests {
         );
         let plain = command(Path::new("rustation"), "", &[]);
         assert_eq!(plain.get_envs().count(), 0);
+
+        own_trajectory(&mut p);
+        p.options.insert(Field::Override, "typed".into());
+        p.options.insert(Field::CameraK1, "0.5".into());
+        p.options.insert(Field::Adjust, "yes".into());
+        let mut job = Job::new(&p.flights[0], &p.output, p.effective(0)).unwrap();
+        let [laz, sbet, yaml] =
+            [".laz", ".sbet", "_overrides.yaml"].map(|x| job.temp.join(format!("f0{x}")));
+        let want = |list: &[&std::ffi::OsStr]| {
+            list.iter()
+                .map(|&a| a.to_owned())
+                .collect::<Vec<OsString>>()
+        };
+        assert_eq!(
+            job.steps,
+            [
+                want(&[
+                    "sbet".as_ref(),
+                    folder.as_ref(),
+                    "-o".as_ref(),
+                    sbet.as_ref(),
+                    "--base-llh".as_ref(),
+                    "1,2,3".as_ref(),
+                ]),
+                want(&[
+                    "process".as_ref(),
+                    folder.as_ref(),
+                    "-o".as_ref(),
+                    laz.as_ref(),
+                    "--trajectory".as_ref(),
+                    sbet.as_ref(),
+                    "--adjust".as_ref(),
+                    "--overrides".as_ref(),
+                    yaml.as_ref(),
+                ]),
+            ]
+        );
+        job.prepare().unwrap();
+        assert!(std::fs::read_to_string(&yaml).unwrap().contains("k1: 0.5"));
         std::fs::remove_dir_all(&p.dir).unwrap();
     }
 

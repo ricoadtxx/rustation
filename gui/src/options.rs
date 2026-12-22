@@ -1,0 +1,689 @@
+//! Processing options: what the forms hold, their checks, and the pipeline arguments they become.
+//!
+//! An option set is a map of the typed strings; a missing key is the default. The same map is what
+//! the form edits, what the project file stores and what tells whether a result is out of date.
+//!
+//! Sensitive data: the base position and typed calibration values. Nothing here puts a value into
+//! a message.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::Path;
+
+/// A part of the options; trajectory and calibration can be overridden per flight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    Trajectory,
+    Calibration,
+    Processing,
+}
+
+macro_rules! fields {
+    ($($group:ident { $($field:ident => $key:literal,)* })*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+        pub enum Field {
+            $($($field,)*)*
+        }
+
+        impl Field {
+            pub const ALL: &[Self] = &[$($(Self::$field,)*)*];
+
+            /// Name in the project file.
+            pub fn key(self) -> &'static str {
+                match self {
+                    $($(Self::$field => $key,)*)*
+                }
+            }
+
+            pub fn group(self) -> Group {
+                match self {
+                    $($(Self::$field)|* => Group::$group,)*
+                }
+            }
+        }
+    };
+}
+
+fields! {
+    Trajectory {
+        Source => "trajectory",
+        Lat => "base_latitude",
+        Lon => "base_longitude",
+        Height => "base_height",
+        HeightType => "base_height_type",
+        Geoid => "geoid",
+        GeoidN => "geoid_n",
+        Antenna => "antenna",
+        AntennaH => "antenna_height",
+        BaseObs => "base_obs",
+        Snr => "snr_mask",
+        SnrValue => "snr_mask_value",
+    }
+    Calibration {
+        CalibFolder => "calib_folder",
+        Override => "override",
+        OverrideFile => "override_file",
+        LidarBoresightX => "lidar_boresight_x",
+        LidarBoresightY => "lidar_boresight_y",
+        LidarBoresightZ => "lidar_boresight_z",
+        LidarLeverX => "lidar_lever_x",
+        LidarLeverY => "lidar_lever_y",
+        LidarLeverZ => "lidar_lever_z",
+        CameraIndex => "camera_index",
+        CameraBoresightX => "camera_boresight_x",
+        CameraBoresightY => "camera_boresight_y",
+        CameraBoresightZ => "camera_boresight_z",
+        CameraLeverX => "camera_lever_x",
+        CameraLeverY => "camera_lever_y",
+        CameraLeverZ => "camera_lever_z",
+        CameraF => "camera_f",
+        CameraPx => "camera_px",
+        CameraPy => "camera_py",
+        CameraS => "camera_s",
+        CameraA => "camera_a",
+        CameraK1 => "camera_k1",
+        CameraK2 => "camera_k2",
+        CameraK3 => "camera_k3",
+        CameraT1 => "camera_t1",
+        CameraT2 => "camera_t2",
+    }
+    Processing {
+        Gcp => "gcp_file",
+        Adjust => "adjust",
+        ScanAngle => "scan_angle_deg",
+    }
+}
+
+/// Keys of the override file, in the order of [`INTRINSICS`].
+const INTRINSIC_KEYS: [&str; 10] = ["f", "px", "py", "s", "a", "k1", "k2", "k3", "t1", "t2"];
+pub const INTRINSICS: [Field; 10] = {
+    use Field::*;
+    [
+        CameraF, CameraPx, CameraPy, CameraS, CameraA, CameraK1, CameraK2, CameraK3, CameraT1,
+        CameraT2,
+    ]
+};
+
+/// (values that must be typed together, largest magnitude): degrees for boresights, metres for
+/// lever arms. LiDAR first, then camera.
+pub const VECTORS: [([Field; 3], f64); 4] = {
+    use Field::*;
+    [
+        ([LidarBoresightX, LidarBoresightY, LidarBoresightZ], 180.0),
+        ([LidarLeverX, LidarLeverY, LidarLeverZ], 10.0),
+        (
+            [CameraBoresightX, CameraBoresightY, CameraBoresightZ],
+            180.0,
+        ),
+        ([CameraLeverX, CameraLeverY, CameraLeverZ], 10.0),
+    ]
+};
+
+/// The typed strings of an option set.
+pub type Values = BTreeMap<Field, String>;
+
+/// Why a field cannot be used.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Problem {
+    Required,
+    NotNumber,
+    NotCoordinate,
+    Range(f64, f64),
+    /// Three values of a vector belong together.
+    AllThree,
+    /// "Typed values" chosen and every field is empty.
+    NothingTyped,
+    NotFullPath,
+    NotFile,
+    NotFolder,
+}
+
+/// The value as used: trimmed, without the quotes of Explorer's "Copy as path".
+pub fn get(v: &Values, f: Field) -> &str {
+    v.get(&f).map_or("", |s| s.trim().trim_matches('"'))
+}
+
+/// Whether the field has any effect with the other choices in `v`.
+pub fn relevant(v: &Values, f: Field) -> bool {
+    use Field::*;
+    let own = get(v, Source) == "own";
+    match f {
+        Source | CalibFolder | Override | Gcp | Adjust | ScanAngle => true,
+        Lat | Lon | Height | HeightType | Antenna | BaseObs | Snr => own,
+        Geoid => own && get(v, HeightType) == "orthometric",
+        GeoidN => relevant(v, Geoid) && get(v, Geoid) == "typed",
+        AntennaH => own && get(v, Antenna) == "typed",
+        SnrValue => own && get(v, Snr) == "value",
+        OverrideFile => get(v, Override) == "file",
+        _ => get(v, Override) == "typed",
+    }
+}
+
+/// Only what affects the result: empty and unused fields are dropped.
+pub fn canonical(v: &Values) -> Values {
+    Field::ALL
+        .iter()
+        .filter(|&&f| relevant(v, f) && !get(v, f).is_empty())
+        .map(|&f| (f, get(v, f).to_owned()))
+        .collect()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Axis {
+    Latitude,
+    Longitude,
+}
+
+/// Decimal degrees (`-7.5`, `7.5 S`) or degrees, minutes, seconds (`7 30 15.2 S`,
+/// `7°30'15.2"S`). Hemisphere letters: N/S/E/W, or the Indonesian U/S/T/B.
+pub fn parse_coordinate(text: &str, axis: Axis) -> Result<f64, Problem> {
+    let (limit, positive, negative): (f64, [char; 2], [char; 2]) = match axis {
+        Axis::Latitude => (90.0, ['N', 'U'], ['S', 'S']),
+        // B (Barat) is west, like W
+        Axis::Longitude => (180.0, ['E', 'T'], ['W', 'B']),
+    };
+    let mut s = text.trim().to_ascii_uppercase();
+    let mut sign = None;
+    let letter = |c: Option<char>| c.filter(char::is_ascii_alphabetic);
+    let found = letter(s.chars().next())
+        .map(|c| (0, c))
+        .or_else(|| letter(s.chars().last()).map(|c| (s.len() - 1, c)));
+    if let Some((at, c)) = found {
+        sign = Some(if positive.contains(&c) {
+            1.0
+        } else if negative.contains(&c) {
+            -1.0
+        } else {
+            return Err(Problem::NotCoordinate);
+        });
+        s.remove(at);
+    }
+    let mut s = s.trim();
+    if let Some(rest) = s.strip_prefix(['-', '+']) {
+        if sign.is_some() {
+            return Err(Problem::NotCoordinate);
+        }
+        sign = Some(if s.starts_with('-') { -1.0 } else { 1.0 });
+        s = rest;
+    }
+    let parts: Vec<&str> = s
+        .split(|c: char| c.is_whitespace() || "°º'\"′″’”".contains(c))
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.is_empty() || parts.len() > 3 {
+        return Err(Problem::NotCoordinate);
+    }
+    let mut value = 0.0;
+    for (i, part) in parts.iter().enumerate() {
+        let n: f64 = part
+            .parse()
+            .ok()
+            .filter(|_| part.chars().all(|c| c.is_ascii_digit() || c == '.'))
+            .ok_or(Problem::NotCoordinate)?;
+        // only the last part may have decimals; minutes and seconds stay below 60
+        if (i + 1 < parts.len() && n.fract() > 0.0) || (i > 0 && n >= 60.0) {
+            return Err(Problem::NotCoordinate);
+        }
+        value += n / 60f64.powi(i as i32);
+    }
+    if value > limit {
+        return Err(Problem::Range(-limit, limit));
+    }
+    Ok(sign.unwrap_or(1.0) * value)
+}
+
+fn number(s: &str) -> Result<f64, Problem> {
+    s.parse()
+        .ok()
+        .filter(|n: &f64| n.is_finite())
+        .ok_or(Problem::NotNumber)
+}
+
+/// Every field that stops the options from being used, in [`Field::ALL`] order.
+pub fn check(v: &Values) -> Vec<(Field, Problem)> {
+    use Field::*;
+    // `open`: the pipeline refuses the limits themselves
+    let range = |s: &str, lo: f64, hi: f64, open: bool| {
+        let n = number(s)?;
+        if n < lo || n > hi || (open && (n <= lo || n >= hi)) {
+            Err(Problem::Range(lo, hi))
+        } else {
+            Ok(())
+        }
+    };
+    let path = |s: &str, ok: fn(&Path) -> bool, bad: Problem| match Path::new(s) {
+        p if !p.is_absolute() => Err(Problem::NotFullPath),
+        p if !ok(p) => Err(bad),
+        _ => Ok(()),
+    };
+    let mut problems = Vec::new();
+    for &f in Field::ALL.iter().filter(|&&f| relevant(v, f)) {
+        let s = get(v, f);
+        let vector = VECTORS.iter().find(|(fields, _)| fields.contains(&f));
+        let result = if s.is_empty() {
+            match f {
+                Lat | Lon | Height | GeoidN | AntennaH | SnrValue | OverrideFile => {
+                    Err(Problem::Required)
+                }
+                _ => match vector {
+                    Some((fields, _)) if fields.iter().any(|&o| !get(v, o).is_empty()) => {
+                        Err(Problem::AllThree)
+                    }
+                    _ => Ok(()),
+                },
+            }
+        } else {
+            match f {
+                Lat => parse_coordinate(s, Axis::Latitude).map(|_| ()),
+                Lon => parse_coordinate(s, Axis::Longitude).map(|_| ()),
+                Height => range(s, -1000.0, 10_000.0, false),
+                GeoidN => range(s, -150.0, 150.0, true),
+                AntennaH => range(s, -100.0, 100.0, true),
+                SnrValue => range(s, 0.0, 100.0, true),
+                ScanAngle => range(s, 0.0, 180.0, false).and_then(|()| match number(s)? {
+                    n if n > 0.0 => Ok(()),
+                    _ => Err(Problem::Range(0.0, 180.0)),
+                }),
+                BaseObs | OverrideFile | Gcp => path(s, Path::is_file, Problem::NotFile),
+                CalibFolder => path(s, Path::is_dir, Problem::NotFolder),
+                CameraIndex => match s.parse::<u8>() {
+                    Ok(n) if n <= 15 => Ok(()),
+                    _ => Err(Problem::Range(0.0, 15.0)),
+                },
+                Source | HeightType | Geoid | Antenna | Snr | Override | Adjust => Ok(()),
+                _ => match vector {
+                    Some((_, max)) => range(s, -max, *max, false),
+                    None => number(s).map(|_| ()),
+                },
+            }
+        };
+        if let Err(p) = result {
+            problems.push((f, p));
+        }
+    }
+    let typed = |&f: &Field| (LidarBoresightX..=CameraT2).contains(&f) && f != CameraIndex;
+    if get(v, Override) == "typed"
+        && !Field::ALL
+            .iter()
+            .any(|f| typed(f) && !get(v, *f).is_empty())
+    {
+        problems.push((Override, Problem::NothingTyped));
+    }
+    problems
+}
+
+/// The override file of the typed calibration values (`rustation_parse::calib::Overrides`:
+/// degrees and metres, only the typed keys). `None` unless typed values are chosen.
+pub fn override_yaml(v: &Values) -> Option<String> {
+    use Field::*;
+    if get(v, Override) != "typed" {
+        return None;
+    }
+    let value = |f| number(get(v, f)).ok();
+    let mounting = |first: usize, indent: &str| {
+        let mut out = String::new();
+        for ((fields, _), key) in VECTORS[first..first + 2]
+            .iter()
+            .zip(["boresights", "lever-arms"])
+        {
+            if let [Some(x), Some(y), Some(z)] = fields.map(value) {
+                out.push_str(&format!("{indent}{key}: [{x}, {y}, {z}]\n"));
+            }
+        }
+        out
+    };
+    let mut out = String::new();
+    let lidar = mounting(0, "      ");
+    if !lidar.is_empty() {
+        // typed values are one mounting for all beams, so that set must be the one in use
+        out.push_str(&format!(
+            "lidar:\n  calibration:\n    selected: mounting-parameters\n    mounting-parameters:\n{lidar}"
+        ));
+    }
+    let intrinsics: String = INTRINSICS
+        .iter()
+        .zip(INTRINSIC_KEYS)
+        .filter_map(|(&f, key)| value(f).map(|n| format!("        {key}: {n}\n")))
+        .collect();
+    let camera = mounting(2, "        ");
+    if !intrinsics.is_empty() || !camera.is_empty() {
+        let index: u8 = get(v, CameraIndex).parse().unwrap_or(0);
+        out.push_str(&format!("camera:\n  cameras:\n    {index}:\n"));
+        if !intrinsics.is_empty() {
+            out.push_str(&format!("      intrinsic-parameters:\n{intrinsics}"));
+        }
+        if !camera.is_empty() {
+            out.push_str(&format!("      mounting-parameters:\n{camera}"));
+        }
+    }
+    Some(out)
+}
+
+/// Arguments of `rustation sbet` after the flight and `-o`; `None` for the `.sbg` trajectory.
+/// Expects values that passed [`check`].
+pub fn sbet_args(v: &Values) -> Option<Vec<OsString>> {
+    use Field::*;
+    if get(v, Source) != "own" {
+        return None;
+    }
+    let coordinate = |f, axis| parse_coordinate(get(v, f), axis).unwrap_or(f64::NAN);
+    let llh = format!(
+        "{},{},{}",
+        coordinate(Lat, Axis::Latitude),
+        coordinate(Lon, Axis::Longitude),
+        get(v, Height)
+    );
+    let mut args: Vec<OsString> = vec!["--base-llh".into(), llh.into()];
+    let mut add = |name: &str, value: &str| args.extend([name.into(), value.into()]);
+    if get(v, HeightType) == "orthometric" {
+        add("--base-height", "orthometric");
+        let typed = relevant(v, GeoidN);
+        add("--geoid-n", if typed { get(v, GeoidN) } else { "sbg" });
+    }
+    if relevant(v, AntennaH) {
+        add("--base-ant-h", get(v, AntennaH));
+    }
+    if !get(v, BaseObs).is_empty() {
+        add("--base-obs", get(v, BaseObs));
+    }
+    match get(v, Snr) {
+        "off" => add("--snr-mask", "off"),
+        "value" => add("--snr-mask", get(v, SnrValue)),
+        _ => {}
+    }
+    Some(args)
+}
+
+/// Arguments of `rustation process` after the flight and `-o`, without the trajectory and the
+/// typed override file (the job owns those paths).
+pub fn process_args(v: &Values) -> Vec<OsString> {
+    use Field::*;
+    let mut args = Vec::new();
+    for (f, name) in [
+        (CalibFolder, "--calib"),
+        (OverrideFile, "--overrides"),
+        (Gcp, "--gcp"),
+        (ScanAngle, "--scan-angle"),
+    ] {
+        if relevant(v, f) && !get(v, f).is_empty() {
+            args.extend([name.into(), get(v, f).into()]);
+        }
+    }
+    if get(v, Adjust) == "yes" {
+        args.push("--adjust".into());
+    }
+    args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Field::*;
+    use rustation_parse::calib::{CameraCalibration, LidarCalibration, LidarSet, Overrides};
+
+    fn values(list: &[(Field, &str)]) -> Values {
+        list.iter().map(|&(f, s)| (f, s.to_owned())).collect()
+    }
+
+    #[test]
+    fn coordinates() {
+        use Axis::*;
+        let dms = 7.0 + 30.0 / 60.0 + 36.0 / 3600.0;
+        for (text, axis, want) in [
+            ("-7.5", Latitude, -7.5),
+            ("7.5", Latitude, 7.5),
+            ("7.5 S", Latitude, -7.5),
+            ("7.5 U", Latitude, 7.5),
+            ("s7.5", Latitude, -7.5),
+            ("100.25 T", Longitude, 100.25),
+            ("100.25 E", Longitude, 100.25),
+            ("100.25 B", Longitude, -100.25),
+            ("W 100.25", Longitude, -100.25),
+            ("7 30 36 S", Latitude, -dms),
+            ("7°30'36\"S", Latitude, -dms),
+            ("-7° 30′ 36″", Latitude, -dms),
+            ("-0 30", Latitude, -0.5),
+            ("N 7 30.6", Latitude, 7.51),
+        ] {
+            let got = parse_coordinate(text, axis).unwrap_or_else(|e| panic!("{text}: {e:?}"));
+            assert!((got - want).abs() < 1e-12, "{text}: {got}");
+        }
+        for (text, axis) in [
+            ("", Latitude),
+            ("abc", Latitude),
+            ("7,5", Latitude),
+            ("7.5 E", Latitude),
+            ("7.5 B", Latitude),
+            ("7.5 N", Longitude),
+            ("-7.5 S", Latitude),
+            ("--7.5", Latitude),
+            ("7 60 0", Latitude),
+            ("7.5 30", Latitude),
+            ("1 2 3 4", Latitude),
+            ("inf", Latitude),
+            ("1e1", Latitude),
+        ] {
+            assert_eq!(
+                parse_coordinate(text, axis),
+                Err(Problem::NotCoordinate),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            parse_coordinate("90.1", Latitude),
+            Err(Problem::Range(-90.0, 90.0))
+        );
+        assert_eq!(
+            parse_coordinate("181 T", Longitude),
+            Err(Problem::Range(-180.0, 180.0))
+        );
+    }
+
+    #[test]
+    fn checks_name_the_field() {
+        assert_eq!(check(&Values::new()), []);
+        // unused fields are neither checked nor kept
+        let unused = values(&[(Lat, "junk"), (SnrValue, "junk"), (LidarLeverX, "junk")]);
+        assert_eq!(check(&unused), []);
+        assert_eq!(canonical(&unused), Values::new());
+        let empty = values(&[(Source, "own")]);
+        assert_eq!(
+            check(&empty),
+            [
+                (Lat, Problem::Required),
+                (Lon, Problem::Required),
+                (Height, Problem::Required)
+            ]
+        );
+        let bad = values(&[
+            (Source, "own"),
+            (Lat, "1"),
+            (Lon, "2"),
+            (Height, "x"),
+            (HeightType, "orthometric"),
+            (Geoid, "typed"),
+            (GeoidN, "150"),
+            (Antenna, "typed"),
+            (AntennaH, "-100"),
+            (BaseObs, "relative"),
+            (Snr, "value"),
+            (SnrValue, "0"),
+            (ScanAngle, "0"),
+        ]);
+        assert_eq!(
+            check(&bad),
+            [
+                (Height, Problem::NotNumber),
+                (GeoidN, Problem::Range(-150.0, 150.0)),
+                (AntennaH, Problem::Range(-100.0, 100.0)),
+                (BaseObs, Problem::NotFullPath),
+                (SnrValue, Problem::Range(0.0, 100.0)),
+                (ScanAngle, Problem::Range(0.0, 180.0)),
+            ]
+        );
+        let typed = values(&[(Override, "typed"), (CameraIndex, "0")]);
+        assert_eq!(check(&typed), [(Override, Problem::NothingTyped)]);
+        let part = values(&[(Override, "typed"), (LidarBoresightY, "1")]);
+        assert_eq!(
+            check(&part),
+            [
+                (LidarBoresightX, Problem::AllThree),
+                (LidarBoresightZ, Problem::AllThree)
+            ]
+        );
+        let gone = std::env::temp_dir().join("rustation-none");
+        let gone = gone.to_str().unwrap();
+        let files = values(&[(CalibFolder, gone), (Gcp, gone)]);
+        assert_eq!(
+            check(&files),
+            [(CalibFolder, Problem::NotFolder), (Gcp, Problem::NotFile)]
+        );
+    }
+
+    #[test]
+    fn arguments() {
+        assert_eq!(sbet_args(&Values::new()), None);
+        assert!(process_args(&Values::new()).is_empty());
+        let mut v = values(&[
+            (Source, "own"),
+            (Lat, "1 30 S"),
+            (Lon, "2.5 B"),
+            (Height, "100"),
+        ]);
+        assert_eq!(sbet_args(&v).unwrap(), ["--base-llh", "-1.5,-2.5,100"]);
+        v.extend(values(&[
+            (HeightType, "orthometric"),
+            (Antenna, "typed"),
+            (AntennaH, "1.5"),
+            (BaseObs, "base.26o"),
+            (Snr, "off"),
+        ]));
+        assert_eq!(
+            sbet_args(&v).unwrap()[2..],
+            [
+                "--base-height",
+                "orthometric",
+                "--geoid-n",
+                "sbg",
+                "--base-ant-h",
+                "1.5",
+                "--base-obs",
+                "base.26o",
+                "--snr-mask",
+                "off"
+            ]
+        );
+        v.extend(values(&[
+            (Geoid, "typed"),
+            (GeoidN, "-5"),
+            (Snr, "value"),
+            (SnrValue, "40"),
+        ]));
+        let args = sbet_args(&v).unwrap();
+        assert!(args.windows(2).any(|w| w == ["--geoid-n", "-5"]));
+        assert!(args.windows(2).any(|w| w == ["--snr-mask", "40"]));
+        let p = values(&[
+            (CalibFolder, "c"),
+            (Override, "file"),
+            (OverrideFile, "o.yaml"),
+            (Gcp, "g.txt"),
+            (ScanAngle, "45"),
+            (Adjust, "yes"),
+        ]);
+        assert_eq!(
+            process_args(&p),
+            [
+                "--calib",
+                "c",
+                "--overrides",
+                "o.yaml",
+                "--gcp",
+                "g.txt",
+                "--scan-angle",
+                "45",
+                "--adjust"
+            ]
+        );
+    }
+
+    /// A calibration with every value zero and the per-beam set selected.
+    fn zero_lidar() -> LidarCalibration {
+        let zero = "boresights: [0, 0, 0]\n      lever-arms: [0, 0, 0]\n";
+        let beams: String = (0..32).map(|k| format!("    {k}:\n      {zero}")).collect();
+        LidarCalibration::from_yaml(&format!(
+            "calibration:\n  selected: mounting-parameters-per-beam\n  mounting-parameters:\n      {zero}  mounting-parameters-per-beam:\n{beams}"
+        ))
+        .unwrap()
+    }
+
+    fn zero_camera() -> CameraCalibration {
+        let intrinsics: String = INTRINSIC_KEYS
+            .iter()
+            .map(|k| format!("      {k}: 0\n"))
+            .collect();
+        CameraCalibration::from_yaml(&format!(
+            "cameras:\n  - image-size:\n      width: 10\n      height: 10\n    intrinsic-parameters:\n      camera-model-type: RadialTangential\n{intrinsics}    mounting-parameters:\n      boresights: [0, 0, 0]\n      lever-arms: [0, 0, 0]\n    time-offset: 0\n"
+        ))
+        .unwrap()
+        .remove(0)
+    }
+
+    #[test]
+    fn typed_calibration_is_read_back_by_the_pipeline_reader() {
+        let mut v = values(&[(Override, "typed")]);
+        for (i, (fields, _)) in VECTORS.iter().enumerate() {
+            for (k, &f) in fields.iter().enumerate() {
+                v.insert(f, format!("{}.{}", i + 1, k + 1));
+            }
+        }
+        for (k, &f) in INTRINSICS.iter().enumerate() {
+            v.insert(f, format!("{}", 100 + k));
+        }
+        assert_eq!(check(&v), []);
+        let o = Overrides::from_yaml(&override_yaml(&v).unwrap()).unwrap();
+
+        let mut lidar = zero_lidar();
+        o.apply_lidar(&mut lidar).unwrap();
+        assert_eq!(lidar.selected, LidarSet::Global);
+        assert_eq!(
+            lidar.global.boresight_rad,
+            [1.1f64, 1.2, 1.3].map(f64::to_radians)
+        );
+        assert_eq!(lidar.global.lever_arm_m, [2.1, 2.2, 2.3]);
+
+        let mut cameras = [zero_camera()];
+        o.apply_cameras(&mut cameras).unwrap();
+        let c = &cameras[0];
+        assert_eq!(
+            c.mounting.boresight_rad,
+            [3.1f64, 3.2, 3.3].map(f64::to_radians)
+        );
+        assert_eq!(c.mounting.lever_arm_m, [4.1, 4.2, 4.3]);
+        let i = &c.intrinsics;
+        assert_eq!(
+            [i.f, i.px, i.py, i.s, i.a, i.k1, i.k2, i.k3, i.t1, i.t2],
+            std::array::from_fn(|k| 100.0 + k as f64)
+        );
+    }
+
+    #[test]
+    fn empty_typed_fields_are_not_written() {
+        assert_eq!(override_yaml(&Values::new()), None);
+        let v = values(&[(Override, "typed"), (CameraIndex, "1"), (CameraK1, "-0.5")]);
+        let yaml = override_yaml(&v).unwrap();
+        assert_eq!(
+            yaml,
+            "camera:\n  cameras:\n    1:\n      intrinsic-parameters:\n        k1: -0.5\n"
+        );
+        assert!(Overrides::from_yaml(&yaml).is_ok());
+        let v = values(&[
+            (Override, "typed"),
+            (LidarLeverX, "1"),
+            (LidarLeverY, "0"),
+            (LidarLeverZ, "0"),
+        ]);
+        let yaml = override_yaml(&v).unwrap();
+        assert!(!yaml.contains("boresights") && !yaml.contains("camera"));
+        assert!(Overrides::from_yaml(&yaml).is_ok());
+    }
+}

@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "system_fonts", "wgpu_no_default_features"] }
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "system_fonts", "wgpu_no_default_features"] }
 yaml-rust2 = { workspace = true }
 
 # wgpu backends differ per platform (ADR-005).
@@ -25,6 +25,9 @@ wgpu = { version = "30", default-features = false, features = ["std", "parking_l
 eframe = { version = "0.38.1", default-features = false, features = ["x11"] }
 winit = { version = "0.30", default-features = false, features = ["wayland-dlopen", "wayland-csd-adwaita"] }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }
+
+[dev-dependencies]
+rustation-parse = { path = "../parse" }
 
 # Not a data-path crate: the workspace no-panic lints are not inherited (ADR-001).
 [lints]

@@ -10,7 +10,7 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::Path;
 use std::time::Instant;
 
-use rustation_geo::{Body, Vec3, trajectory_from_sbg};
+use rustation_geo::{Body, Vec3};
 use rustation_gnss::summarize;
 use rustation_ins::{InsConfig, forward, read_imu, smooth, write_sbet, write_smrmsg};
 use rustation_parse::ys::YsHeader;
@@ -58,8 +58,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let solved = solve(&a, None)?;
     let imu =
         read_imu(BufReader::new(open(&solved.sbg, "sbg")?)).map_err(|e| fail(e.to_string()))?;
-    let (traj, _) = trajectory_from_sbg(BufReader::new(open(&solved.sbg, "sbg")?))
-        .map_err(|e| fail(format!("sbg: {e}")))?;
+    let traj = solved.traj.map_err(fail)?;
     let fw = forward(&imu, &solved.epochs, lever, &traj, &InsConfig::default())
         .map_err(|e| fail(e.to_string()))?;
     let sm = smooth(&fw).map_err(|e| fail(e.to_string()))?;
