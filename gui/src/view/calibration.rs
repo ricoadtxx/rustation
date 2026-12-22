@@ -385,20 +385,18 @@ fn details(ui: &mut egui::Ui, lang: Lang, kind: Kind, file: Option<&File>, overr
     }
 }
 
+/// The values under their name, not beside it: they wrap instead of being cut in a small window.
 fn row(ui: &mut egui::Ui, name: &str, values: &[String]) {
-    ui.label(name);
+    ui.label(RichText::new(name).color(style::MUTED));
     ui.label(values.join(", "));
-    ui.end_row();
 }
 
 fn lidar_values(ui: &mut egui::Ui, lang: Lang, lidar: &LidarCalibration) {
     if lidar.selected == LidarSet::Global {
         ui.strong(Text::UsedGlobal.get(lang));
-        egui::Grid::new("global").striped(true).show(ui, |ui| {
-            let m = &lidar.global;
-            row(ui, Text::Boresight.get(lang), &m.boresight_rad.map(degrees));
-            row(ui, Text::LeverArm.get(lang), &m.lever_arm_m.map(shown));
-        });
+        let m = &lidar.global;
+        row(ui, Text::Boresight.get(lang), &m.boresight_rad.map(degrees));
+        row(ui, Text::LeverArm.get(lang), &m.lever_arm_m.map(shown));
         return;
     }
     ui.strong(Text::UsedPerBeam.get(lang));
@@ -456,18 +454,15 @@ fn camera_values(ui: &mut egui::Ui, lang: Lang, cameras: &[CameraCalibration]) {
     }
     for (i, c) in cameras.iter().enumerate() {
         ui.strong(text::camera_number(lang, i));
-        egui::Grid::new(("camera", i)).striped(true).show(ui, |ui| {
-            let k = &c.intrinsics;
-            let all = |v: &[f64]| v.iter().copied().map(shown).collect::<Vec<_>>();
-            let m = &c.mounting;
-            row(ui, Text::Boresight.get(lang), &m.boresight_rad.map(degrees));
-            row(ui, Text::LeverArm.get(lang), &m.lever_arm_m.map(shown));
-            row(ui, Text::TimeOffset.get(lang), &all(&[c.time_offset]));
-            ui.strong(Text::Intrinsics.get(lang));
-            ui.end_row();
-            row(ui, "px, py, s, a", &all(&[k.px, k.py, k.s, k.a]));
-            row(ui, "k1, k2, k3, f", &all(&[k.k1, k.k2, k.k3, k.f]));
-            row(ui, "t1, t2", &all(&[k.t1, k.t2]));
-        });
+        let k = &c.intrinsics;
+        let all = |v: &[f64]| v.iter().copied().map(shown).collect::<Vec<_>>();
+        let m = &c.mounting;
+        row(ui, Text::Boresight.get(lang), &m.boresight_rad.map(degrees));
+        row(ui, Text::LeverArm.get(lang), &m.lever_arm_m.map(shown));
+        row(ui, Text::TimeOffset.get(lang), &all(&[c.time_offset]));
+        ui.strong(Text::Intrinsics.get(lang));
+        row(ui, "px, py, s, a", &all(&[k.px, k.py, k.s, k.a]));
+        row(ui, "k1, k2, k3, f", &all(&[k.k1, k.k2, k.k3, k.f]));
+        row(ui, "t1, t2", &all(&[k.t1, k.t2]));
     }
 }
