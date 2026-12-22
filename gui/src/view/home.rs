@@ -1,6 +1,5 @@
 //! The home screen: the header with search, open and new, and the cards of the recent projects.
 
-use crate::view::field;
 use crate::view::pick::{Pick, path_field};
 use crate::{App, typed};
 use eframe::egui::text::{LayoutJob, TextWrapping};
@@ -17,6 +16,14 @@ fn folder_name(dir: &str) -> &str {
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(dir)
+}
+
+/// The state of the "new project" card; what is typed stays in the window's fields.
+pub struct NewProject {
+    /// The name field still has to take the focus.
+    fresh: bool,
+    /// Why the last try to create failed.
+    error: Option<String>,
 }
 
 /// What was asked of a card.
@@ -204,13 +211,6 @@ impl App {
         ui.spacing_mut().item_spacing.y = style::HOME_GAP;
         self.header(ui);
         self.tabs(ui);
-        if self.new_form {
-            ui.scope(|ui| {
-                ui.set_max_width(style::HOME_FIELD_WIDTH);
-                ui.spacing_mut().item_spacing.y = style::PANEL_GAP;
-                self.new_project(ui);
-            });
-        }
         ui.separator();
         if self.past.shown {
             self.past_flights(ui);
@@ -238,7 +238,7 @@ impl App {
                     style::primary_button(ui, Text::NewProject.get(lang))
                 };
                 if new.clicked() {
-                    self.toggle_new_form();
+                    self.open_new_project(Some(new.id));
                 }
                 if ui.button(Text::OpenProject.get(lang)).clicked() {
                     self.pick = Some(Pick::OpenProject);
@@ -279,48 +279,108 @@ impl App {
         });
     }
 
-    pub(crate) fn toggle_new_form(&mut self) {
+    /// Opens the card; `from` gets the focus back when it closes.
+    pub(crate) fn open_new_project(&mut self, from: Option<egui::Id>) {
         self.past.add_checked = false;
-        self.new_form = !self.new_form;
         if self.fields.location.is_empty() {
             self.fields.location = project::default_location();
         }
+        self.return_focus = from;
+        self.new_form = Some(NewProject {
+            fresh: true,
+            error: None,
+        });
     }
 
-    fn new_project(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn new_project_card(&mut self, ctx: &egui::Context) {
+        let Some(mut card) = self.new_form.take() else {
+            return;
+        };
         let lang = self.settings.lang;
-        field(ui, Text::ProjectName.get(lang), &mut self.fields.name);
-        let label = Text::ProjectLocation.get(lang);
-        if path_field(ui, lang, label, &mut self.fields.location).1 {
-            self.pick = Some(Pick::Location);
-            ui.ctx().request_repaint();
-        }
         let name = project::safe_name(&self.fields.name);
         let location = typed(&self.fields.location);
         let dir: Option<PathBuf> =
             (!name.is_empty() && !location.is_empty()).then(|| Path::new(location).join(name));
-        if let Some(dir) = &dir {
-            ui.label(RichText::new(dir.display().to_string()).color(style::MUTED));
+        let margin = style::PROGRESS_CARD_MARGIN;
+        let (mut create, mut cancel) = (false, false);
+        let modal = egui::Modal::new(egui::Id::unique("new project"))
+            .backdrop_color(style::BACKDROP)
+            .frame(style::dialog_frame(style::RADIUS_CARD, margin))
+            .show(ctx, |ui| {
+                ui.set_width(style::NEW_PROJECT_WIDTH - f32::from(margin.left + margin.right));
+                ui.spacing_mut().item_spacing.y = style::PANEL_GAP;
+                ui.label(RichText::new(Text::NewProject.get(lang)).size(style::FONT_DIALOG));
+                let label = ui.label(Text::ProjectName.get(lang)).id;
+                let edit = egui::TextEdit::singleline(&mut self.fields.name)
+                    .hint_text(Text::ProjectNameHint.get(lang))
+                    .desired_width(f32::INFINITY);
+                let name = ui.add(edit).labelled_by(label);
+                if std::mem::take(&mut card.fresh) {
+                    name.request_focus();
+                }
+                let field = Text::ProjectLocation.get(lang);
+                let (place, browse) = path_field(ui, lang, field, &mut self.fields.location);
+                if browse {
+                    self.pick = Some(Pick::Location);
+                    ui.ctx().request_repaint();
+                }
+                if name.changed() || place.changed() {
+                    card.error = None;
+                }
+                // Enter on a button presses that button; in a field it creates
+                create = (name.lost_focus() || place.lost_focus())
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if let Some(dir) = &dir {
+                    let shown = text::project_folder(lang, &dir.display().to_string());
+                    ui.label(RichText::new(shown).color(style::MUTED));
+                }
+                if let Some(error) = &card.error {
+                    ui.label(RichText::new(error).color(style::ERROR));
+                }
+                if self.past.add_checked {
+                    ui.label(text::checked_flights(lang, self.past.chosen().len()));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    let ready = dir.is_some();
+                    let button = ui.add_enabled_ui(ready, |ui| {
+                        style::primary_button(ui, Text::Create.get(lang))
+                    });
+                    create |= button.inner.clicked();
+                    cancel = ui.button(Text::Discard.get(lang)).clicked();
+                });
+            });
+        cancel |= !modal.any_popup_open
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if cancel {
+            self.fields.name.clear();
+            self.fields.location.clear();
+            self.past.add_checked = false;
+            ctx.request_repaint();
+            return;
         }
-        if self.past.add_checked {
-            ui.label(text::checked_flights(lang, self.past.chosen().len()));
-        }
-        if ui
-            .add_enabled(dir.is_some(), egui::Button::new(Text::Create.get(lang)))
-            .clicked()
-            && let Some(dir) = dir
-        {
-            // taken before `show_project`, which drops the checks
-            let add = if self.past.add_checked {
-                self.past.chosen()
-            } else {
-                Vec::new()
-            };
-            self.show_project(Project::create(&dir, self.fields.name.trim()));
-            if self.project.is_some() && !add.is_empty() {
-                self.import(add);
+        if let Some(dir) = dir.filter(|_| create) {
+            match Project::create(&dir, self.fields.name.trim()) {
+                Ok(project) => {
+                    // taken before `show_project`, which drops the checks
+                    let add = if self.past.add_checked {
+                        self.past.chosen()
+                    } else {
+                        Vec::new()
+                    };
+                    self.show_project(Ok(project));
+                    if !add.is_empty() {
+                        self.import(add);
+                    }
+                    ctx.request_repaint();
+                    return;
+                }
+                Err(e) => {
+                    card.error = Some(text::file_error(lang, &e));
+                    ctx.request_repaint();
+                }
             }
         }
+        self.new_form = Some(card);
     }
 
     fn no_projects(&mut self, ui: &mut egui::Ui) {
@@ -332,8 +392,9 @@ impl App {
             style::paint_icon(ui, Icon::Folder, area, style::MUTED);
             ui.label(RichText::new(Text::NoProjects.get(lang)).size(style::FONT_DIALOG));
             ui.label(RichText::new(Text::NoProjectsHint.get(lang)).color(style::MUTED));
-            if style::primary_button(ui, Text::NewProject.get(lang)).clicked() {
-                self.toggle_new_form();
+            let new = style::primary_button(ui, Text::NewProject.get(lang));
+            if new.clicked() {
+                self.open_new_project(Some(new.id));
             }
         });
     }
@@ -378,5 +439,43 @@ impl App {
             }
             None => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_new_project_card_is_named_and_escape_drops_what_was_typed() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = App::default();
+        app.open_new_project(None);
+        app.fields.name = "a".into();
+        let frame = |app: &mut App, events| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.new_project_card(ui.ctx()));
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap().nodes
+        };
+        frame(&mut app, vec![]);
+        let nodes = frame(&mut app, vec![]);
+        let lang = Lang::default();
+        for name in [Text::Create, Text::Discard] {
+            assert!(nodes.iter().any(|(_, n)| n.label() == Some(name.get(lang))));
+        }
+        let escape = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut app, vec![escape]);
+        assert!(app.new_form.is_none() && app.fields.name.is_empty());
     }
 }

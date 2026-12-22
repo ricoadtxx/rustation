@@ -164,6 +164,19 @@ fn flight(sample: &str, stem: &str) {
     let (photos, used) = (count(&out, "photos"), count(&out, "photos_used"));
     assert!(used > 0 && used + count(&out, "photos_without_pose") <= photos);
     assert!(out.contains("camera_calibration: user"));
+    // the camera file itself gives the same bytes as the folder that holds it
+    let file = data_file_with_ext("calibration/Camera", "camera").expect("checked above");
+    let by_file = tmp.join("color_file.las");
+    let extra = [
+        "--color",
+        "--camera-calib",
+        file.to_str().expect("utf-8 path"),
+    ];
+    process(dir, &by_file, &window, &extra);
+    assert!(
+        fs::read(&by_file).expect("read") == fs::read(tmp.join("color.las")).expect("read"),
+        "the file and its folder differ"
+    );
 
     // colour changes the format only: coordinates, intensity and the rest are those without it
     let plain = records(&plain_path, PDRF6_LEN);

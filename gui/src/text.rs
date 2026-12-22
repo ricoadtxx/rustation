@@ -73,13 +73,63 @@ texts! {
     RtklibFolder => ("Folder alat RTKLIB (opsional)", "RTKLIB tools folder (optional)"),
     NewProject => ("Proyek baru", "New project"),
     ProjectName => ("Nama proyek", "Project name"),
-    ProjectLocation => ("Lokasi (jalur lengkap)", "Location (full path)"),
+    ProjectLocation => ("Lokasi", "Location"),
     Browse => ("Pilih...", "Browse..."),
     FilterRinex => ("Observasi RINEX", "RINEX observation"),
     FilterGcp => ("Berkas GCP", "GCP file"),
     FilterTiff => ("GeoTIFF", "GeoTIFF"),
     FilterYaml => ("YAML", "YAML"),
     FilterAll => ("Semua berkas", "All files"),
+    FilterProfile => ("Kalibrasi LiDAR", "LiDAR calibration"),
+    FilterCamera => ("Kalibrasi kamera", "Camera calibration"),
+    ProjectNameHint => ("mis. Survei Sungai 2026", "e.g. River survey 2026"),
+    Discard => ("Batal", "Cancel"),
+    ChooseFile => ("Pilih berkas...", "Choose file..."),
+    DefaultFile => ("Bawaan", "Default"),
+    DetailName => ("Nama", "Name"),
+    Scanner => ("Scanner", "Scanner"),
+    CalibrationDate => ("Tanggal kalibrasi", "Calibration date"),
+    SerialNumber => ("Nomor seri", "Serial number"),
+    ScannerSerial => ("Nomor seri scanner", "Scanner serial number"),
+    CameraModel => ("Model", "Model"),
+    ImageWidth => ("Lebar gambar (piksel)", "Image width (pixels)"),
+    ImageHeight => ("Tinggi gambar (piksel)", "Image height (pixels)"),
+    Intrinsics => ("Intrinsik", "Intrinsics"),
+    UsedPerBeam => ("Dipakai: parameter per beam", "Used: per-beam parameters"),
+    UsedGlobal => ("Dipakai: parameter global", "Used: global parameters"),
+    NothingChosen => (
+        "Belum ada berkas yang dipakai. Klik satu berkas di daftar.",
+        "No file is in use. Click one in the list."
+    ),
+    AutomaticPerFlight => (
+        "Otomatis: tiap penerbangan memakai berkasnya sendiri.",
+        "Automatic: every flight uses its own file."
+    ),
+    AllFlights => (
+        "Berkas ini berlaku untuk semua penerbangan proyek.",
+        "This file applies to all flights of the project."
+    ),
+    NoProjectForFile => (
+        "Buka proyek untuk memakai berkas ini dalam pemrosesan.",
+        "Open a project to use a file for processing."
+    ),
+    NoteCameraOnlyColour => (
+        "Berkas kamera hanya dipakai saat pewarnaan dari foto udara.",
+        "The camera file is used only when colouring from aerial photos."
+    ),
+    UseProjectSettings => ("Pakai pengaturan proyek", "Use the project's settings"),
+    ChangeByHand => (
+        "Ubah nilai secara manual (lanjutan)",
+        "Change values by hand (advanced)"
+    ),
+    NoteByHand => (
+        "Hanya bila nilai di berkas perlu diganti, dengan mengetik angka atau lewat berkas YAML; berlaku untuk LiDAR dan kamera sekaligus.",
+        "Only when values of the file have to be replaced, by typing numbers or with a YAML file; one choice for LiDAR and camera."
+    ),
+    NoteRtklib => (
+        "Folder program RTKLIB untuk menghitung trajektori sendiri (PPK). Boleh dikosongkan.",
+        "Folder of the RTKLIB programs for computing your own trajectory (PPK). May be left empty."
+    ),
     Projects => ("Proyek", "Projects"),
     NoProjects => ("Belum ada proyek", "No projects yet"),
     NoProjectsHint => (
@@ -96,8 +146,8 @@ texts! {
     PaintPhotos => ("Foto udara dari penerbangan", "Aerial photos of the flight"),
     PaintOrtho => ("Ortomosaik (GeoTIFF)", "Orthomosaic (GeoTIFF)"),
     NotePhotos => (
-        "Tiap penerbangan butuh foto udaranya dan satu berkas kalibrasi kamera (.camera). Bila kolom folder dikosongkan, dipakai folder EmbeddedCameraPhotos dan calibration/Camera di folder penerbangan. Foto milik satu penerbangan: bila penerbangannya lebih dari satu, isi folder yang berbeda di pengaturan pewarnaan sendiri tiap penerbangan. Fotonya harus set .jpg asli yang lengkap dari penerbangan itu, tanpa ada yang dihapus.",
-        "Each flight needs its aerial photos and one camera calibration file (.camera). Left empty, the folders EmbeddedCameraPhotos and calibration/Camera of the flight folder are used. Photos belong to one flight: with several flights, set a different folder in each flight's own colouring settings. The photos must be the complete original .jpg set of the flight, none deleted."
+        "Tiap penerbangan butuh foto udaranya dan satu berkas kalibrasi kamera (.camera). Bila dikosongkan, dipakai folder EmbeddedCameraPhotos dan berkas di calibration/Camera di folder penerbangan. Foto milik satu penerbangan: bila penerbangannya lebih dari satu, isi folder yang berbeda di pengaturan pewarnaan sendiri tiap penerbangan. Fotonya harus set .jpg asli yang lengkap dari penerbangan itu, tanpa ada yang dihapus.",
+        "Each flight needs its aerial photos and one camera calibration file (.camera). Left empty, the folder EmbeddedCameraPhotos and the file in calibration/Camera of the flight folder are used. Photos belong to one flight: with several flights, set a different folder in each flight's own colouring settings. The photos must be the complete original .jpg set of the flight, none deleted."
     ),
     NoteLatency => (
         "Selang dari tanda waktu kamera sampai foto benar-benar diambil. Kosongkan untuk 0.25 detik.",
@@ -137,66 +187,27 @@ texts! {
     ColumnProjects => ("Proyek", "Projects"),
     Yes => ("ada", "yes"),
     AddToProject => ("Tambah ke proyek", "Add to project"),
-    ViewFolder => ("Folder kalibrasi yang dilihat", "Calibration folder to view"),
-    ViewProjectFolder => ("Kembali ke folder proyek", "Back to the project's folder"),
-    NoteView => (
-        "Hanya untuk dilihat: nilai dibaca dari berkas, tidak disimpan dan tidak diubah.",
-        "For viewing only: the values are read from the files, not stored and not changed."
-    ),
     NoteViewOverride => (
         "Penimpaan kalibrasi sedang aktif: pemrosesan memakai nilai yang ditimpa, bukan hanya isi berkas ini.",
         "A calibration override is active: processing uses the overridden values, not this file alone."
     ),
-    NoViewFolder => (
-        "Belum ada folder. Pilih folder untuk melihat isinya.",
-        "No folder yet. Browse to a folder to view it."
-    ),
     ReadingCalibration => ("Membaca kalibrasi...", "Reading the calibration..."),
     NoProfile => (
-        "Tidak ada berkas .profile di folder ini.",
-        "There is no .profile file in this folder."
+        "Belum ada berkas .profile. Pilih berkasnya.",
+        "There is no .profile file yet. Choose one."
     ),
     NoCamera => (
-        "Tidak ada berkas .camera di folder ini.",
-        "There is no .camera file in this folder."
-    ),
-    AmbiguousProfile => (
-        "Ambigu: ada lebih dari satu .profile, pemrosesan akan menolak folder ini.",
-        "Ambiguous: there is more than one .profile, processing refuses this folder."
-    ),
-    AmbiguousCamera => (
-        "Ambigu: ada lebih dari satu .camera, pemrosesan akan menolak folder ini.",
-        "Ambiguous: there is more than one .camera, processing refuses this folder."
+        "Belum ada berkas .camera. Pilih berkasnya.",
+        "There is no .camera file yet. Choose one."
     ),
     ManyCameras => (
         "Berkas ini memuat bukan tepat satu kamera: pemrosesan akan menolaknya.",
         "This file does not hold exactly one camera: processing refuses it."
     ),
-    SeveralProfiles => (
-        "Ada beberapa berkas .profile di folder ini.",
-        "There are several .profile files in this folder."
-    ),
-    SeveralCameras => (
-        "Ada beberapa berkas .camera di folder ini.",
-        "There are several .camera files in this folder."
-    ),
-    CameraNotUsed => (
-        "Kalibrasi kamera tidak dipakai oleh pengaturan saat ini (sumber warna bukan foto udara).",
-        "The current settings do not use the camera calibration (the colour source is not aerial photos)."
-    ),
-    Reload => ("Muat ulang", "Reload"),
     ReadStopped => (
-        "Pembacaan berhenti sebelum selesai. Coba muat ulang.",
-        "Reading stopped before it finished. Try reloading."
+        "Pembacaan berhenti sebelum selesai. Buka lagi Pengaturan.",
+        "Reading stopped before it finished. Open the settings again."
     ),
-    UsedByPipeline => ("dipakai pemrosesan", "used by processing"),
-    SetGlobal => (
-        "Set yang dipakai: global (satu pemasangan untuk semua beam)",
-        "Set in use: global (one mounting for all beams)"
-    ),
-    SetPerBeam => ("Set yang dipakai: per beam", "Set in use: per beam"),
-    GlobalMounting => ("Pemasangan global", "Global mounting"),
-    PerBeamMounting => ("Pemasangan per beam", "Per-beam mounting"),
     Beam => ("Beam", "Beam"),
     Boresight => ("Boresight roll, pitch, heading (derajat)", "Boresight roll, pitch, heading (degrees)"),
     LeverArm => ("Lever arm x, y, z (m)", "Lever arm x, y, z (m)"),
@@ -206,12 +217,6 @@ texts! {
     XMetres => ("X (m)", "X (m)"),
     YMetres => ("Y (m)", "Y (m)"),
     ZMetres => ("Z (m)", "Z (m)"),
-    ImageSize => ("Ukuran citra (piksel)", "Image size (pixels)"),
-    FocalLength => ("Panjang fokus f", "Focal length f"),
-    PrincipalPoint => ("Titik utama px, py", "Principal point px, py"),
-    SkewAffinity => ("Skew s, afinitas a", "Skew s, affinity a"),
-    Radial => ("Distorsi radial k1, k2, k3", "Radial distortion k1, k2, k3"),
-    Tangential => ("Distorsi tangensial t1, t2", "Tangential distortion t1, t2"),
     TimeOffset => (
         "Time offset (seperti di berkas, tidak dipakai pemrosesan)",
         "Time offset (as in the file, not used by processing)"
@@ -277,7 +282,6 @@ texts! {
     ),
     Failure => ("Pemrosesan gagal. Rincian:", "Processing failed. Details:"),
     Trajectory => ("Trajektori", "Trajectory"),
-    Calibration => ("Kalibrasi", "Calibration"),
     Strips => ("Strip adjustment", "Strip adjustment"),
     PagePayload => ("Sumber trajektori", "Trajectory source"),
     PageBase => ("Base station", "Base station"),
@@ -327,17 +331,9 @@ texts! {
         "SNR mask membuang sinyal satelit yang lemah, misalnya akibat pepohonan.",
         "The SNR mask drops weak satellite signals, for example under trees."
     ),
-    NoteCalib => (
-        "Bawaan memakai berkas kalibrasi di folder penerbangan. Folder sendiri harus berisi satu berkas .profile LiDAR.",
-        "By default the calibration files of the flight folder are used. Your own folder must hold one LiDAR .profile file."
-    ),
     OverrideNone => ("Tanpa penimpaan", "No overrides"),
     OverrideFile => ("Berkas penimpaan YAML", "Override YAML file"),
-    OverrideTyped => ("Ketik nilai (halaman LiDAR dan Kamera)", "Typed values (LiDAR and Camera pages)"),
-    NoteTypedOff => (
-        "Untuk mengisi nilai di sini, pilih \"Ketik nilai\" di halaman Kalibrasi.",
-        "To type values here, choose \"Typed values\" on the Calibration page."
-    ),
+    OverrideTyped => ("Ketik nilai", "Typed values"),
     NoteLidar => (
         "Boresight adalah sudut pemasangan sensor; lever arm adalah jarak sensor dari acuan IMU. Nilai LiDAR yang diketik berlaku sebagai satu pemasangan untuk semua beam. Isi keenam angka atau kosongkan semua.",
         "Boresight is the mounting angle of the sensor; the lever arm is its offset from the IMU reference. Typed LiDAR values are one mounting for all beams. Fill all six numbers or none."
@@ -1109,8 +1105,30 @@ pub fn remove_data_folder(lang: Lang, path: &str) -> String {
 pub fn calibration_of(lang: Lang, flight: &str) -> String {
     format!(
         "{} {flight}",
-        lang.pick("Folder untuk penerbangan", "Folder for flight")
+        lang.pick("Berkas bawaan dari penerbangan", "Default files of flight")
     )
+}
+
+pub fn project_folder(lang: Lang, path: &str) -> String {
+    format!("{}: {path}", lang.pick("Folder proyek", "Project folder"))
+}
+
+pub fn own_calibration_in_use(lang: Lang, flight: &str) -> String {
+    match lang {
+        Lang::Id => format!("Penerbangan {flight} memakai kalibrasi sendiri"),
+        Lang::En => format!("Flight {flight} uses its own calibration"),
+    }
+}
+
+pub fn own_colour_in_use(lang: Lang, flight: &str) -> String {
+    match lang {
+        Lang::Id => format!(
+            "Penerbangan {flight} memakai pengaturan pewarnaan sendiri: berkas kameranya diatur di Pewarnaan"
+        ),
+        Lang::En => format!(
+            "Flight {flight} uses its own colouring settings: its camera file is set under Colouring"
+        ),
+    }
 }
 
 pub fn camera_number(lang: Lang, i: usize) -> String {
@@ -1186,16 +1204,6 @@ pub fn own_trajectory(lang: Lang, name: &str) -> String {
     )
 }
 
-pub fn own_calibration(lang: Lang, name: &str) -> String {
-    format!(
-        "{} {name}",
-        lang.pick(
-            "Pengaturan kalibrasi sendiri untuk",
-            "Own calibration settings for"
-        )
-    )
-}
-
 pub fn own_colour(lang: Lang, name: &str) -> String {
     format!(
         "{} {name}",
@@ -1261,8 +1269,8 @@ pub fn field_label(lang: Lang, field: Field) -> &'static str {
         SbetFile => ("Berkas SBET (jalur lengkap)", "SBET file (full path)"),
         Datum => ("Datum koordinat base", "Datum of the base position"),
         CalibFolder => (
-            "Folder kalibrasi LiDAR sendiri (jalur lengkap, opsional)",
-            "Own LiDAR calibration folder (full path, optional)",
+            "Berkas kalibrasi LiDAR (jalur lengkap, opsional)",
+            "LiDAR calibration file (full path, optional)",
         ),
         Override => ("Penimpaan nilai kalibrasi", "Calibration overrides"),
         OverrideFile => (
@@ -1317,8 +1325,8 @@ pub fn field_label(lang: Lang, field: Field) -> &'static str {
             "Aerial photo folder (full path, optional)",
         ),
         CameraFolder => (
-            "Folder kalibrasi kamera (jalur lengkap, opsional)",
-            "Camera calibration folder (full path, optional)",
+            "Berkas kalibrasi kamera (jalur lengkap, opsional)",
+            "Camera calibration file (full path, optional)",
         ),
         PhotoLatency => (
             "Latensi foto (detik, opsional)",
@@ -1415,8 +1423,8 @@ pub fn problem(lang: Lang, problem: Problem) -> String {
             "this flight has no EmbeddedCameraPhotos folder with .jpg files; switch on this flight's own colouring settings and set its photo folder there",
         ),
         Problem::NoCameraCalib => (
-            "penerbangan ini tidak punya folder calibration/Camera berisi satu berkas .camera; isi folder kalibrasi kamera di Pewarnaan",
-            "this flight has no calibration/Camera folder with one .camera file; set a camera calibration folder under Colouring",
+            "penerbangan ini tidak punya folder calibration/Camera berisi satu berkas .camera; pilih berkasnya di Pengaturan > Kamera",
+            "this flight has no calibration/Camera folder with one .camera file; choose the file under Settings > Camera",
         ),
         Problem::SbetUnreadable => (
             "tidak bisa dibaca sebagai SBET",
@@ -1684,7 +1692,9 @@ mod tests {
                 remove_flight(lang, "p"),
                 confirm_remove(lang, "p"),
                 own_trajectory(lang, "p"),
-                own_calibration(lang, "p"),
+                own_calibration_in_use(lang, "p"),
+                own_colour_in_use(lang, "p"),
+                project_folder(lang, "p"),
                 own_colour(lang, "p"),
                 problem(lang, Problem::NotTiff),
                 problem(lang, Problem::NotOneCamera),

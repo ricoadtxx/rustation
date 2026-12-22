@@ -312,6 +312,18 @@ pub fn check_path(f: Field, path: &str) -> Option<Problem> {
         f,
         Field::CalibFolder | Field::PhotoFolder | Field::CameraFolder
     ) {
+        // a calibration may also be the file itself
+        let extension = match f {
+            Field::CalibFolder => Some("profile"),
+            Field::CameraFolder => Some("camera"),
+            _ => None,
+        };
+        let named = path
+            .extension()
+            .is_some_and(|e| extension.is_some_and(|x| e.eq_ignore_ascii_case(x)));
+        if named && !path.is_dir() {
+            return (!path.is_file()).then_some(Problem::NotFile);
+        }
         if !path.is_dir() {
             return Some(Problem::NotFolder);
         }
@@ -681,6 +693,27 @@ mod tests {
         assert_eq!(get(&v, Adjust), "yes");
         set_adjust(&mut v, false);
         assert_eq!(v, values(&[(Gcp, "g")]));
+    }
+
+    #[test]
+    fn a_calibration_is_a_folder_or_the_file_itself() {
+        let dir = std::env::temp_dir().join(format!("rustation-calib-path-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (field, name) in [(CalibFolder, "a.Profile"), (CameraFolder, "a.CAMERA")] {
+            let file = dir.join(name);
+            let text = file.to_str().unwrap();
+            assert_eq!(check_path(field, text), Some(Problem::NotFile));
+            std::fs::write(&file, "").unwrap();
+            assert_eq!(check_path(field, text), None);
+            assert_eq!(check_path(field, dir.to_str().unwrap()), None);
+        }
+        // a file of the other kind is not taken
+        let other = dir.join("a.CAMERA");
+        assert_eq!(
+            check_path(CalibFolder, other.to_str().unwrap()),
+            Some(Problem::NotFolder)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -1,11 +1,12 @@
 //! Native file and folder dialogs (ADR-015). Drawing only stores a [`Pick`]; `logic` opens the
 //! dialog, so no layout is ever blocked. A cancelled dialog changes nothing.
 
+use crate::view::calibration::{calibration_field, default_calibration};
 use crate::{App, typed};
 use eframe::egui::{self, Role, WidgetInfo};
 use rfd::FileDialog;
-use rustation_gui::calib_view::Kind;
-use rustation_gui::options::{Field, Group, Values};
+use rustation_gui::calib_view::{Kind, to_store};
+use rustation_gui::options::{self, Field, Group, Values};
 use rustation_gui::project::{Project, default_location};
 use rustation_gui::strip_report;
 use rustation_gui::style;
@@ -24,8 +25,8 @@ pub enum Pick {
     DataFolder,
     /// Where exported clouds go.
     ExportTarget,
-    /// A calibration folder to look at; stored nowhere.
-    ViewCalibration(Kind),
+    /// A calibration file chosen in the settings.
+    Calibration(Kind),
     /// Where to copy the report page of a flight's result.
     SaveReport(usize),
     /// A path option of the project, or of one flight's own settings.
@@ -96,6 +97,8 @@ fn filter(lang: Lang, field: Field) -> Option<(&'static str, Vec<String>)> {
         Field::SbetFile => (Text::FilterSbet, list(&["sbet", "out"])),
         Field::OrthoFile => (Text::FilterTiff, list(&["tif", "tiff"])),
         Field::OverrideFile => (Text::FilterYaml, list(&["yaml", "yml"])),
+        Field::CalibFolder => (Text::FilterProfile, list(&["profile"])),
+        Field::CameraFolder => (Text::FilterCamera, list(&["camera"])),
         _ => return None,
     };
     let upper: Vec<String> = extensions.iter().map(|e| e.to_uppercase()).collect();
@@ -162,19 +165,7 @@ impl App {
                     }
                 }
             }
-            Pick::ViewCalibration(kind) => {
-                if let Some(dialog_state) = &mut self.dialog {
-                    let page = dialog_state.view(kind);
-                    let current = page
-                        .browsed
-                        .as_deref()
-                        .and_then(Path::to_str)
-                        .unwrap_or_default();
-                    if let Some(dir) = dialog(frame, current).pick_folder() {
-                        page.browsed = Some(dir);
-                    }
-                }
-            }
+            Pick::Calibration(kind) => self.pick_calibration(frame, kind),
             Pick::Option(field, scope) => self.pick_option(frame, field, scope),
             Pick::SaveReport(i) => self.save_report(frame, i),
         }
@@ -222,8 +213,68 @@ impl App {
         }
     }
 
-    fn pick_option(&mut self, frame: &eframe::Frame, field: Field, scope: Option<usize>) {
+    fn file(&self, frame: &eframe::Frame, field: Field, current: &str) -> Option<PathBuf> {
         let lang = self.settings.lang;
+        match filter(lang, field) {
+            // macOS merges all filters into one list, where "*" matches nothing
+            Some(_) if cfg!(target_os = "macos") => dialog(frame, current).pick_file(),
+            Some((name, extensions)) => {
+                let mut dialog = dialog(frame, current).add_filter(name, &extensions);
+                // the pipeline takes a calibration file only by its extension
+                if !matches!(field, Field::CalibFolder | Field::CameraFolder) {
+                    dialog = dialog.add_filter(Text::FilterAll.get(lang), &["*"]);
+                }
+                dialog.pick_file()
+            }
+            None => dialog(frame, current).pick_folder(),
+        }
+    }
+
+    /// The picked file joins the list and, with a project, is the chosen one.
+    fn pick_calibration(&mut self, frame: &eframe::Frame, kind: Kind) {
+        let field = calibration_field(kind);
+        let flight = self.project.as_ref().and_then(|p| {
+            let i = self.selected.unwrap_or(0);
+            p.flights
+                .get(i)
+                .map(|f| default_calibration(&f.folder, kind))
+        });
+        let current = self
+            .project
+            .as_ref()
+            .map(|p| options::get(&p.options, field).to_owned())
+            .filter(|s| !s.is_empty())
+            .or_else(|| flight.as_ref()?.to_str().map(str::to_owned))
+            .unwrap_or_default();
+        let Some(picked) = self.file(frame, field, &current) else {
+            return;
+        };
+        let Some(text) = self.as_text(picked.clone()) else {
+            return;
+        };
+        let Some(state) = &mut self.dialog else {
+            return;
+        };
+        let page = state.view(kind);
+        // the flight's only own file stores nothing, as when its row is clicked
+        let files = page.listed();
+        let row = files.iter().position(|f| f.path == picked);
+        let automatic = row.is_some_and(|i| to_store(files, i).is_none());
+        if !page.extra.contains(&picked) {
+            page.extra.push(picked);
+            page.looked = None;
+        }
+        if let Some(project) = &mut self.project {
+            if automatic {
+                project.options.remove(&field);
+            } else {
+                project.options.insert(field, text);
+            }
+            self.stale = true;
+        }
+    }
+
+    fn pick_option(&mut self, frame: &eframe::Frame, field: Field, scope: Option<usize>) {
         let Some(project) = &mut self.project else {
             return;
         };
@@ -231,15 +282,7 @@ impl App {
             return;
         };
         let current = values.get(&field).cloned().unwrap_or_default();
-        let picked = match filter(lang, field) {
-            // macOS merges all filters into one list, where "*" matches nothing
-            Some(_) if cfg!(target_os = "macos") => dialog(frame, &current).pick_file(),
-            Some((name, extensions)) => dialog(frame, &current)
-                .add_filter(name, &extensions)
-                .add_filter(Text::FilterAll.get(lang), &["*"])
-                .pick_file(),
-            None => dialog(frame, &current).pick_folder(),
-        };
+        let picked = self.file(frame, field, &current);
         let Some(picked) = picked.and_then(|p| self.as_text(p)) else {
             return;
         };

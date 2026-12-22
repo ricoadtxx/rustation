@@ -154,8 +154,11 @@ pub const PAST_LIST_MIN_HEIGHT: f32 = 200.0;
 pub const MENU_LABEL_CHARS: usize = 60;
 /// The per-beam table of a LiDAR calibration.
 pub const BEAM_TABLE_HEIGHT: f32 = 260.0;
-/// Widest text field of the home screen.
-pub const HOME_FIELD_WIDTH: f32 = 420.0;
+pub const NEW_PROJECT_WIDTH: f32 = 520.0;
+/// The list of calibration files in the settings, and its share of a narrow dialog.
+pub const FILE_PANEL_WIDTH: f32 = 330.0;
+pub const FILE_PANEL_SHARE: f32 = 0.45;
+pub const FILE_LIST_HEIGHT: f32 = 300.0;
 /// Least room between a dialog or the progress card and the window edge.
 pub const DIALOG_GAP: f32 = 20.0;
 /// Space inside the dialog navigation and footer.
