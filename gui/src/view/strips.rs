@@ -99,7 +99,7 @@ impl App {
     pub(crate) fn strips(&mut self, ctx: &egui::Context, mut dialog: Dialog) {
         let lang = self.settings.lang;
         let room = ctx.content_rect().size() - egui::Vec2::splat(2.0 * style::DIALOG_GAP);
-        let size = dialog.kind.size().min(room);
+        let size = dialog.kind.size(room);
         let result = dialog.kind == Kind::StripResult;
         let mut action = None;
         let modal = egui::Modal::new(egui::Id::unique("dialog"))

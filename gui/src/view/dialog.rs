@@ -82,13 +82,19 @@ impl Kind {
         }
     }
 
-    pub fn size(self) -> egui::Vec2 {
-        match self {
+    /// The size in a window that leaves `room`.
+    pub fn size(self, room: egui::Vec2) -> egui::Vec2 {
+        let size = match self {
             Self::Trajectory => style::WIZARD_SIZE,
             Self::Strips => style::STRIP_SIZE,
             Self::StripResult => style::RESULT_SIZE,
-            Self::Colour | Self::Export | Self::Settings => style::SETTINGS_SIZE,
-        }
+            Self::Colour | Self::Export => style::SETTINGS_SIZE,
+            // the calibration tables use what a large window has
+            Self::Settings => {
+                (room * style::SETTINGS_SHARE).clamp(style::SETTINGS_SIZE, style::SETTINGS_MAX_SIZE)
+            }
+        };
+        size.min(room)
     }
 }
 
@@ -193,7 +199,7 @@ impl App {
         let pages = dialog.kind.pages();
         dialog.page = dialog.page.min(pages.len() - 1);
         let room = ctx.content_rect().size() - egui::Vec2::splat(2.0 * style::DIALOG_GAP);
-        let size = dialog.kind.size().min(room);
+        let size = dialog.kind.size(room);
         let mut close = false;
         let modal = egui::Modal::new(egui::Id::unique("dialog"))
             .backdrop_color(style::BACKDROP)
@@ -255,13 +261,18 @@ impl App {
                 }
 
                 let mut ui_body = part(ui, "body", body - style::DIALOG_MARGIN);
-                egui::ScrollArea::vertical()
-                    .id_salt((dialog.kind.title().get(Lang::En), dialog.page))
-                    .auto_shrink(false)
-                    .show(&mut ui_body, |ui| {
-                        self.notice(ui);
-                        self.page(ui, pages[dialog.page], &mut dialog);
-                    });
+                // these two fill the dialog and scroll their own columns
+                if matches!(pages[dialog.page], Page::Lidar | Page::Camera) {
+                    self.page(&mut ui_body, pages[dialog.page], &mut dialog);
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt((dialog.kind.title().get(Lang::En), dialog.page))
+                        .auto_shrink(false)
+                        .show(&mut ui_body, |ui| {
+                            self.notice(ui);
+                            self.page(ui, pages[dialog.page], &mut dialog);
+                        });
+                }
 
                 let mut ui_footer = part(ui, "footer", footer - style::DIALOG_BAR_MARGIN);
                 ui_footer.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -539,5 +550,13 @@ mod tests {
         assert_eq!(project.options.len(), 1);
         assert!(project.flights[0].calib.is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_settings_follow_the_window() {
+        let size = |w, h| Kind::Settings.size(egui::vec2(w, h));
+        assert_eq!(size(860.0, 630.0), egui::vec2(860.0, 630.0));
+        assert_eq!(size(1360.0, 780.0), egui::vec2(1156.0, 663.0));
+        assert_eq!(size(3000.0, 2000.0), style::SETTINGS_MAX_SIZE);
     }
 }

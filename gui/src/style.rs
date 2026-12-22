@@ -120,6 +120,9 @@ pub const DIALOG_MARGIN: Margin = Margin::symmetric(36, 28);
 pub const DIALOG_NAV_WIDTH: f32 = 230.0;
 pub const WIZARD_SIZE: Vec2 = vec2(1000.0, 620.0);
 pub const SETTINGS_SIZE: Vec2 = vec2(1080.0, 640.0);
+/// The settings grow with the window: this share of it, up to a size still read at a glance.
+pub const SETTINGS_SHARE: f32 = 0.85;
+pub const SETTINGS_MAX_SIZE: Vec2 = vec2(1500.0, 960.0);
 pub const CARD_MARGIN: Margin = Margin::symmetric(14, 12);
 pub const CARD_GAP: f32 = 8.0;
 pub const PROGRESS_CARD_WIDTH: f32 = 420.0;
@@ -152,13 +155,12 @@ pub const PAST_NAME_SHARE: f32 = 0.6;
 pub const PAST_LIST_MIN_HEIGHT: f32 = 200.0;
 /// Characters of a label of the "add to project" menu.
 pub const MENU_LABEL_CHARS: usize = 60;
-/// The per-beam table of a LiDAR calibration.
-pub const BEAM_TABLE_HEIGHT: f32 = 260.0;
 pub const NEW_PROJECT_WIDTH: f32 = 520.0;
 /// The list of calibration files in the settings, and its share of a narrow dialog.
 pub const FILE_PANEL_WIDTH: f32 = 330.0;
-pub const FILE_PANEL_SHARE: f32 = 0.45;
-pub const FILE_LIST_HEIGHT: f32 = 300.0;
+pub const FILE_PANEL_SHARE: f32 = 0.35;
+/// Between the columns of the table of beams.
+pub const TABLE_GAP: f32 = 4.0;
 /// Least room between a dialog or the progress card and the window edge.
 pub const DIALOG_GAP: f32 = 20.0;
 /// Space inside the dialog navigation and footer.
