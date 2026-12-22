@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use rustation_camera::{
-    CameraModel, CameraMount, Colorizer, DEFAULT_PHOTO_LATENCY_S, PrincipalPoint,
+    CameraModel, CameraMount, Colorizer, DEFAULT_PHOTO_LATENCY_S, Orthomosaic, PrincipalPoint,
     QUBE640_BORESIGHT, QUBE640_CAMERA_AXIS_MAP, photo_times, sort_photos,
 };
 use rustation_geo::tolerance::{GCP_RADIUS_M, STRIP_CELL_M};
@@ -20,7 +20,7 @@ use rustation_geo::{
     read_gcp, survey_lines, trajectory_from_sbg,
 };
 use rustation_ins::read_sbet;
-use rustation_lasio::{Options, Point, Writer};
+use rustation_lasio::{Options, Point, SCALE_M, Writer};
 use rustation_parse::calib::{CameraCalibration, LidarCalibration};
 use rustation_parse::hesai::{DEFAULT_MIN_RANGE_M, HesaiReader};
 use rustation_parse::summary::sbg_event_times;
@@ -49,6 +49,16 @@ const COLOR_BATCH: usize = 1 << 18;
 
 type Photos = Colorizer<Box<dyn Fn(usize) -> std::io::Result<Vec<u8>> + Sync>>;
 
+/// Where the colour of the written points comes from.
+enum ColorSource {
+    Photos(Box<Photos>),
+    Ortho {
+        map: Orthomosaic,
+        colored: u64,
+        uncolored: u64,
+    },
+}
+
 struct Args<'a> {
     flight: &'a Path,
     out: &'a Path,
@@ -67,6 +77,7 @@ struct Args<'a> {
     photos: Option<&'a Path>,
     camera_calib: Option<&'a Path>,
     photo_latency_s: Option<f64>,
+    ortho: Option<&'a Path>,
     progress: bool,
 }
 
@@ -110,6 +121,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     let mut apply = None;
     let (mut color, mut progress) = (false, false);
     let (mut photos, mut camera_calib, mut latency) = (None, None, None);
+    let mut ortho = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if !a.starts_with('-') {
@@ -161,6 +173,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
             "--trajectory" => trajectory.replace(Path::new(v)).is_some(),
             "--gcp" => gcp.replace(Path::new(v)).is_some(),
             "--apply-adjust" => apply.replace(Path::new(v)).is_some(),
+            "--ortho" => ortho.replace(Path::new(v)).is_some(),
             "--photos" => photos.replace(Path::new(v)).is_some(),
             "--camera-calib" => camera_calib.replace(Path::new(v)).is_some(),
             "--photo-latency" => {
@@ -180,6 +193,9 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     }
     if adjust && apply.is_some() {
         return Err(usage("--adjust and --apply-adjust cannot be combined"));
+    }
+    if color && ortho.is_some() {
+        return Err(usage("--ortho and --color cannot be combined"));
     }
     if !color && (photos.is_some() || camera_calib.is_some() || latency.is_some()) {
         return Err(usage(
@@ -221,6 +237,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         photos,
         camera_calib,
         photo_latency_s: latency,
+        ortho,
         progress,
     })
 }
@@ -305,7 +322,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let g = Georeferencer::new(&traj, &lidar, QUBE640_AXIS_MAP)
         .ok_or_else(|| fail("calibration lacks a channel"))?;
 
-    let mut colorizer = a.color.then(|| colorizer(&a, &sbg, &traj)).transpose()?;
+    let photos = a.color.then(|| colorizer(&a, &sbg, &traj)).transpose()?;
     let (t0, t1) = traj.span();
     let mid = traj
         .pose(GpsTime::from_ns(t0.as_ns() + (t1.as_ns() - t0.as_ns()) / 2))
@@ -322,6 +339,22 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         ],
         utm.wkt(),
     );
+
+    // Read whole and checked before the long work and before any output.
+    let mut color = match a.ortho {
+        Some(p) => {
+            // Reports a missing file the way the other inputs do.
+            open(p, "orthomosaic")?;
+            let map =
+                Orthomosaic::open(p, utm.epsg()).map_err(|e| fail(format!("orthomosaic: {e}")))?;
+            Some(ColorSource::Ortho {
+                map,
+                colored: 0,
+                uncolored: 0,
+            })
+        }
+        None => photos.map(|p| ColorSource::Photos(Box::new(p))),
+    };
 
     // Window in GPST ns; unset ends are open. f64 -> i64 `as` saturates.
     let at = |s: f64| t0.as_ns().saturating_add((s * NS_PER_S) as i64);
@@ -349,7 +382,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         ties: ties.then(|| TieCollector::new(gcps.as_deref().unwrap_or(&[]))),
         writer: None,
         write,
-        colorizer: None,
+        color: None,
         pending: Default::default(),
     };
     // Pass 1 of the adjustment: no LAS, "before" report and the ties.
@@ -377,7 +410,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         _ => {}
     }
     let mut sinks = new_sinks(true, false);
-    sinks.colorizer = colorizer.take();
+    sinks.color = color.take();
     let scanned = scan_pass(
         &scan,
         &g,
@@ -385,22 +418,26 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         &mut sinks,
         progress.as_mut().map(|p| (p, passes - 1)),
     );
-    if scanned.is_err() && sinks.writer.take().is_some() {
-        // Half a cloud would look like a valid file. The error of the pass is the one to report.
+    let writer = sinks.writer.take();
+    let created = writer.is_some();
+    // The writer is closed when this returns, on success and on error.
+    let cloud = scanned.and_then(|n| {
+        let written = writer
+            .ok_or_else(|| fail("no return lies inside the trajectory and the time window"))?
+            .finish()
+            .map_err(|e| fail(e.to_string()))?;
+        if written.points != n.points_written {
+            return Err(fail("point count differs from the writer's count"));
+        }
+        Ok(n)
+    });
+    if cloud.is_err() && created {
+        // Half a cloud would look like a valid file. The first error is the one to report.
         let _ = std::fs::remove_file(a.out);
     }
-    let n = scanned?;
-    let colors = sinks.colorizer.as_ref().map(Colorizer::counts);
+    let n = cloud?;
     let gcp = sinks.gcp.take().map(GcpTally::finish);
     let strip = sinks.strip.take().map(StripTally::finish);
-    let written = sinks
-        .writer
-        .ok_or_else(|| fail("no return lies inside the trajectory and the time window"))?
-        .finish()
-        .map_err(|e| fail(e.to_string()))?;
-    if written.points != n.points_written {
-        return Err(fail("point count differs from the writer's count"));
-    }
 
     let adjust = match (&adjustment, &saved) {
         (Some(_), _) => "solved",
@@ -426,7 +463,16 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     } else {
         "flight"
     };
-    if let Some(c) = colors {
+    if let Some(ColorSource::Ortho {
+        colored, uncolored, ..
+    }) = &sinks.color
+    {
+        out.push_str(&format!(
+            "color_source: orthomosaic\npoints_colored: {colored}\npoints_uncolored: {uncolored}\n"
+        ));
+    }
+    if let Some(ColorSource::Photos(c)) = &sinks.color {
+        let c = c.counts();
         out.push_str(&format!(
             "photos: {}\nphotos_without_pose: {}\nphotos_used: {}\nphoto_latency_s: {}\npoints_colored: {}\npoints_uncolored: {}\ncamera_calibration: {camera_calibration}\n",
             c.photos,
@@ -462,7 +508,14 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
                 ("trajectory", trajectory),
                 ("calibration", calibration),
                 ("overrides", overrides),
-                ("color", if a.color { "photos" } else { "none" }),
+                (
+                    "color",
+                    match (a.color, a.ortho) {
+                        (true, _) => "photos",
+                        (false, Some(_)) => "orthomosaic",
+                        (false, None) => "none",
+                    },
+                ),
             ];
             if a.color {
                 run.push(("camera calibration", camera_calibration));
@@ -609,7 +662,7 @@ struct Sinks {
     /// Create and fill the LAS/LAZ.
     write: bool,
     /// Colours the written points; the file is then PDRF 7.
-    colorizer: Option<Photos>,
+    color: Option<ColorSource>,
     /// Points (and their ECEF positions) waiting for a colour.
     pending: (Vec<Point>, Vec<Vec3<Ecef>>),
 }
@@ -710,7 +763,7 @@ fn scan_pass(
                     Writer::create(
                         a.out,
                         Options {
-                            color: k.colorizer.is_some(),
+                            color: k.color.is_some(),
                             offset_m: c.offset_m,
                             wkt: c.wkt.to_string(),
                             creation_date: creation_date(&p.utc)?,
@@ -719,7 +772,7 @@ fn scan_pass(
                     .map_err(|e| fail(e.to_string()))?,
                 ),
             };
-            let point = Point {
+            let mut point = Point {
                 x: u.easting_m,
                 y: u.northing_m,
                 z: u.h_m,
@@ -731,23 +784,43 @@ fn scan_pass(
                 point_source_id: line_id,
                 rgb: None,
             };
-            match &mut k.colorizer {
+            match &mut k.color {
                 // The point before the strip height correction: consistent with the photo poses.
-                Some(c) => {
+                Some(ColorSource::Photos(c)) => {
                     k.pending.0.push(point);
                     k.pending.1.push(ecef);
                     if k.pending.0.len() >= COLOR_BATCH {
                         write_colored(w, c, &mut k.pending)?;
                     }
                 }
+                Some(ColorSource::Ortho {
+                    map,
+                    colored,
+                    uncolored,
+                }) => {
+                    // Looked up at the position the file will hold (rounded to the LAS scale).
+                    let stored = |v: f64, o: f64| o + ((v - o) / SCALE_M).round() * SCALE_M;
+                    let rgb = map.sample(
+                        stored(point.x, c.offset_m[0]),
+                        stored(point.y, c.offset_m[1]),
+                    );
+                    *(if rgb.is_some() { colored } else { uncolored }) += 1;
+                    point.rgb = Some(las_rgb(rgb));
+                    w.write(&point).map_err(|e| fail(e.to_string()))?;
+                }
                 None => w.write(&point).map_err(|e| fail(e.to_string()))?,
             }
         }
     }
-    if let (Some(w), Some(c)) = (&mut k.writer, &mut k.colorizer) {
+    if let (Some(w), Some(ColorSource::Photos(c))) = (&mut k.writer, &mut k.color) {
         write_colored(w, c, &mut k.pending)?;
     }
     Ok(n)
+}
+
+/// 8-bit colour as stored in LAS; black without one.
+fn las_rgb(rgb: Option<[u8; 3]>) -> [u16; 3] {
+    rgb.map_or([0; 3], |v| v.map(|v| u16::from(v) * COLOR_SCALE))
 }
 
 /// Colour the waiting points (black where no photo covers them) and write them in order.
@@ -759,7 +832,7 @@ fn write_colored(
     let colors = c.colors(ecef).map_err(|e| fail(e.to_string()))?;
     ecef.clear();
     for (mut p, rgb) in points.drain(..).zip(colors) {
-        p.rgb = Some(rgb.map_or([0; 3], |v| v.map(|v| u16::from(v) * COLOR_SCALE)));
+        p.rgb = Some(las_rgb(rgb));
         w.write(&p).map_err(|e| fail(e.to_string()))?;
     }
     Ok(())

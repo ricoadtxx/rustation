@@ -159,8 +159,11 @@ impl Writer {
             path: path.clone(),
             source,
         })?;
-        let inner =
-            las::Writer::new(BufWriter::new(file), header).map_err(|e| backend(&path, e))?;
+        let inner = las::Writer::new(BufWriter::new(file), header).map_err(|e| {
+            // `File::create` made or emptied the file. A failed removal does not replace `e`.
+            let _ = std::fs::remove_file(&path);
+            backend(&path, e)
+        })?;
         Ok(Self {
             inner: Some(inner),
             path,

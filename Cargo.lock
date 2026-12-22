@@ -2834,6 +2834,7 @@ dependencies = [
  "rustation-parse",
  "rustation-testdata",
  "rustation-time",
+ "tiff",
  "zune-core",
  "zune-jpeg",
 ]
@@ -2850,6 +2851,7 @@ dependencies = [
  "rustation-parse",
  "rustation-testdata",
  "rustation-time",
+ "tiff",
 ]
 
 [[package]]
