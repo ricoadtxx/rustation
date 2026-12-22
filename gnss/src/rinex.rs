@@ -1,4 +1,4 @@
-//! Minimal RINEX 3 observation reader: epoch span and SNR presence. Nothing else is read.
+//! Minimal RINEX 3 observation reader: epoch span, SNR presence and L1 SNR below a mask.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -130,6 +130,74 @@ pub fn has_snr(path: &Path) -> Result<bool, GnssError> {
     }
 }
 
+/// Satellite observations of a RINEX 3 file with an L1 SNR, one per satellite and epoch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SnrCount {
+    /// Those with an SNR below the mask.
+    pub below: usize,
+    /// All of them.
+    pub total: usize,
+}
+
+/// Counts the GPS, GLONASS and Galileo observations (the systems of `PpkConfig`) whose L1 SNR is
+/// below `mask_dbhz`: the first `S1x` type of each system. A blank or zero SNR is not counted.
+pub fn l1_snr_below(path: &Path, mask_dbhz: f64) -> Result<SnrCount, GnssError> {
+    let mut r = BufReader::new(File::open(path).map_err(io_err(path))?);
+    let mut line = Vec::new();
+    let mut in_header = true;
+    // (system, types seen, index of its S1x)
+    let mut systems: Vec<(u8, usize, Option<usize>)> = Vec::new();
+    let mut n = SnrCount::default();
+    loop {
+        line.clear();
+        if r.read_until(b'\n', &mut line).map_err(io_err(path))? == 0 {
+            break;
+        }
+        if in_header {
+            in_header = !contains(&line, b"END OF HEADER");
+            if contains(&line, b"SYS / # / OBS TYPES") {
+                // a blank system continues the one of the line before
+                if let Some(&s) = line.first().filter(|&&s| s != b' ') {
+                    systems.push((s, 0, None));
+                }
+                let types = String::from_utf8_lossy(line.get(6..60).unwrap_or_default());
+                if let Some((_, seen, s1)) = systems.last_mut() {
+                    for t in types.split_whitespace() {
+                        if s1.is_none() && t.starts_with("S1") {
+                            *s1 = Some(*seen);
+                        }
+                        *seen += 1;
+                    }
+                }
+            }
+            continue;
+        }
+        let Some(&s) = line.first().filter(|s| b"GRE".contains(s)) else {
+            continue;
+        };
+        let snr = systems
+            .iter()
+            .find(|(system, ..)| *system == s)
+            .and_then(|&(_, _, s1)| s1)
+            // satellite A3, then F14.3 and two flags per observation; the line may end early
+            .and_then(|i| line.get(3 + 16 * i..))
+            .and_then(|f| std::str::from_utf8(f.get(..14).unwrap_or(f)).ok())
+            .and_then(|f| f.trim().parse::<f64>().ok())
+            .filter(|&v| v > 0.0);
+        if let Some(v) = snr {
+            n.total += 1;
+            n.below += usize::from(v < mask_dbhz);
+        }
+    }
+    if in_header {
+        return Err(GnssError::Rinex {
+            path: path.to_path_buf(),
+            reason: "no END OF HEADER",
+        });
+    }
+    Ok(n)
+}
+
 /// `ANTENNA: DELTA H/E/N` of the header as `[east, north, height]` metres (the ENU order of
 /// `PpkConfig::base_antenna_enu_m`); `None` when the line is absent. The file lists H, E, N.
 pub fn antenna_delta(path: &Path) -> Result<Option<[f64; 3]>, GnssError> {
@@ -213,6 +281,41 @@ mod tests {
         );
         assert!(!has_snr(&q).unwrap());
         assert!(obs_span(&write("empty", "")).is_err());
+    }
+
+    #[test]
+    fn l1_snr_below_a_mask() {
+        let types = |s: char, n: usize, t: &str| {
+            let n = if n == 0 { String::new() } else { n.to_string() };
+            format!("{:<60}SYS / # / OBS TYPES\n", format!("{s}  {n:>3} {t}"))
+        };
+        // 14 GPS types with S1C on the continuation line, Galileo with S1X second, BeiDou unused
+        let head = types(
+            'G',
+            14,
+            "C1C L1C D1C C2X L2X D2X S2X C5Q L5Q D5Q S5Q C1W L1W",
+        ) + &types(' ', 0, "S1C")
+            + &types('E', 2, "C1X S1X")
+            + &types('C', 2, "C2I S1P")
+            + &format!("{:<60}END OF HEADER\n", "");
+        let sat = |s: &str, at: usize, snr: &str| {
+            let blank = " ".repeat(16);
+            format!("{s}{}{snr:>14}\n", blank.repeat(at))
+        };
+        let body = [
+            "> 2026 12 19 02 37 26.3930000  0  5\n".to_owned(),
+            sat("G01", 13, "34.999"),
+            sat("G02", 13, "35.000"),
+            sat("G03", 13, ""),
+            "G04  20000000.000\n".to_owned(),
+            sat("E05", 1, "20.000"),
+            sat("C06", 1, "20.000"),
+        ]
+        .concat();
+        let p = write("snrmask", &(head + &body));
+        let n = l1_snr_below(&p, 35.0).unwrap();
+        assert_eq!((n.below, n.total), (2, 3));
+        assert!(l1_snr_below(&write("snrmask-empty", ""), 35.0).is_err());
     }
 
     #[test]

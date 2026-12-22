@@ -131,6 +131,7 @@ Angka di **Hasil** (nama angka berbahasa Inggris):
 | Angka | Arti |
 |---|---|
 | `points_written`, `crs` | jumlah titik dan kode EPSG |
+| `rover_l1_obs_masked_pct` | bagian pengamatan satelit rover yang dibuang SNR mask |
 | `ppk_fix_pct` | persentase epoch GNSS dengan solusi fix; nilai rendah berarti trajektori lemah |
 | `sep_h_rms_m`, `sep_v_rms_m` | selisih solusi maju dan solusi terhaluskan; makin kecil makin baik |
 | `sigma_h_mean_m`, `sigma_v_mean_m` | perkiraan ketidakpastian posisi menurut filter, bukan akurasi terukur |
