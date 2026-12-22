@@ -288,7 +288,11 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     // The corrections hold only on the inputs they were solved with.
     let mut inputs = format!("{trajectory} {calibration} {overrides}");
     if let Some(m) = &manual {
-        inputs.push_str(&format!(" manual-lines {}", m.len()));
+        inputs.push_str(&format!(
+            " manual-lines {} {:016x}",
+            m.len(),
+            lines_file::digest(m)
+        ));
     }
     // Saved corrections are read first: a bad file fails before the long work.
     let saved = a

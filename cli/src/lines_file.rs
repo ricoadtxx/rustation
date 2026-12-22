@@ -95,6 +95,18 @@ pub fn parse(text: &str) -> Result<Vec<(usize, SurveyLine)>, LinesError> {
     Ok(lines)
 }
 
+/// FNV-1a over all times: tells other lines apart in a saved adjustment. Fixed here because the
+/// standard hashers may change between Rust releases.
+pub fn digest(lines: &[(usize, SurveyLine)]) -> u64 {
+    lines
+        .iter()
+        .flat_map(|(_, l)| [l.t0, l.t1])
+        .flat_map(|t| t.as_ns().to_le_bytes())
+        .fold(0xcbf2_9ce4_8422_2325, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +126,14 @@ mod tests {
                 (4, 1_450_000_002_000_000_000, 1_450_000_003_000_000_001),
             ]
         );
+    }
+
+    #[test]
+    fn digest_follows_the_times_and_nothing_else() {
+        let of = |text| digest(&parse(text).expect("parse"));
+        assert_eq!(of("1 2\n3 4"), of("# note\n1.0 2\n\n3 4.000"));
+        assert_ne!(of("1 2\n3 4"), of("1 2\n3 4.000000001"));
+        assert_eq!(digest(&[]), 0xcbf2_9ce4_8422_2325);
     }
 
     #[test]
