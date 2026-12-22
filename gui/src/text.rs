@@ -169,6 +169,23 @@ texts! {
         "Berkas ini memuat bukan tepat satu kamera: pemrosesan akan menolaknya.",
         "This file does not hold exactly one camera: processing refuses it."
     ),
+    SeveralProfiles => (
+        "Ada beberapa berkas .profile di folder ini.",
+        "There are several .profile files in this folder."
+    ),
+    SeveralCameras => (
+        "Ada beberapa berkas .camera di folder ini.",
+        "There are several .camera files in this folder."
+    ),
+    CameraNotUsed => (
+        "Kalibrasi kamera tidak dipakai oleh pengaturan saat ini (sumber warna bukan foto udara).",
+        "The current settings do not use the camera calibration (the colour source is not aerial photos)."
+    ),
+    Reload => ("Muat ulang", "Reload"),
+    ReadStopped => (
+        "Pembacaan berhenti sebelum selesai. Coba muat ulang.",
+        "Reading stopped before it finished. Try reloading."
+    ),
     UsedByPipeline => ("dipakai pemrosesan", "used by processing"),
     SetGlobal => (
         "Set yang dipakai: global (satu pemasangan untuk semua beam)",

@@ -10,6 +10,16 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::SystemTime;
 
+/// Runs the wake-up when a worker ends, also by panic. Make it a local of the worker before the
+/// sender, so the channel is closed when the UI looks.
+pub(crate) struct WakeOnDrop(pub Wake);
+
+impl Drop for WakeOnDrop {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
 /// What is wrong, if anything, with each path that was looked at.
 pub type Files = BTreeMap<(Field, String), Option<Problem>>;
 

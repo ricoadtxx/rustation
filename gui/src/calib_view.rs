@@ -5,11 +5,12 @@
 
 use crate::job::Wake;
 use crate::options::{self, Field};
+use crate::probe::WakeOnDrop;
 use crate::project::Project;
 use rustation_parse::calib::{CameraCalibration, LidarCalibration};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 /// `parse` refuses calibration input above this; one byte more shows that a file is larger.
 const MAX_BYTES: u64 = 1 << 20;
@@ -114,34 +115,78 @@ pub fn read(kind: Kind, folder: &Path) -> Result<Vec<File>, String> {
         .collect())
 }
 
-/// The folder the pipeline would take the calibration of `kind` from, and the name of the flight
-/// it is that for. Without a flight it is the project's settings, where an empty field stands for
-/// each flight's own folder: the first one is shown.
+/// The folder of the calibration that the settings of a project point to.
+pub struct InEffect<'a> {
+    pub folder: PathBuf,
+    /// The flight it is the folder for; `None` for a folder typed for the whole project.
+    pub flight: Option<&'a str>,
+    /// `false` for the camera when photos are not the colour source.
+    pub used: bool,
+}
+
+/// The folder the pipeline would take the calibration of `kind` from. Without a flight it is the
+/// project's settings, where an empty field stands for each flight's own folder: the first one is
+/// shown.
 pub fn project_folder(
     project: &Project,
     flight: Option<usize>,
     kind: Kind,
-) -> Option<(PathBuf, Option<&str>)> {
+) -> Option<InEffect<'_>> {
     let flight = flight.filter(|&i| i < project.flights.len());
-    let values = flight.map_or_else(
+    let mut values = flight.map_or_else(
         || options::canonical(&project.options),
         |i| project.effective(i),
     );
+    let used = kind == Kind::Lidar || options::get(&values, Field::ColorSource) == "photos";
+    if !used {
+        // the typed camera folder is dropped with the source: take it from what was typed
+        let own = flight.and_then(|i| project.flights[i].color.as_ref());
+        let mut raw = own
+            .filter(|o| o.on)
+            .map_or(&project.options, |o| &o.values)
+            .clone();
+        raw.insert(Field::ColorSource, "photos".into());
+        values = options::canonical(&raw);
+    }
     let (field, default) = match kind {
         Kind::Lidar => (Field::CalibFolder, "LiDAR"),
         Kind::Camera => (Field::CameraFolder, "Camera"),
     };
     let typed = options::get(&values, field);
     if !typed.is_empty() {
-        let path = PathBuf::from(typed);
-        let name = flight.map(|i| project.flights[i].name.as_str());
-        return path.is_absolute().then_some((path, name));
+        let folder = PathBuf::from(typed);
+        let flight = flight.map(|i| project.flights[i].name.as_str());
+        return folder.is_absolute().then_some(InEffect {
+            folder,
+            flight,
+            used,
+        });
     }
     let of = project.flights.get(flight.unwrap_or(0))?;
-    Some((
-        of.folder.join("calibration").join(default),
-        Some(of.name.as_str()),
-    ))
+    Some(InEffect {
+        folder: of.folder.join("calibration").join(default),
+        flight: Some(of.name.as_str()),
+        used,
+    })
+}
+
+/// The shown form of a folder path: in its last three parts, one with a run of 5 or more digits
+/// (a serial) is masked like a file name.
+pub fn mask_path(path: &str) -> String {
+    let parts: Vec<&str> = path.split_inclusive(['/', '\\']).collect();
+    let kept = parts.len().saturating_sub(3);
+    let serial = |p: &str| p.split(|c: char| !c.is_numeric()).any(|run| run.len() >= 5);
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if i >= kept && serial(p) {
+                mask(p)
+            } else {
+                (*p).to_owned()
+            }
+        })
+        .collect()
 }
 
 /// What one page shows.
@@ -153,10 +198,31 @@ pub struct Page {
     pub selected: usize,
     asked: Option<PathBuf>,
     reading: Option<Receiver<Result<Vec<File>, String>>>,
-    found: Option<Result<Vec<File>, String>>,
+    found: Option<Listing>,
 }
 
+/// The files of a folder, or why it cannot be listed; `None` if the reading thread died.
+pub type Listing = Result<Vec<File>, Option<String>>;
+
 impl Page {
+    /// Reads the folder again the next time it is asked for.
+    pub fn reload(&mut self) {
+        self.asked = None;
+    }
+
+    fn receive(&mut self) {
+        let Some(reading) = &self.reading else {
+            return;
+        };
+        let found = match reading.try_recv() {
+            Ok(read) => read.map_err(Some),
+            Err(TryRecvError::Disconnected) => Err(None),
+            Err(TryRecvError::Empty) => return,
+        };
+        self.reading = None;
+        self.found = Some(found);
+    }
+
     /// The files of `folder` and which of them is shown, `None` while they are being read.
     /// Another folder than last time starts a read and shows its first file; this itself never
     /// touches the file system.
@@ -165,24 +231,22 @@ impl Page {
         kind: Kind,
         folder: &Path,
         wake: impl FnOnce() -> Wake,
-    ) -> Option<(&Result<Vec<File>, String>, &mut usize)> {
+    ) -> Option<(&Listing, &mut usize)> {
         if self.asked.as_deref() != Some(folder) {
             let (send, receive) = channel();
             let (path, wake) = (folder.to_owned(), wake());
             std::thread::spawn(move || {
+                let _wake = WakeOnDrop(wake);
+                let send = send;
                 // the receiver is gone when another folder was asked for
                 let _ = send.send(read(kind, &path));
-                wake();
             });
             self.asked = Some(folder.to_owned());
             self.reading = Some(receive);
             self.found = None;
             self.selected = 0;
         }
-        if let Some(found) = self.reading.as_ref().and_then(|r| r.try_recv().ok()) {
-            self.reading = None;
-            self.found = Some(found);
-        }
+        self.receive();
         self.found.as_ref().map(|f| (f, &mut self.selected))
     }
 }
@@ -222,6 +286,12 @@ mod tests {
         assert_eq!(mask("a1_22_333.camera"), "a1_22_*33.camera");
         assert_eq!(mask("SN0007"), "SN**07");
         assert_eq!(mask("é.profile"), "é.profile");
+        assert_eq!(
+            mask_path(r"D:\2026\unit 123456\calibration\LiDAR"),
+            r"D:\2026\unit ****56\calibration\LiDAR"
+        );
+        assert_eq!(mask_path("/a/block 2026/cal"), "/a/block 2026/cal");
+        assert_eq!(mask_path("/u123456/a/b/c"), "/u123456/a/b/c");
     }
 
     #[test]
@@ -264,6 +334,16 @@ mod tests {
         assert_eq!(wait(&mut page, &dir), 1);
         std::fs::create_dir_all(dir.join("empty")).unwrap();
         assert_eq!(wait(&mut page, &dir.join("empty")), 0);
+        std::fs::write(dir.join("empty").join("b.profile"), profile()).unwrap();
+        assert_eq!(wait(&mut page, &dir.join("empty")), 0);
+        page.reload();
+        assert_eq!(wait(&mut page, &dir.join("empty")), 1);
+        // a reader that died leaves an error, not an endless wait
+        let (send, receive) = channel::<Result<Vec<File>, String>>();
+        page.reading = Some(receive);
+        drop(send);
+        page.receive();
+        assert!(matches!(page.found, Some(Err(None))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -277,7 +357,7 @@ mod tests {
             p.add_flight(&root.join(name)).unwrap();
         }
         let of = |p: &Project, flight, kind| {
-            project_folder(p, flight, kind).map(|(f, n)| (f, n.map(str::to_owned)))
+            project_folder(p, flight, kind).map(|e| (e.folder, e.flight.map(str::to_owned)))
         };
         let default =
             |n: &str, k: &str| Some((root.join(n).join("calibration").join(k), Some(n.to_owned())));
@@ -291,6 +371,15 @@ mod tests {
             values: Default::default(),
         });
         assert_eq!(of(&p, Some(1), Kind::Lidar), default("b", "LiDAR"));
+        // the camera folder typed for photos is still shown when they are not the source
+        let used = |p: &Project| project_folder(p, None, Kind::Camera).map(|e| e.used);
+        let cam = root.join("cam").display().to_string();
+        p.options.insert(Field::CameraFolder, cam);
+        assert_eq!(used(&p), Some(false));
+        assert_eq!(of(&p, None, Kind::Camera), Some((root.join("cam"), None)));
+        p.options.insert(Field::ColorSource, "photos".into());
+        assert_eq!(used(&p), Some(true));
+        assert_eq!(of(&p, None, Kind::Camera), Some((root.join("cam"), None)));
         std::fs::remove_dir_all(root).unwrap();
     }
 

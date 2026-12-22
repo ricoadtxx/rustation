@@ -1,14 +1,15 @@
 //! Past flights: finds flight folders below the data folders, on a thread of its own.
 
 use crate::job::Wake;
+use crate::probe::WakeOnDrop;
 use crate::project::{check_flight, path_key};
 use rustation_parse::sbg::{FrameReader, Message, decode};
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 /// Folders examined below a data folder; the data folder itself is level 0.
 pub const MAX_DEPTH: usize = 3;
@@ -32,6 +33,8 @@ pub struct Stamp {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub folder: PathBuf,
+    /// [`path_key`] of `folder`, to look it up in [`membership`].
+    pub key: PathBuf,
     pub name: String,
     pub date: Option<Stamp>,
     /// Size of the `.sbg`, `.hesai` and `.ys`.
@@ -69,6 +72,7 @@ fn extension(path: &Path) -> String {
 fn entry(folder: &Path) -> Entry {
     let mut found = Entry {
         folder: folder.to_owned(),
+        key: path_key(folder),
         name: folder
             .file_name()
             .unwrap_or(folder.as_os_str())
@@ -175,13 +179,14 @@ impl Scan {
         let stop = cancel.clone();
         let (send, news) = channel();
         std::thread::spawn(move || {
+            let wake = WakeOnDrop(wake);
+            let send = send;
             let capped = walk(&roots, MAX_VISITED, &stop, &mut |e| {
                 // the receiver is gone when the scan was dropped
                 let _ = send.send(News::Flight(e));
-                wake();
+                (wake.0)();
             });
             let _ = send.send(News::Done { capped });
-            wake();
         });
         Self {
             news,
@@ -194,13 +199,19 @@ impl Scan {
 
     /// Takes what has arrived; never waits.
     pub fn poll(&mut self) {
-        while let Ok(news) = self.news.try_recv() {
-            match news {
-                News::Flight(e) => insert(&mut self.flights, e),
-                News::Done { capped } => {
+        loop {
+            match self.news.try_recv() {
+                Ok(News::Flight(e)) => insert(&mut self.flights, e),
+                Ok(News::Done { capped }) => {
                     self.running = false;
                     self.capped = capped;
                 }
+                // also a thread that died without saying it was done
+                Err(TryRecvError::Disconnected) => {
+                    self.running = false;
+                    break;
+                }
+                Err(TryRecvError::Empty) => break,
             }
         }
     }
@@ -223,20 +234,34 @@ fn insert(list: &mut Vec<Entry>, e: Entry) {
     list.insert(at, e);
 }
 
-/// The names of the projects, given as (name, flight folders), that hold `folder`.
-pub fn projects_of<'a>(
-    folder: &Path,
+/// The names of the projects, given as (name, flight folders), by the [`path_key`] of each
+/// folder they hold.
+pub fn membership<'a>(
     projects: impl Iterator<Item = (&'a str, &'a [PathBuf])>,
-) -> Vec<&'a str> {
-    let key = path_key(folder);
-    projects
-        .filter(|(_, folders)| folders.iter().any(|f| path_key(f) == key))
-        .map(|(name, _)| name)
-        .collect()
+) -> BTreeMap<PathBuf, Vec<String>> {
+    let mut map: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+    for (name, folders) in projects {
+        for folder in folders {
+            map.entry(path_key(folder))
+                .or_default()
+                .push(name.to_owned());
+        }
+    }
+    map
+}
+
+/// The entry of a project in the "add to project" menu: the folder tells equal names apart.
+pub fn target_label<'a>(name: &str, dir: &str, mut names: impl Iterator<Item = &'a str>) -> String {
+    let same = |n: &str| n == name;
+    if names.by_ref().filter(|n| same(n)).count() > 1 {
+        format!("{name} ({dir})")
+    } else {
+        name.to_owned()
+    }
 }
 
 /// Whether the row of `e` passes the search: name, path or project, ignoring case.
-pub fn matches(e: &Entry, projects: &[&str], search: &str) -> bool {
+pub fn matches(e: &Entry, projects: &[String], search: &str) -> bool {
     let search = search.trim().to_lowercase();
     let has = |s: &str| s.to_lowercase().contains(&search);
     has(&e.name) || has(&e.folder.to_string_lossy()) || projects.iter().any(|p| has(p))
@@ -300,6 +325,23 @@ mod tests {
         );
         assert_eq!(sbg_date(&utc(0, 2000)[..]), None);
         assert_eq!(sbg_date(&b"not sbg"[..]), None);
+    }
+
+    #[test]
+    fn a_scan_whose_thread_died_stops_running() {
+        let (send, news) = channel();
+        let mut scan = Scan {
+            news,
+            cancel: Arc::default(),
+            flights: Vec::new(),
+            running: true,
+            capped: false,
+        };
+        scan.poll();
+        assert!(scan.running);
+        drop(send);
+        scan.poll();
+        assert!(!scan.running);
     }
 
     #[test]
@@ -377,18 +419,23 @@ mod tests {
 
         let in_a = [new.folder.clone()];
         // a trailing separator is the same folder
-        let in_b = [old.folder.join("")];
-        let projects = [("Block A", &in_a[..]), ("Block B", &in_b[..])];
-        assert_eq!(projects_of(&new.folder, projects.into_iter()), ["Block A"]);
-        assert!(projects_of(&none.folder, projects.into_iter()).is_empty());
+        let in_b = [old.folder.join(""), new.folder.clone()];
+        let map = membership([("Block A", &in_a[..]), ("Block B", &in_b[..])].into_iter());
+        assert_eq!(map[&new.key], ["Block A", "Block B"]);
+        assert_eq!(map[&old.key], ["Block B"]);
+        assert!(!map.contains_key(&none.key));
         if cfg!(windows) {
             let upper = PathBuf::from(new.folder.to_string_lossy().to_uppercase());
-            assert_eq!(projects_of(&upper, projects.into_iter()), ["Block A"]);
+            assert_eq!(path_key(&upper), new.key);
         }
+        let in_one = ["Block A".to_owned()];
         assert!(matches(new, &[], " NEW "));
-        assert!(matches(new, &["Block A"], "block a"));
+        assert!(matches(new, &in_one, "block a"));
         assert!(matches(new, &[], "flights-scan"));
-        assert!(!matches(new, &["Block A"], "old"));
+        assert!(!matches(new, &in_one, "old"));
+        let names = || ["A", "B", "A"].into_iter();
+        assert_eq!(target_label("A", "D:/x", names()), "A (D:/x)");
+        assert_eq!(target_label("B", "D:/y", names()), "B");
 
         let checked = BTreeSet::from([none.folder.clone(), new.folder.clone()]);
         assert_eq!(
