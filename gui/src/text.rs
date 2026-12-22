@@ -76,7 +76,27 @@ texts! {
     Recent => ("Proyek terakhir", "Recent projects"),
     NoRecent => ("Belum ada proyek.", "No projects yet."),
     Home => ("Beranda", "Home"),
-    Colour => ("Pewarnaan (menyusul)", "Colouring (comes later)"),
+    Colour => ("Pewarnaan", "Colouring"),
+    PageColour => ("Sumber warna", "Colour source"),
+    PaintNone => ("Tanpa warna", "No colour"),
+    PaintPhotos => ("Foto udara dari penerbangan", "Aerial photos of the flight"),
+    PaintOrtho => ("Ortomosaik (GeoTIFF)", "Orthomosaic (GeoTIFF)"),
+    NotePhotos => (
+        "Tiap penerbangan butuh foto udaranya dan satu berkas kalibrasi kamera (.camera). Bila kolom folder dikosongkan, dipakai folder EmbeddedCameraPhotos dan calibration/Camera di folder penerbangan.",
+        "Each flight needs its aerial photos and one camera calibration file (.camera). Left empty, the folders EmbeddedCameraPhotos and calibration/Camera of the flight folder are used."
+    ),
+    NoteLatency => (
+        "Selang dari tanda waktu kamera sampai foto benar-benar diambil. Kosongkan untuk 0.25 detik.",
+        "Delay from the camera time mark to the moment the photo is taken. Leave empty for 0.25 seconds."
+    ),
+    NoteOrtho => (
+        "Berkas harus GeoTIFF RGB (8 atau 16 bit) di zona UTM WGS84 yang sama dengan keluaran, dan mencakup seluruh area survei.",
+        "The file must be an RGB GeoTIFF (8 or 16 bit) in the same UTM zone (WGS84) as the output, and must cover the whole survey area."
+    ),
+    NoteColourCost => (
+        "Pemrosesan berwarna jelas lebih lama; dengan foto udara butuh sekitar 2 GB memori. Halangan belum ditangani: atap dan tajuk pohon bisa mewarnai tanah di bawahnya.",
+        "Coloured processing takes clearly longer; with aerial photos it needs about 2 GB of memory. There is no occlusion handling yet: roofs and tree crowns can colour the ground below them."
+    ),
     SearchProjects => ("Cari proyek", "Search projects"),
     NoMatch => ("Tidak ada proyek yang cocok.", "No project matches."),
     ReadingProject => ("Membaca proyek...", "Reading the project..."),
@@ -206,8 +226,8 @@ texts! {
         "Boresight is the mounting angle of the sensor; the lever arm is its offset from the IMU reference. Typed LiDAR values are one mounting for all beams. Fill all six numbers or none."
     ),
     NoteCamera => (
-        "Belum dipakai: nilai kamera disimpan di proyek, tetapi belum memengaruhi hasil (pewarnaan menyusul). Kosongkan yang tidak diubah.",
-        "Not used yet: camera values are saved in the project but do not affect any result (colouring comes later). Leave empty what you do not change."
+        "Dipakai hanya bila sumber warna adalah foto udara (lihat Pewarnaan). Kosongkan yang tidak diubah. Nilai time-offset di berkas kamera tidak dipakai: waktu foto diatur dengan latensi foto di Pewarnaan.",
+        "Used only when the colour comes from the aerial photos (see Colouring). Leave empty what you do not change. The time-offset of the camera file is not used: set the photo time with the photo latency under Colouring."
     ),
     AdjustOn => ("Jalankan strip adjustment", "Run the strip adjustment"),
     NoteAdjust => (
@@ -386,6 +406,16 @@ pub fn own_calibration(lang: Lang, name: &str) -> String {
     )
 }
 
+pub fn own_colour(lang: Lang, name: &str) -> String {
+    format!(
+        "{} {name}",
+        lang.pick(
+            "Pengaturan pewarnaan sendiri untuk",
+            "Own colouring settings for"
+        )
+    )
+}
+
 pub fn read_as(lang: Lang, degrees: f64) -> String {
     format!("{}: {degrees:.7}°", lang.pick("Dibaca sebagai", "Read as"))
 }
@@ -491,6 +521,23 @@ pub fn field_label(lang: Lang, field: Field) -> &'static str {
             "Batas sudut pindai (derajat, opsional)",
             "Scan angle limit (degrees, optional)",
         ),
+        ColorSource => ("Sumber warna point cloud", "Source of the point colour"),
+        PhotoFolder => (
+            "Folder foto udara (jalur lengkap, opsional)",
+            "Aerial photo folder (full path, optional)",
+        ),
+        CameraFolder => (
+            "Folder kalibrasi kamera (jalur lengkap, opsional)",
+            "Camera calibration folder (full path, optional)",
+        ),
+        PhotoLatency => (
+            "Latensi foto (detik, opsional)",
+            "Photo latency (seconds, optional)",
+        ),
+        OrthoFile => (
+            "Berkas ortomosaik GeoTIFF (jalur lengkap)",
+            "Orthomosaic GeoTIFF file (full path)",
+        ),
     };
     match lang {
         Lang::Id => id,
@@ -551,6 +598,22 @@ pub fn problem(lang: Lang, problem: Problem) -> String {
         Problem::NotFullPath => ("bukan jalur lengkap", "is not a full path"),
         Problem::NotFile => ("berkas tidak ditemukan", "file not found"),
         Problem::NotFolder => ("folder tidak ditemukan", "folder not found"),
+        Problem::NotTiff => (
+            "harus berkas .tif atau .tiff",
+            "must be a .tif or .tiff file",
+        ),
+        Problem::NotOneCamera => (
+            "folder harus berisi tepat satu berkas .camera",
+            "the folder must hold exactly one .camera file",
+        ),
+        Problem::NoPhotos => (
+            "penerbangan ini tidak punya folder EmbeddedCameraPhotos; isi folder foto di Pewarnaan",
+            "this flight has no EmbeddedCameraPhotos folder; set a photo folder under Colouring",
+        ),
+        Problem::NoCameraCalib => (
+            "penerbangan ini tidak punya folder calibration/Camera berisi satu berkas .camera; isi folder kalibrasi kamera di Pewarnaan",
+            "this flight has no calibration/Camera folder with one .camera file; set a camera calibration folder under Colouring",
+        ),
     };
     lang.pick(text.0, text.1).to_owned()
 }
@@ -678,6 +741,11 @@ mod tests {
                 confirm_remove(lang, "p"),
                 own_trajectory(lang, "p"),
                 own_calibration(lang, "p"),
+                own_colour(lang, "p"),
+                problem(lang, Problem::NotTiff),
+                problem(lang, Problem::NotOneCamera),
+                problem(lang, Problem::NoPhotos),
+                problem(lang, Problem::NoCameraCalib),
                 read_as(lang, 1.5),
                 result_kept(lang, "p"),
                 not_deleted(lang, "p"),

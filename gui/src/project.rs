@@ -9,7 +9,7 @@ use yaml_rust2::yaml::Hash;
 pub const FILE_NAME: &str = "rustation-project.yaml";
 /// Prefix of an output that is still being written.
 pub const UNFINISHED: &str = "_unfinished_";
-/// 2 added the processing options; 1 (without them) is still read.
+/// 2 added the processing options, colour included; 1 (without them) is still read.
 const VERSION: i64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +141,8 @@ pub struct Flight {
     pub trajectory: Option<Own>,
     /// Calibration settings of this flight instead of the project's.
     pub calib: Option<Own>,
+    /// Colour settings of this flight instead of the project's.
+    pub color: Option<Own>,
     /// The options the last finished result was made with.
     pub used: Values,
     /// The output folder that holds that result, which the project's may no longer be.
@@ -330,7 +332,7 @@ impl Project {
                 };
                 Ok(values(key)?.map(|values| Own { on, values }))
             };
-            let (trajectory, calib) = (own("trajectory")?, own("calib")?);
+            let (trajectory, calib, color) = (own("trajectory")?, own("calib")?, own("color")?);
             let used = values("used")?.unwrap_or_default();
             let made_in = text(f, "made_in").map(PathBuf::from);
             if made_in.as_ref().is_some_and(|d| !d.is_absolute()) {
@@ -339,6 +341,7 @@ impl Project {
             flights.push(Flight {
                 trajectory,
                 calib,
+                color,
                 used,
                 made_in,
                 name,
@@ -393,7 +396,11 @@ impl Project {
             yaml::put(&mut h, "state", yaml::string(f.state.code()));
             yaml::put(&mut h, "report", list(&f.report));
             yaml::put(&mut h, "error", list(&f.error));
-            for (key, v) in [("trajectory", &f.trajectory), ("calib", &f.calib)] {
+            for (key, v) in [
+                ("trajectory", &f.trajectory),
+                ("calib", &f.calib),
+                ("color", &f.color),
+            ] {
                 if let Some(own) = v {
                     yaml::put(&mut h, key, values_yaml(&own.values));
                     if !own.on {
@@ -435,6 +442,7 @@ impl Project {
         for (group, own) in [
             (Group::Trajectory, &f.trajectory),
             (Group::Calibration, &f.calib),
+            (Group::Color, &f.color),
         ] {
             if let Some(own) = own.as_ref().filter(|o| o.on) {
                 all.retain(|k, _| k.group() != group);
@@ -491,6 +499,7 @@ impl Project {
             error: Vec::new(),
             trajectory: None,
             calib: None,
+            color: None,
             used: Values::new(),
             made_in: None,
             issues: check_flight(folder),
@@ -586,6 +595,40 @@ pub(crate) mod tests {
             std::fs::write(root.join(FILE_NAME), changed).unwrap();
             assert!(Project::open(&root).is_err(), "{bad}");
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn colour_settings_are_stored_per_project_and_flight() {
+        let root = temp("colour");
+        let mut p = Project::create(&root, "p").unwrap();
+        for name in ["a", "b"] {
+            p.add_flight(&flight(&root, name)).unwrap();
+        }
+        // a project from before the colour settings keeps its results current
+        p.flights[0].state = State::Done;
+        p.save().unwrap();
+        assert!(!Project::open(&root).unwrap().outdated(0));
+
+        p.options.insert(Field::ColorSource, "ortho".into());
+        p.options.insert(Field::OrthoFile, "C:/Peta é/o.tif".into());
+        assert!(p.outdated(0));
+        p.flights[0].used = p.effective(0);
+        p.flights[1].color = Some(Own {
+            on: true,
+            values: Values::from([(Field::ColorSource, "photos".into())]),
+        });
+        assert_eq!(
+            p.effective(1),
+            Values::from([(Field::ColorSource, "photos".into())])
+        );
+        p.save().unwrap();
+        let q = Project::open(&root).unwrap();
+        assert_eq!((&q.options, &q.flights), (&p.options, &p.flights));
+        p.flights[1].color.as_mut().unwrap().on = false;
+        assert_eq!(p.effective(1), p.effective(0));
+        p.save().unwrap();
+        assert_eq!(Project::open(&root).unwrap().flights, p.flights);
         std::fs::remove_dir_all(root).unwrap();
     }
 

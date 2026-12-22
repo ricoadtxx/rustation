@@ -294,13 +294,14 @@ impl App {
         let mut incomplete = Vec::new();
         for i in wanted {
             let values = project.effective(i);
-            let Some(files) = probe::problems(&values, &self.files) else {
+            let flight = &project.flights[i];
+            let Some(files) = probe::flight_problems(&values, &flight.folder, &self.files) else {
                 // changed since the look: look again first
                 self.pending = Some(again);
                 self.stale = true;
                 return;
             };
-            let name = &project.flights[i].name;
+            let name = &flight.name;
             let problems = options::check(&values).into_iter().chain(files);
             incomplete.extend(
                 problems.map(|(f, p)| format!("{name}: {}", text::field_problem(lang, f, p))),

@@ -1,7 +1,7 @@
 # SPEC: rustation-gui
 
 ## Tujuan
-Aplikasi desktop `rustation-gui` (egui/eframe, ADR-005). Langkah 7a: pengaturan, beranda proyek, impor banyak penerbangan, pemrosesan berurutan yang bisa dilanjutkan, overlay progres, dan tampilan hasil. Langkah 7b: wizard trajektori, pengaturan kalibrasi, GCP, strip adjustment, dan batas sudut pindai. Penampil point cloud 3D (7c). Desain visual (`docs/design/gui.md`) dipasang: rel ikon, beranda, ruang kerja dengan penampil, dialog, dan kartu progres. Timeline jalur di bawah penampil membagi penerbangan menjadi jalur, belokan, dan transit, dan bisa menampilkan satu segmen saja. Pewarnaan (7d) belum ada.
+Aplikasi desktop `rustation-gui` (egui/eframe, ADR-005). Langkah 7a: pengaturan, beranda proyek, impor banyak penerbangan, pemrosesan berurutan yang bisa dilanjutkan, overlay progres, dan tampilan hasil. Langkah 7b: wizard trajektori, pengaturan kalibrasi, GCP, strip adjustment, dan batas sudut pindai. Penampil point cloud 3D (7c). Desain visual (`docs/design/gui.md`) dipasang: rel ikon, beranda, ruang kerja dengan penampil, dialog, dan kartu progres. Timeline jalur di bawah penampil membagi penerbangan menjadi jalur, belokan, dan transit, dan bisa menampilkan satu segmen saja. Dialog pewarnaan (7d) memilih sumber warna: tanpa warna, foto udara, atau ortomosaik.
 
 ## API publik
 Biner `rustation-gui` (tanpa argumen; build release memakai subsistem `windows`). Ia membutuhkan biner `rustation` di folder yang sama. Jendela mulai 1400 x 850, paling kecil 900 x 700.
@@ -13,18 +13,18 @@ Modul yang bergantung pada egui:
 Pustaka (tidak bergantung pada egui):
 - `text`: `Lang { Id, En }` (bawaan `Id`), `Text` dengan `get(lang)`, dan fungsi bertipe untuk teks bernilai (ADR-013). Tidak ada string UI di luar modul ini.
 - `settings`: `Settings { lang, rtklib, recent }` dengan `default_path`, `load`, `save`, `remember`.
-- `options`: `Field`, `Group`, `Values`, `relevant`, `canonical`, `check` (`Problem`, tanpa sistem berkas), `paths`, `check_path`, `parse_coordinate`, `override_yaml`, `sbet_args`, `process_args`.
-- `probe`: `spawn` (thread yang memeriksa jalur dan folder `_unfinished_`), `Found`, `Files`, `problems`; `recent` (satu thread per proyek terakhir) dan `Card`.
+- `options`: `Field`, `Group`, `Values`, `relevant`, `canonical`, `check` (`Problem`, tanpa sistem berkas), `paths`, `check_path`, `parse_coordinate`, `override_yaml`, `default_paths`, `sbet_args`, `process_args`.
+- `probe`: `spawn` (thread yang memeriksa jalur dan folder `_unfinished_`), `Found`, `Files`, `problems`, `flight_problems`; `recent` (satu thread per proyek terakhir) dan `Card`.
 - `project`: `Project` (`create`, `open`, `save`, `add_flight`, `effective`, `outdated`), `Flight` (`earlier_result`), `Project::result_file`, `summary`, `Own`, `State`, `Issue`, `AddError`, `check_flight`, `leftovers`, `CUT`, `OUTPUT`.
 - `yaml`: `FileError` dan `Reason` (alasan milik aplikasi bertipe, supaya bisa diterjemahkan).
 - `job`: `Job` (langkah perintah, folder sementara dan akhir), `command`, `cli_beside_exe`, `Batch` (antrean: `new`, `again`, `waiting`, `tick`, `cancel`, `cancelling`, `position`, `step`, `flight`, `progress`, `elapsed`, `is_finished`), `KEPT`, `NOT_DELETED`, `Spawner`, `Wake`.
 
 ## Layar
-- **Rel ikon** (selalu tampil): Beranda (menutup proyek setelah menyimpannya; bila gagal disimpan, proyek tetap terbuka dan catatannya menawarkan "Tutup tanpa menyimpan", begitu juga saat jendela ditutup), Impor (fokus ke kolom folder penerbangan), Trajektori, Strip adjustment, Pewarnaan (nonaktif sampai 7d), dan di bawah Pengaturan. Tanpa proyek hanya Beranda dan Pengaturan yang aktif.
+- **Rel ikon** (selalu tampil): Beranda (menutup proyek setelah menyimpannya; bila gagal disimpan, proyek tetap terbuka dan catatannya menawarkan "Tutup tanpa menyimpan", begitu juga saat jendela ditutup), Impor (fokus ke kolom folder penerbangan), Trajektori, Strip adjustment, Pewarnaan, dan di bawah Pengaturan. Tanpa proyek hanya Beranda dan Pengaturan yang aktif.
 - **Beranda**: cari (nama atau folder), "Buka proyek", "Proyek baru" (masing-masing membuka kolomnya di bawah tombol), lalu kartu proyek terakhir berisi nama, jumlah penerbangan, dan folder. Kartu dibaca di thread sendiri hanya dari berkas proyek (folder penerbangan tidak disentuh). Proyek yang tidak bisa dibaca tetap punya kartu, bisa dicoba dibuka, dan bisa dihapus dari daftar; berkas tidak pernah dihapus. Tanggal tidak ditampilkan.
 - **Ruang kerja**: panel proyek (nama, folder keluaran, penerbangan, impor, catatan sisa `_unfinished_`) yang bisa digulir dengan "Proses semua" tetap di bawah; penampil 3D di kanan, timeline di bawah penampil (tinggi awal 150, bisa diubah sampai setengah ruang kerja; hanya bila cloud punya segmen).
 - **Hasil di penampil**: memilih penerbangan memuat `<made_in, atau output>/<folder dari baris report "output: ">/<name>.laz`. Berkas dimuat saat pilihan atau jalur itu berubah dan saat proses penerbangan terpilih berakhir, tidak setiap frame; mengeklik penerbangan lagi mengulang pemuatan yang gagal. Nama folder dari laporan yang memuat pemisah jalur atau diawali `_unfinished_` diabaikan. Berkas yang sudah tidak ada disebut di area penampil.
-- **Dialog** (modal, daftar halaman di kiri, isi digulir, "Tutup" selalu tampak): Trajektori (Sumber, Base, Ringkasan), Strip adjustment (adjustment, GCP, sudut pindai), Pengaturan (Umum, Kalibrasi, LiDAR, Kamera). Halaman trajektori dan kalibrasi memilih "Seluruh proyek" atau satu penerbangan. Tanpa proyek hanya Pengaturan Umum. Escape atau "Tutup" menutup; proyek dan pengaturan disimpan saat itu, juga bila kursor masih di kolom. Fokus masuk ke daftar halaman saat dibuka dan kembali ke tombol asal saat ditutup.
+- **Dialog** (modal, daftar halaman di kiri, isi digulir, "Tutup" selalu tampak): Trajektori (Sumber, Base, Ringkasan), Strip adjustment (adjustment, GCP, sudut pindai), Pewarnaan (Sumber warna), Pengaturan (Umum, Kalibrasi, LiDAR, Kamera). Halaman trajektori, pewarnaan, dan kalibrasi memilih "Seluruh proyek" atau satu penerbangan. Tanpa proyek hanya Pengaturan Umum. Escape atau "Tutup" menutup; proyek dan pengaturan disimpan saat itu, juga bila kursor masih di kolom. Fokus masuk ke daftar halaman saat dibuka dan kembali ke tombol asal saat ditutup.
 - **Kartu progres**: di tengah, latar diredupkan dan dikunci dari mouse dan keyboard; fokus di "Batalkan" (atau "Lanjutkan pemrosesan" pada konfirmasi tutup).
 - **Pesan** (galat, pengaturan belum lengkap): di atas layar yang terbuka, atau di dalam dialog dan kartu progres, dengan judul berupa kata dan tombol tutup.
 
@@ -64,11 +64,12 @@ flights:
     trajectory: {...}   # hanya bila penerbangan pernah punya pengaturan trajektori sendiri
     trajectory_on: false  # hanya bila dimatikan; nilainya tetap disimpan
     calib: {...}        # sama, untuk kalibrasi (calib_on)
+    color: {...}        # sama, untuk pewarnaan (color_on)
     used: {...}         # opsi yang dipakai hasil terakhir yang selesai
     made_in: <folder keluaran hasil itu; tidak ada berarti output proyek>
 ```
 
-(Aplikasi menulisnya dalam gaya flow YAML dengan semua teks berkutip ganda.) Berkas versi 1 (7a) tetap dibaca; yang ditulis selalu versi 2. Kunci opsi adalah `Field::key`; kunci tak dikenal adalah galat. Kunci yang tidak ada berarti bawaan; tanpa `*_on`, pengaturan penerbangan itu berlaku. Berkas proyek memuat koordinat base dan nilai kalibrasi yang diketik: perlakukan seperti data penerbangan.
+(Aplikasi menulisnya dalam gaya flow YAML dengan semua teks berkutip ganda.) Berkas versi 1 (7a) tetap dibaca; yang ditulis selalu versi 2. Pengaturan pewarnaan memperluas versi 2 (versi itu belum dirilis); berkas tanpa kunci pewarnaan berarti tanpa warna, sehingga hasil lamanya tetap berlaku. Kunci opsi adalah `Field::key`; kunci tak dikenal adalah galat. Kunci yang tidak ada berarti bawaan; tanpa `*_on`, pengaturan penerbangan itu berlaku. Berkas proyek memuat koordinat base dan nilai kalibrasi yang diketik: perlakukan seperti data penerbangan.
 
 Berkas dibaca secara defensif: maksimal 4 MiB, kedalaman 8, tanpa alias, satu dokumen; `name` tidak boleh memuat pemisah jalur atau diawali `_unfinished_` (tidak peka huruf besar). Masukan salah menghasilkan galat bertipe yang menyebut berkas, tidak pernah panic. Sebelum menulis, teks hasil diurai ulang dan dibandingkan dengan nilainya (juga batas 4 MiB); bila tidak sama, galat dan berkas lama tidak disentuh. Penulisan lewat berkas sementara, `sync_all`, lalu rename.
 
@@ -78,8 +79,10 @@ Berkas dibaca secara defensif: maksimal 4 MiB, kedalaman 8, tanpa alias, satu do
 
 ## Pengaturan pemrosesan
 - **Trajektori** (proyek, bisa diganti per penerbangan): EKF dari `.sbg` (bawaan) atau trajektori sendiri (`rustation sbet`, lalu `process --trajectory`). Koordinat base: derajat desimal atau derajat-menit-detik dengan N/S/E/W atau U/S/T/B; nilai yang terbaca ditampilkan di bawah kolom. Tinggi elipsoid atau ortometrik (N diketik atau dari `.sbg`), tinggi antena (header RINEX atau diketik), berkas obs base (otomatis atau dipilih), SNR mask.
-- **Kalibrasi** (proyek, bisa diganti per penerbangan): dari penerbangan (bawaan) atau `--calib`; penimpaan dari berkas YAML (`--overrides`) atau nilai yang diketik, yang ditulis sebagai `<name>_overrides.yaml` di folder hasil. Nilai LiDAR yang diketik memilih set `mounting-parameters` (satu pemasangan untuk semua beam), jadi keenam nilai (boresight dan lever arm) wajib diisi bersama. Nilai kamera disimpan tetapi belum dipakai dan tidak ikut `canonical` sampai pewarnaan (7d): konstanta `options::CAMERA_WIRED`.
+- **Kalibrasi** (proyek, bisa diganti per penerbangan): dari penerbangan (bawaan) atau `--calib`; penimpaan dari berkas YAML (`--overrides`) atau nilai yang diketik, yang ditulis sebagai `<name>_overrides.yaml` di folder hasil. Nilai LiDAR yang diketik memilih set `mounting-parameters` (satu pemasangan untuk semua beam), jadi keenam nilai (boresight dan lever arm) wajib diisi bersama. Nilai kamera yang diketik hanya berlaku (dan ikut `canonical`) bila sumber warna adalah foto udara. `time-offset` kamera tidak ditawarkan karena tidak dipakai pipeline; waktu foto diatur dengan latensi foto.
+- **Pewarnaan** (proyek, bisa diganti per penerbangan): tanpa warna (bawaan, baris perintah sama seperti sebelumnya), foto udara (`--color`, dengan `--photos`, `--camera-calib`, `--photo-latency` bila diisi; latensi dalam -5 sampai 5 detik), atau ortomosaik (`--ortho`, berkas `.tif`/`.tiff`). Kolom yang tidak berlaku untuk sumber terpilih tidak ditampilkan dan tidak ikut `canonical`. Folder kalibrasi kamera harus berisi tepat satu `*.camera`. Bila kolom folder dikosongkan, `<penerbangan>/EmbeddedCameraPhotos` dan `<penerbangan>/calibration/Camera` diperiksa di thread pemeriksa; "Proses" menolak penerbangan yang tidak memilikinya. Isi folder foto dan isi GeoTIFF (zona, cakupan) baru diperiksa oleh pipeline.
 - **Pemrosesan** (proyek): `--gcp`, `--adjust`, `--scan-angle`.
+- `process` selalu diberi `--progress`.
 - Berkas GCP dibaca dengan `rustation_geo::read_gcp` (baris pertama `ID X Y Z`, paling besar 1 MiB) sebelum proses dimulai; pesannya hanya menyebut nomor baris.
 - Menggambar layar tidak menyentuh sistem berkas. Jalur di pengaturan dan folder `_unfinished_` diperiksa di thread sendiri saat kolom ditinggalkan, proyek dibuka, antrean selesai, dan "Proses" ditekan (proses dimulai setelah pemeriksaan kembali).
 - Isian divalidasi di bawah kolomnya; "Proses" menolak pengaturan yang belum lengkap. Galat dan hasil tidak memuat koordinat base atau nilai kalibrasi.

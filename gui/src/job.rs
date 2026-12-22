@@ -81,6 +81,7 @@ impl Job {
             process.extend(["--overrides".into(), path.clone().into()]);
             (path, yaml)
         });
+        process.push("--progress".into());
         steps.push(process);
         Ok(Self {
             steps,
@@ -640,6 +641,7 @@ mod tests {
                 writeln!(o, "points_written: 7").unwrap();
             }
             "fail" => {
+                writeln!(e, "progress: 40").unwrap();
                 writeln!(e, "error: broken input").unwrap();
                 std::process::exit(1);
             }
@@ -1021,6 +1023,51 @@ mod tests {
     }
 
     #[test]
+    fn command_line_of_each_colour_source() {
+        let p = setup("colour-command", 1);
+        let folder = p.flights[0].folder.as_os_str();
+        let dir = |name: &str| p.dir.join(name).to_str().unwrap().to_owned();
+        let [photos, calib, map] = ["Foto Udara é", "kalib 測", "peta 1.tif"].map(dir);
+        let values = |list: &[(Field, &str)]| -> Values {
+            list.iter().map(|&(f, s)| (f, s.to_owned())).collect()
+        };
+        for (values, extra) in [
+            (Values::new(), vec![]),
+            (values(&[(Field::ColorSource, "photos")]), vec!["--color"]),
+            (
+                values(&[
+                    (Field::ColorSource, "photos"),
+                    (Field::PhotoFolder, &photos),
+                    (Field::CameraFolder, &calib),
+                    (Field::PhotoLatency, "0.3"),
+                ]),
+                vec![
+                    "--color",
+                    "--photos",
+                    &photos,
+                    "--camera-calib",
+                    &calib,
+                    "--photo-latency",
+                    "0.3",
+                ],
+            ),
+            (
+                values(&[(Field::ColorSource, "ortho"), (Field::OrthoFile, &map)]),
+                vec!["--ortho", &map],
+            ),
+        ] {
+            let job = Job::new(&p.flights[0], &p.output, values).unwrap();
+            let laz = job.temp.join("f0.laz");
+            let cmd = command(Path::new("rustation"), "", &job.steps[0]);
+            let mut want = vec!["process".as_ref(), folder, "-o".as_ref(), laz.as_os_str()];
+            want.extend(extra.iter().map(std::ffi::OsStr::new));
+            want.push("--progress".as_ref());
+            assert_eq!(cmd.get_args().collect::<Vec<_>>(), want);
+        }
+        std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    #[test]
     fn command_building() {
         let mut p = setup("command", 1);
         p.output = p.dir.join("out put é");
@@ -1039,7 +1086,8 @@ mod tests {
                 "process".as_ref(),
                 folder.as_os_str(),
                 "-o".as_ref(),
-                laz.as_os_str()
+                laz.as_os_str(),
+                "--progress".as_ref()
             ]
         );
         let env: Vec<_> = cmd.get_envs().collect();
@@ -1085,6 +1133,7 @@ mod tests {
                     "--adjust".as_ref(),
                     "--overrides".as_ref(),
                     yaml.as_ref(),
+                    "--progress".as_ref(),
                 ]),
             ]
         );

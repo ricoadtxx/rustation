@@ -11,12 +11,13 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
 
-/// A part of the options; trajectory and calibration can be overridden per flight.
+/// A part of the options; trajectory, calibration and colour can be overridden per flight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Trajectory,
     Calibration,
     Processing,
+    Color,
 }
 
 macro_rules! fields {
@@ -93,6 +94,13 @@ fields! {
         Adjust => "adjust",
         ScanAngle => "scan_angle_deg",
     }
+    Color {
+        ColorSource => "color_source",
+        PhotoFolder => "photo_folder",
+        CameraFolder => "camera_calib_folder",
+        PhotoLatency => "photo_latency",
+        OrthoFile => "ortho_file",
+    }
 }
 
 /// Keys of the override file, in the order of [`INTRINSICS`].
@@ -120,9 +128,8 @@ pub const VECTORS: [([Field; 3], f64); 4] = {
     ]
 };
 
-/// Step 7d switches this on when colouring reads the camera values: until then they are kept in
-/// the project but change no result.
-const CAMERA_WIRED: bool = false;
+/// Largest photo latency the pipeline takes, seconds.
+const MAX_LATENCY_S: f64 = 5.0;
 /// Largest GCP file that is read, bytes.
 const GCP_MAX_BYTES: u64 = 1 << 20;
 
@@ -148,6 +155,13 @@ pub enum Problem {
     NotFullPath,
     NotFile,
     NotFolder,
+    NotTiff,
+    /// A camera calibration folder needs exactly one `.camera`.
+    NotOneCamera,
+    /// The flight has no photo folder of its own and none is given.
+    NoPhotos,
+    /// The same for the camera calibration.
+    NoCameraCalib,
 }
 
 /// The value as used: trimmed, without the quotes of Explorer's "Copy as path".
@@ -160,7 +174,9 @@ pub fn relevant(v: &Values, f: Field) -> bool {
     use Field::*;
     let own = get(v, Source) == "own";
     match f {
-        Source | CalibFolder | Override | Gcp | Adjust | ScanAngle => true,
+        Source | CalibFolder | Override | Gcp | Adjust | ScanAngle | ColorSource => true,
+        PhotoFolder | CameraFolder | PhotoLatency => get(v, ColorSource) == "photos",
+        OrthoFile => get(v, ColorSource) == "ortho",
         Lat | Lon | Height | HeightType | Antenna | BaseObs | Snr => own,
         Geoid => own && get(v, HeightType) == "orthometric",
         GeoidN => relevant(v, Geoid) && get(v, Geoid) == "typed",
@@ -179,15 +195,17 @@ fn is_camera(f: Field) -> bool {
     (Field::CameraIndex..=Field::CameraT2).contains(&f)
 }
 
-/// Only what affects the result: empty, unused and not yet wired fields are dropped.
+/// Only what affects the result: empty and unused fields are dropped, and camera values unless
+/// the photos are the colour source.
 pub fn canonical(v: &Values) -> Values {
     let typed = |of: fn(Field) -> bool| Field::ALL.iter().any(|&f| of(f) && !get(v, f).is_empty());
-    // with camera values only, there is nothing the pipeline would override yet
-    let camera_only = !CAMERA_WIRED && typed(is_camera) && !typed(is_lidar);
+    let photos = get(v, Field::ColorSource) == "photos";
+    // without photos, camera values only leave the pipeline nothing to override
+    let camera_only = !photos && typed(is_camera) && !typed(is_lidar);
     Field::ALL
         .iter()
         .filter(|&&f| relevant(v, f) && !get(v, f).is_empty())
-        .filter(|&&f| CAMERA_WIRED || !is_camera(f))
+        .filter(|&&f| photos || !is_camera(f))
         .filter(|&&f| !(f == Field::Override && camera_only && get(v, f) == "typed"))
         .map(|&f| (f, get(v, f).to_owned()))
         .collect()
@@ -196,11 +214,44 @@ pub fn canonical(v: &Values) -> Values {
 /// The paths among the fields that have an effect.
 pub fn paths(v: &Values) -> impl Iterator<Item = (Field, &str)> {
     use Field::*;
-    [BaseObs, CalibFolder, OverrideFile, Gcp]
-        .into_iter()
-        .filter(|&f| relevant(v, f))
-        .map(|f| (f, get(v, f)))
-        .filter(|(_, s)| !s.is_empty())
+    [
+        BaseObs,
+        CalibFolder,
+        OverrideFile,
+        Gcp,
+        PhotoFolder,
+        CameraFolder,
+        OrthoFile,
+    ]
+    .into_iter()
+    .filter(|&f| relevant(v, f))
+    .map(|f| (f, get(v, f)))
+    .filter(|(_, s)| !s.is_empty())
+}
+
+/// The folders of the flight that stand in for the photo and camera calibration fields left
+/// empty, when the photos are the colour source.
+pub fn default_paths(v: &Values, flight: &Path) -> Vec<(Field, String)> {
+    use Field::*;
+    [
+        (PhotoFolder, flight.join("EmbeddedCameraPhotos")),
+        (CameraFolder, flight.join("calibration").join("Camera")),
+    ]
+    .into_iter()
+    .filter(|&(f, _)| relevant(v, f) && get(v, f).is_empty())
+    .map(|(f, p)| (f, p.to_string_lossy().into_owned()))
+    .collect()
+}
+
+fn one_camera(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        let camera = |p: &Path| {
+            p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("camera"))
+                && p.is_file()
+        };
+        entries.flatten().filter(|e| camera(&e.path())).count() == 1
+    })
 }
 
 /// What the file system says about one of [`paths`]. It can block on a network path.
@@ -209,14 +260,25 @@ pub fn check_path(f: Field, path: &str) -> Option<Problem> {
     if !path.is_absolute() {
         return Some(Problem::NotFullPath);
     }
-    if f == Field::CalibFolder {
-        return (!path.is_dir()).then_some(Problem::NotFolder);
+    if matches!(
+        f,
+        Field::CalibFolder | Field::PhotoFolder | Field::CameraFolder
+    ) {
+        if !path.is_dir() {
+            return Some(Problem::NotFolder);
+        }
+        return (f == Field::CameraFolder && !one_camera(path)).then_some(Problem::NotOneCamera);
     }
     let Ok(meta) = std::fs::metadata(path) else {
         return Some(Problem::NotFile);
     };
     if !meta.is_file() {
         return Some(Problem::NotFile);
+    }
+    let tiff =
+        |e: &std::ffi::OsStr| e.eq_ignore_ascii_case("tif") || e.eq_ignore_ascii_case("tiff");
+    if f == Field::OrthoFile && !path.extension().is_some_and(tiff) {
+        return Some(Problem::NotTiff);
     }
     if f != Field::Gcp {
         return None;
@@ -321,49 +383,52 @@ pub fn check(v: &Values) -> Vec<(Field, Problem)> {
     for &f in Field::ALL.iter().filter(|&&f| relevant(v, f)) {
         let s = get(v, f);
         let vector = VECTORS.iter().find(|(fields, _)| fields.contains(&f));
-        let result = if s.is_empty() {
-            match f {
-                Lat | Lon | Height | GeoidN | AntennaH | SnrValue | OverrideFile => {
-                    Err(Problem::Required)
+        let result =
+            if s.is_empty() {
+                match f {
+                    Lat | Lon | Height | GeoidN | AntennaH | SnrValue | OverrideFile
+                    | OrthoFile => Err(Problem::Required),
+                    _ if is_lidar(f) && lidar_typed => Err(Problem::AllSix),
+                    _ => match vector {
+                        Some((fields, _)) if fields.iter().any(|&o| !get(v, o).is_empty()) => {
+                            Err(Problem::AllThree)
+                        }
+                        _ => Ok(()),
+                    },
                 }
-                _ if is_lidar(f) && lidar_typed => Err(Problem::AllSix),
-                _ => match vector {
-                    Some((fields, _)) if fields.iter().any(|&o| !get(v, o).is_empty()) => {
-                        Err(Problem::AllThree)
+            } else {
+                match f {
+                    Lat => parse_coordinate(s, Axis::Latitude).map(|_| ()),
+                    Lon => parse_coordinate(s, Axis::Longitude).map(|_| ()),
+                    Height => range(s, -1000.0, 10_000.0, false),
+                    GeoidN => range(s, -150.0, 150.0, true),
+                    AntennaH => range(s, -100.0, 100.0, true),
+                    SnrValue => range(s, 0.0, 100.0, true),
+                    ScanAngle => range(s, 0.0, 180.0, false).and_then(|()| match number(s)? {
+                        n if n > 0.0 => Ok(()),
+                        _ => Err(Problem::Range(0.0, 180.0)),
+                    }),
+                    PhotoLatency => range(s, -MAX_LATENCY_S, MAX_LATENCY_S, false),
+                    BaseObs | OverrideFile | Gcp | CalibFolder | PhotoFolder | CameraFolder
+                    | OrthoFile => {
+                        if Path::new(s).is_absolute() {
+                            Ok(())
+                        } else {
+                            Err(Problem::NotFullPath)
+                        }
                     }
-                    _ => Ok(()),
-                },
-            }
-        } else {
-            match f {
-                Lat => parse_coordinate(s, Axis::Latitude).map(|_| ()),
-                Lon => parse_coordinate(s, Axis::Longitude).map(|_| ()),
-                Height => range(s, -1000.0, 10_000.0, false),
-                GeoidN => range(s, -150.0, 150.0, true),
-                AntennaH => range(s, -100.0, 100.0, true),
-                SnrValue => range(s, 0.0, 100.0, true),
-                ScanAngle => range(s, 0.0, 180.0, false).and_then(|()| match number(s)? {
-                    n if n > 0.0 => Ok(()),
-                    _ => Err(Problem::Range(0.0, 180.0)),
-                }),
-                BaseObs | OverrideFile | Gcp | CalibFolder => {
-                    if Path::new(s).is_absolute() {
-                        Ok(())
-                    } else {
-                        Err(Problem::NotFullPath)
-                    }
+                    CameraIndex => match s.parse::<u8>() {
+                        Ok(n) if n <= 15 => Ok(()),
+                        _ => Err(Problem::Range(0.0, 15.0)),
+                    },
+                    Source | HeightType | Geoid | Antenna | Snr | Override | Adjust
+                    | ColorSource => Ok(()),
+                    _ => match vector {
+                        Some((_, max)) => range(s, -max, *max, false),
+                        None => number(s).map(|_| ()),
+                    },
                 }
-                CameraIndex => match s.parse::<u8>() {
-                    Ok(n) if n <= 15 => Ok(()),
-                    _ => Err(Problem::Range(0.0, 15.0)),
-                },
-                Source | HeightType | Geoid | Antenna | Snr | Override | Adjust => Ok(()),
-                _ => match vector {
-                    Some((_, max)) => range(s, -max, *max, false),
-                    None => number(s).map(|_| ()),
-                },
-            }
-        };
+            };
         if let Err(p) = result {
             problems.push((f, p));
         }
@@ -466,11 +531,18 @@ pub fn sbet_args(v: &Values) -> Option<Vec<OsString>> {
 pub fn process_args(v: &Values) -> Vec<OsString> {
     use Field::*;
     let mut args = Vec::new();
+    if get(v, ColorSource) == "photos" {
+        args.push("--color".into());
+    }
     for (f, name) in [
         (CalibFolder, "--calib"),
         (OverrideFile, "--overrides"),
         (Gcp, "--gcp"),
         (ScanAngle, "--scan-angle"),
+        (PhotoFolder, "--photos"),
+        (CameraFolder, "--camera-calib"),
+        (PhotoLatency, "--photo-latency"),
+        (OrthoFile, "--ortho"),
     ] {
         if relevant(v, f) && !get(v, f).is_empty() {
             args.extend([name.into(), get(v, f).into()]);
@@ -638,7 +710,7 @@ mod tests {
     }
 
     #[test]
-    fn camera_values_change_no_result_yet() {
+    fn camera_values_count_only_with_photos() {
         let lidar = [(Override, "typed"), (LidarLeverX, "1")];
         let mut v = values(&lidar);
         v.insert(CameraK1, "1".into());
@@ -649,6 +721,121 @@ mod tests {
         // nothing typed at all is still a mistake
         let none = values(&[(Override, "typed")]);
         assert_eq!(canonical(&none), none);
+        let mut ortho = camera.clone();
+        ortho.insert(ColorSource, "ortho".into());
+        assert_eq!(override_yaml(&canonical(&ortho)), None);
+        let mut photos = camera;
+        photos.insert(ColorSource, "photos".into());
+        assert_eq!(canonical(&photos), photos);
+        // what a run with the canonical values writes reaches the camera and only it
+        let yaml = override_yaml(&canonical(&photos)).unwrap();
+        let mut cameras = [zero_camera()];
+        Overrides::from_yaml(&yaml)
+            .unwrap()
+            .apply_cameras(&mut cameras)
+            .unwrap();
+        assert_eq!(cameras[0].intrinsics.k1, 1.0);
+        assert!(!yaml.contains("time-offset"));
+    }
+
+    #[test]
+    fn colour_options() {
+        // fields of another source are neither checked nor kept
+        let mut v = values(&[
+            (PhotoLatency, "9"),
+            (PhotoFolder, "rel"),
+            (OrthoFile, "rel"),
+        ]);
+        assert_eq!(check(&v), []);
+        assert_eq!(canonical(&v), Values::new());
+        assert!(process_args(&v).is_empty());
+        v.insert(ColorSource, "photos".into());
+        assert_eq!(
+            check(&v),
+            [
+                (PhotoFolder, Problem::NotFullPath),
+                (PhotoLatency, Problem::Range(-5.0, 5.0))
+            ]
+        );
+        assert!(!canonical(&v).contains_key(&OrthoFile));
+        for (latency, ok) in [("-5", true), ("5", true), ("-5.01", false), ("inf", false)] {
+            let v = values(&[(ColorSource, "photos"), (PhotoLatency, latency)]);
+            assert_eq!(check(&v).is_empty(), ok, "{latency}");
+        }
+        v.insert(ColorSource, "ortho".into());
+        assert_eq!(check(&v), [(OrthoFile, Problem::NotFullPath)]);
+        assert_eq!(
+            canonical(&v),
+            values(&[(ColorSource, "ortho"), (OrthoFile, "rel")])
+        );
+        let v = values(&[(ColorSource, "ortho")]);
+        assert_eq!(check(&v), [(OrthoFile, Problem::Required)]);
+    }
+
+    #[test]
+    fn colour_arguments() {
+        let photos = values(&[(ColorSource, "photos")]);
+        assert_eq!(process_args(&photos), ["--color"]);
+        let all = values(&[
+            (ColorSource, "photos"),
+            (PhotoFolder, "\"C:/Foto Udara é\""),
+            (CameraFolder, "C:/kalib 測"),
+            (PhotoLatency, "-0.1"),
+            (OrthoFile, "C:/o.tif"),
+        ]);
+        assert_eq!(
+            process_args(&all),
+            [
+                "--color",
+                "--photos",
+                "C:/Foto Udara é",
+                "--camera-calib",
+                "C:/kalib 測",
+                "--photo-latency",
+                "-0.1"
+            ]
+        );
+        let mut ortho = all;
+        ortho.insert(ColorSource, "ortho".into());
+        ortho.insert(OrthoFile, "C:/Peta Ünïcode/o 1.tif".into());
+        assert_eq!(process_args(&ortho), ["--ortho", "C:/Peta Ünïcode/o 1.tif"]);
+    }
+
+    #[test]
+    fn colour_paths_are_checked() {
+        let root = crate::project::tests::temp("colour-paths");
+        let flight = root.join("terbang é");
+        let photos = values(&[(ColorSource, "photos")]);
+        let defaults = default_paths(&photos, &flight);
+        assert_eq!(
+            defaults.iter().map(|d| d.0).collect::<Vec<_>>(),
+            [PhotoFolder, CameraFolder]
+        );
+        assert!(default_paths(&Values::new(), &flight).is_empty());
+        let typed = values(&[(ColorSource, "photos"), (PhotoFolder, "x")]);
+        assert_eq!(default_paths(&typed, &flight).len(), 1);
+
+        let dir = root.to_str().unwrap();
+        assert_eq!(check_path(PhotoFolder, dir), None);
+        assert_eq!(check_path(CameraFolder, dir), Some(Problem::NotOneCamera));
+        std::fs::write(root.join("a.CAMERA"), "").unwrap();
+        assert_eq!(check_path(CameraFolder, dir), None);
+        std::fs::write(root.join("b.camera"), "").unwrap();
+        assert_eq!(check_path(CameraFolder, dir), Some(Problem::NotOneCamera));
+        let file = root.join("a.CAMERA");
+        assert_eq!(
+            check_path(OrthoFile, file.to_str().unwrap()),
+            Some(Problem::NotTiff)
+        );
+        for name in ["o.tif", "o.TIFF"] {
+            std::fs::write(root.join(name), "").unwrap();
+            assert_eq!(
+                check_path(OrthoFile, root.join(name).to_str().unwrap()),
+                None
+            );
+        }
+        assert_eq!(check_path(OrthoFile, dir), Some(Problem::NotFile));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

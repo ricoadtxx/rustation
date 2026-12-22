@@ -20,7 +20,7 @@ pub struct Found {
 /// Looks at every path of the project's and the flights' settings, and at the output folder.
 pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
     let own = project.flights.iter().flat_map(|f| {
-        [&f.trajectory, &f.calib]
+        [&f.trajectory, &f.calib, &f.color]
             .into_iter()
             .flatten()
             .map(|o| &o.values)
@@ -28,10 +28,16 @@ pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
     let effective: Vec<Values> = (0..project.flights.len())
         .map(|i| project.effective(i))
         .collect();
+    let defaults = project
+        .flights
+        .iter()
+        .zip(&effective)
+        .flat_map(|(f, v)| options::default_paths(v, &f.folder));
     let paths: Vec<(Field, String)> = std::iter::once(&project.options)
         .chain(own)
         .chain(&effective)
         .flat_map(|v| options::paths(v).map(|(f, s)| (f, s.to_owned())))
+        .chain(defaults)
         .collect();
     let output = project.output.clone();
     let (send, receive) = channel();
@@ -78,6 +84,22 @@ pub fn problems(v: &Values, files: &Files) -> Option<Vec<(Field, Problem)>> {
         .map(|found| found.into_iter().flatten().collect())
 }
 
+/// [`problems`], and those of the flight's own folders that stand in for empty fields.
+pub fn flight_problems(v: &Values, flight: &Path, files: &Files) -> Option<Vec<(Field, Problem)>> {
+    let mut all = problems(v, files)?;
+    for (field, path) in options::default_paths(v, flight) {
+        if files.get(&(field, path))?.is_some() {
+            let why = if field == Field::PhotoFolder {
+                Problem::NoPhotos
+            } else {
+                Problem::NoCameraCalib
+            };
+            all.push((field, why));
+        }
+    }
+    Some(all)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +128,37 @@ mod tests {
             p.flights[0].report = vec![format!("output: {bad}")];
             assert_eq!(p.result_file(0), None, "{bad}");
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_flight_without_photos_or_camera_calibration_is_named() {
+        let root = temp("probe-colour");
+        let mut p = Project::create(&root, "p").unwrap();
+        let flight = root.join("flight é");
+        std::fs::create_dir_all(&flight).unwrap();
+        p.add_flight(&flight).unwrap();
+        p.options.insert(Field::ColorSource, "photos".into());
+        let v = p.effective(0);
+        let look = |p: &Project| {
+            spawn(p, Arc::new(|| {}))
+                .recv_timeout(Duration::from_secs(30))
+                .unwrap()
+                .files
+        };
+        assert_eq!(flight_problems(&v, &flight, &Files::new()), None);
+        assert_eq!(
+            flight_problems(&v, &flight, &look(&p)),
+            Some(vec![
+                (Field::PhotoFolder, Problem::NoPhotos),
+                (Field::CameraFolder, Problem::NoCameraCalib)
+            ])
+        );
+        std::fs::create_dir_all(flight.join("EmbeddedCameraPhotos")).unwrap();
+        let calib = flight.join("calibration").join("Camera");
+        std::fs::create_dir_all(&calib).unwrap();
+        std::fs::write(calib.join("a.camera"), "").unwrap();
+        assert_eq!(flight_problems(&v, &flight, &look(&p)), Some(vec![]));
         std::fs::remove_dir_all(root).unwrap();
     }
 
