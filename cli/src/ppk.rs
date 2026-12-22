@@ -16,6 +16,7 @@ use rustation_gnss::{
     BasePosition, PpkConfig, Quality, Rtklib, antenna_delta, convbin, extract_ubx, read_pos,
     rnx2rtkp, summarize, summarize_window,
 };
+use rustation_parse::summary::sbg_undulation_m;
 
 use crate::CliError;
 use crate::info::{fail, find_one, open, usage};
@@ -37,7 +38,14 @@ struct Args<'a> {
     /// `None` = read the base RINEX header.
     ant_h: Option<f64>,
     /// `--geoid-n` when `--base-height orthometric`.
-    geoid_n: Option<f64>,
+    geoid_n: Option<GeoidN>,
+}
+
+#[derive(Clone, Copy)]
+enum GeoidN {
+    Manual(f64),
+    /// Median EKF_NAV undulation of the flight's `.sbg`.
+    Sbg,
 }
 
 /// Base antenna height limit, metres.
@@ -132,10 +140,15 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
                 })
                 .is_some(),
             "--geoid-n" => {
-                let n = parse_f64(v, "--geoid-n")?;
-                if n.abs() >= GEOID_N_MAX_M {
-                    return Err(usage("--geoid-n must be within 150 m"));
-                }
+                let n = if v == "sbg" {
+                    GeoidN::Sbg
+                } else {
+                    let n = parse_f64(v, "--geoid-n")?;
+                    if n.abs() >= GEOID_N_MAX_M {
+                        return Err(usage("--geoid-n must be within 150 m, or sbg"));
+                    }
+                    GeoidN::Manual(n)
+                };
                 geoid_n.replace(n).is_some()
             }
             "--base-ant-h" => ant_h.replace(parse_ant_h(v)?).is_some(),
@@ -151,12 +164,14 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     let orthometric = height_type == Some(true);
     if orthometric != geoid_n.is_some() {
         return Err(usage(if orthometric {
-            "--base-height orthometric needs --geoid-n <metres> (geoid undulation N; h = H + N)"
+            "--base-height orthometric needs --geoid-n <metres>|sbg (geoid undulation N; h = H + N)"
         } else {
             "--geoid-n only applies with --base-height orthometric"
         }));
     }
-    if let (BasePosition::Llh { h_ellipsoid_m, .. }, Some(n)) = (&mut base, geoid_n) {
+    // `sbg` is added in `run`, once the file is read
+    if let (BasePosition::Llh { h_ellipsoid_m, .. }, Some(GeoidN::Manual(n))) = (&mut base, geoid_n)
+    {
         *h_ellipsoid_m += n;
     }
     if !out
@@ -232,6 +247,23 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         Some(p) => p.to_path_buf(),
         None => find_base_obs(a.flight)?,
     };
+    let mut base = a.base;
+    let (geoid_n, geoid_source) = match a.geoid_n {
+        Some(GeoidN::Manual(n)) => (Some(n), "manual"),
+        Some(GeoidN::Sbg) => {
+            let n = sbg_undulation_m(BufReader::new(open(&sbg, "sbg")?))
+                .map_err(|e| fail(format!("sbg: {e}")))?
+                .filter(|n| n.abs() < GEOID_N_MAX_M)
+                .ok_or_else(|| {
+                    fail("no usable EKF_NAV geoid undulation in the .sbg file: give --geoid-n <metres>")
+                })?;
+            if let BasePosition::Llh { h_ellipsoid_m, .. } = &mut base {
+                *h_ellipsoid_m += n;
+            }
+            (Some(n), "sbg")
+        }
+        None => (None, ""),
+    };
     // before RTKLIB is located: a missing antenna height is a usage error
     let (ant_enu, ant_source) = match a.ant_h {
         Some(h) => ([0.0, 0.0, h], "manual"),
@@ -260,7 +292,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let rinex = convbin(&rtklib, &ubx, &work, TOOL_TIMEOUT).map_err(|e| fail(e.to_string()))?;
 
     let mut config = PpkConfig {
-        base: a.base,
+        base,
         base_antenna_enu_m: ant_enu,
         ..PpkConfig::default()
     };
@@ -291,13 +323,16 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
 
     let all = summarize(&epochs);
     let count = |q| all.by_quality.get(&q).copied().unwrap_or(0);
-    let height_type = if a.geoid_n.is_some() {
+    let height_type = if geoid_n.is_some() {
         "orthometric"
     } else {
         "ellipsoid"
     };
+    let geoid_line = geoid_n.map_or(String::new(), |n| {
+        format!("geoid_n_source: {geoid_source}\ngeoid_n_m: {n:.3}\n")
+    });
     let mut out = format!(
-        "epochs: {}\nbase_height_type: {height_type}\nbase_antenna_h_m: {:.3}\nbase_antenna_source: {ant_source}\nfix_pct: {:.2}\nfloat_pct: {:.2}\nsingle_pct: {:.2}\nlines: {}\n",
+        "epochs: {}\nbase_height_type: {height_type}\n{geoid_line}base_antenna_h_m: {:.3}\nbase_antenna_source: {ant_source}\nfix_pct: {:.2}\nfloat_pct: {:.2}\nsingle_pct: {:.2}\nlines: {}\n",
         all.epochs,
         ant_enu[2],
         all.fix_pct,

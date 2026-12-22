@@ -301,6 +301,17 @@ fn ppk_usage_errors_exit_2() {
             "2",
         ]),
         with(&["--base-height", "ellipsoid", "--base-height", "ellipsoid"]),
+        with(&["--geoid-n", "sbg"]),
+        with(&["--base-height", "ellipsoid", "--geoid-n", "sbg"]),
+        with(&["--base-height", "orthometric", "--geoid-n", "SBG"]),
+        with(&[
+            "--base-height",
+            "orthometric",
+            "--geoid-n",
+            "sbg",
+            "--geoid-n",
+            "1",
+        ]),
     ];
     for c in cases {
         let out = run(&c);
@@ -321,6 +332,10 @@ fn ppk_usage_errors_exit_2() {
         .code(),
         Some(1)
     );
+    // parses, then fails on the empty folder (no .sbg to read N from)
+    let o = run(&with(&["--base-height", "orthometric", "--geoid-n", "sbg"]));
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("sbg"));
     assert_eq!(
         run(&with(&["--base-height", "ellipsoid"])).status.code(),
         Some(1)
