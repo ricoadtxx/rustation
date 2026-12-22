@@ -87,7 +87,7 @@ pub struct CloudPoint {
 - Galat lain: koordinat tidak hingga, jumlah titik kurang dari header (berkas terpotong), dan berkas rusak lain. `las` dan `laz` bisa panic pada masukan rusak, jadi pembacaan dibungkus `catch_unwind` dan panic menjadi galat `Backend` (pesan panic tetap tercetak di stderr).
 
 ## Konversi LAS dan LAZ
-- Hanya LAS 1.4 PDRF 6 atau 7; lainnya galat `Backend`. Header mentah diperiksa seperti pada `read_cloud`, dan panic `las`/`laz` pada masukan rusak menjadi galat.
+- Hanya LAS 1.4 PDRF 6 atau 7; lainnya galat `Backend`. Juga ditolak, karena isinya akan hilang atau menjadi salah: lebih dari satu EVLR (`las` hanya membaca yang pertama), hitungan titik legacy yang bukan nol dan berbeda dari hitungan 64-bit, dan COPC (VLR `copc` menunjuk letak byte lama). Header mentah diperiksa seperti pada `read_cloud`, dan panic `las`/`laz` pada masukan rusak menjadi galat.
 - Titik disalin per batch (paling banyak 200000 titik atau 16 MiB) sebagai byte rekaman mentah (`read`/`write_points`), jadi semua field (RGB, waktu GPS, kanal pemindai, flag, extra bytes) sama dan memori konstan.
 - Skala, offset, VLR dan EVLR dibawa lewat `las::Builder`; VLR laszip lama dibuang dan yang baru ditambahkan bila keluaran LAZ. Sesudah writer ditutup, byte header berikut disalin dari masukan: 4..94 (file source id, global encoding, GUID, versi, system identifier, generating software, tanggal), 107..131 (hitungan legacy), 179..227 (batas), 247..375 (hitungan LAS 1.4). Tanpa ini `las` menghitung ulang batas dari titik yang sudah dibulatkan dan mengisi hitungan legacy.
 - Yang tidak dipertahankan `las`: byte `reserved` VLR, teks non-ASCII pada user id atau deskripsi VLR, dan paket waveform. Berkas RUSTATION tidak memakai satu pun.

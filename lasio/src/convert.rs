@@ -72,6 +72,9 @@ pub fn convert(
             "only LAS 1.4 point formats 6 and 7 are converted",
         ));
     }
+    if let Some(reason) = unsupported(&head, reader.header()) {
+        return Err(bad(input, reason));
+    }
     let mut builder = las::Builder::from(reader.header().clone());
     builder.point_format.is_compressed = laz;
     // `las` appends its own laszip record when compressing and keeps any old one.
@@ -88,6 +91,10 @@ pub fn convert(
         .map_err(|e| backend(output, e))
         .and_then(|writer| fill(writer, &mut reader, input, output, &head, progress))
         .and_then(|n| {
+            // the conversion may take minutes: the name can be taken by now
+            if !overwrite && output.symlink_metadata().is_ok() {
+                return Err(LasioError::Options("the output file already exists"));
+            }
             fs::rename(&temp, output).map_err(|e| io_error(output, e))?;
             Ok(n)
         });
@@ -96,6 +103,21 @@ pub fn convert(
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+/// Content of other software that `las` would drop or that would no longer be true in the copy.
+fn unsupported(head: &[u8; HEADER_LEN], header: &las::Header) -> Option<&'static str> {
+    let number = |r: Range<usize>| head[r].iter().rev().fold(0, |n, b| n << 8 | u64::from(*b));
+    let legacy_points = number(107..111);
+    if number(243..247) > 1 {
+        Some("files with more than one extended record are not converted")
+    } else if legacy_points != 0 && legacy_points != number(247..255) {
+        Some("the two point counts of the header differ")
+    } else if header.vlrs().iter().any(|v| v.user_id == "copc") {
+        Some("COPC files are not converted")
+    } else {
+        None
+    }
 }
 
 /// Copies the points, closes the writer and restores the header bytes of the input.

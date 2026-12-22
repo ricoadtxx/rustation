@@ -111,6 +111,31 @@ fn bad_input_leaves_no_output_and_no_temporary_file() {
 }
 
 #[test]
+fn content_that_would_be_lost_is_refused() {
+    let dir = scratch("unsupported");
+    let (a, out) = (dir.join("a.las"), dir.join("out.laz"));
+    sample(&a, false, 10);
+    let good = fs::read(&a).unwrap();
+    // the user id of the first VLR, a second extended record, a stale legacy count
+    for (at, value, reason) in [
+        (375 + 2, &b"copc\0\0\0\0\0\0\0\0\0\0\0\0"[..], "COPC"),
+        (243, &[2, 0, 0, 0][..], ""),
+        (107, &[9, 0, 0, 0][..], ""),
+    ] {
+        let mut bytes = good.clone();
+        bytes[at..at + value.len()].copy_from_slice(value);
+        fs::write(&a, bytes).unwrap();
+        let e = convert(&a, &out, false, &mut |_, _| true);
+        assert!(
+            matches!(e, Err(LasioError::Backend { reason: r, .. }) if r.contains(reason)),
+            "{at}: {e:?}"
+        );
+        assert_eq!(names(&dir), ["a.las"]);
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn same_file_existing_output_and_cancel() {
     let dir = scratch("guard");
     let (a, out) = (dir.join("a.las"), dir.join("out.laz"));
