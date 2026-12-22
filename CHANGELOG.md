@@ -9,6 +9,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 - The scanner model is the YellowScan Qube 640 (was written Qube 240). `geo::QUBE240_AXIS_MAP` is renamed `QUBE640_AXIS_MAP`; its value, measured from flight data, is unchanged.
 
 ### Added
+- Photo time, camera mounting, projection and JPEG decoding (library `rustation-camera`, no command yet), with `rustation_parse::summary::sbg_event_times` and `rustation_geo::AxisMap::to_rot_from`. Conventions and the 0.25 s photo latency are measured on two flights (`docs/research/kamera.md`).
 - `rustation process --adjust` also writes `<out_stem>_report.html`: a self-contained page (printable to PDF) with the strip statistics before and after, per survey line, the GCP residuals and the solver figures. No correction values, positions or file names.
 - `rustation process` prints which calibration it used (`calibration: flight|user`, `overrides: applied|none`); the report repeats it.
 - `rustation process --apply-adjust <file>` reprocesses in one pass with the corrections of an earlier `<out_stem>_adjust.txt` (same flight, `--trajectory`, `--calib` and `--overrides`; the file records the kind of each input and is refused on a mismatch; cannot be combined with `--adjust`). The summary shows `adjust: solved|applied|none`.

@@ -28,7 +28,7 @@ Sumber yang dibaca (hanya dokumen, tanpa kode): `README.md`, `ROADMAP.md`, `CHAN
 
 ### Trajektori dan georeferensi
 - Konvensi: badan FRD (SBG), sikap Rz(yaw)·Ry(pitch)·Rx(roll), `R_bs` (sensor → badan) dipilih dari 24 kandidat lewat QC. [T via QC]
-- Titik acuan SBET CloudStation berjarak 27,8 cm dari titik IMU. Tanpa offset itu, ekuivalen horizontal memburuk (22,7 → 12,3 cm). [T]
+- Titik acuan SBET CloudStation berjarak beberapa desimeter dari titik IMU (nilainya tidak ditulis di sini). Tanpa offset itu, ekuivalen horizontal memburuk (22,7 → 12,3 cm). [T]
 - Boresight per beam jelas lebih baik daripada global. Galat antarjalur awal 7,5 → 5,7 cm. [T]
 - SBET prototipe vs SBET CloudStation di jalur survei: median 0,8 cm, p95 2,0 cm (sample1). [T, 1 penerbangan]
 - Tinggi masih ellipsoid tanpa geoid, dan tidak ada transformasi datum.

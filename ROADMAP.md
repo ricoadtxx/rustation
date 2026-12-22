@@ -36,9 +36,9 @@ To do:
 7. **Desktop app and Windows package.** GUI per ADR-005: project home, multi-flight import with resume, survey/turn/transit line segmentation with per-line timeline, trajectory wizard (manual base coordinates, latitude/longitude sign check, datum choice), calibration settings (LiDAR and camera, from files or typed values), colorization source dialog (aerial photos or orthomosaic), progress overlay with locked UI, 3D view with color modes, installer or executable for non-developer users.
 
 Research questions to settle inside step 6, because they decide whether the geometry is right:
-- [ ] The photo trigger latency. The prototype used 0.42 s (from a CloudStation comparison); verify on several flights.
-- [ ] The meaning of the small boresight angles and `time-offset` in `.camera`.
-- [ ] Whether the photo↔EVENT_C pairing holds on flights other than the first one.
+- [x] The photo trigger latency. Measured on both sample flights: 0.25 s, about ±0.02 s (the prototype used 0.42 s with the small angles ignored). See `docs/research/kamera.md`.
+- [ ] The meaning of the small boresight angles and `time-offset` in `.camera`. Measured: the small angles apply in the body frame with reversed sign. The unit of `time-offset` is not confirmed.
+- [x] Whether the photo↔EVENT_C pairing holds on flights other than the first one. It holds on both: one event more than photos, photo i = event i+1.
 
 Exit criteria:
 - Open: every format decodes the test flights without errors; counts and time spans match the file headers.
