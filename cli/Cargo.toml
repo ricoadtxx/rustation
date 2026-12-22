@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 rustation-geo = { path = "../geo" }
 rustation-gnss = { path = "../gnss" }
+rustation-ins = { path = "../ins" }
 rustation-lasio = { path = "../lasio" }
 rustation-parse = { path = "../parse" }
 rustation-time = { path = "../time" }

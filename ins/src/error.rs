@@ -25,6 +25,13 @@ pub enum InsError {
     BadCovariance { t: GpsTime },
     /// The innovation covariance could not be factorised.
     Cholesky { t: GpsTime },
+    /// The trajectory crosses a GPS week boundary: SBET time is seconds of week.
+    WeekCrossing,
+    /// The IMU samples do not line up with the smoothed samples; `index` is the first smoothed sample
+    /// without an IMU sample at the same time.
+    ImuMismatch { index: usize },
+    /// Writing or reading an SBET or smrmsg stream failed, or it is cut short.
+    Io(std::io::Error),
 }
 
 impl fmt::Display for InsError {
@@ -57,6 +64,13 @@ impl fmt::Display for InsError {
                 write!(f, "measurement covariance not positive at {}", at(t))
             }
             Self::Cholesky { t } => write!(f, "innovation covariance not invertible at {}", at(t)),
+            Self::WeekCrossing => f.write_str(
+                "the trajectory crosses a GPS week boundary; SBET time is seconds of week",
+            ),
+            Self::ImuMismatch { index } => {
+                write!(f, "smoothed sample {index} has no IMU sample at its time")
+            }
+            Self::Io(e) => write!(f, "sbet i/o: {e}"),
         }
     }
 }
@@ -66,6 +80,7 @@ impl std::error::Error for InsError {
         match self {
             Self::Sbg(e) => Some(e),
             Self::Clock(e) => Some(e),
+            Self::Io(e) => Some(e),
             _ => None,
         }
     }
