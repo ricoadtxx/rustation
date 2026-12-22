@@ -425,6 +425,40 @@ pub(crate) fn solve(a: &Args<'_>, copy_to: Option<&Path>) -> Result<Solved, CliE
     })
 }
 
+/// PPK quality inside one survey line.
+pub(crate) struct LineStats {
+    /// Seconds since the start of the trajectory.
+    pub(crate) start_s: f64,
+    pub(crate) duration_s: f64,
+    pub(crate) epochs: usize,
+    pub(crate) fixed: usize,
+    pub(crate) fix_pct: f64,
+}
+
+pub(crate) fn line_stats(epochs: &[rustation_gnss::PosEpoch], traj: &Trajectory) -> Vec<LineStats> {
+    let (traj_t0, _) = traj.span();
+    survey_lines(traj)
+        .iter()
+        .map(|l| {
+            let s = summarize_window(epochs, l.t0, l.t1);
+            LineStats {
+                start_s: (l.t0.as_ns() - traj_t0.as_ns()) as f64 / NS_PER_S,
+                duration_s: (l.t1.as_ns() - l.t0.as_ns()) as f64 / NS_PER_S,
+                epochs: s.epochs,
+                fixed: s.by_quality.get(&Quality::Fix).copied().unwrap_or(0),
+                fix_pct: s.fix_pct,
+            }
+        })
+        .collect()
+}
+
+/// Fix, float and single percent of all epochs.
+pub(crate) fn flight_pct(epochs: &[rustation_gnss::PosEpoch]) -> [f64; 3] {
+    let all = summarize(epochs);
+    let of = |q| pct(all.by_quality.get(&q).copied().unwrap_or(0), all.epochs);
+    [all.fix_pct, of(Quality::Float), of(Quality::Single)]
+}
+
 pub fn run(args: &[String]) -> Result<(), CliError> {
     let a = parse_args(args, "ppk", "pos")?;
     let start = Instant::now();
@@ -436,31 +470,24 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     } = solve(&a, Some(a.out))?;
 
     let traj = traj.map_err(fail)?;
-    let lines = survey_lines(&traj);
-    let (traj_t0, _) = traj.span();
-
-    let all = summarize(&epochs);
-    let count = |q| all.by_quality.get(&q).copied().unwrap_or(0);
+    let lines = line_stats(&epochs, &traj);
+    let [fix, float, single] = flight_pct(&epochs);
     let mut out = format!(
-        "epochs: {}\n{inputs}fix_pct: {:.2}\nfloat_pct: {:.2}\nsingle_pct: {:.2}\nlines: {}\n",
-        all.epochs,
-        all.fix_pct,
-        pct(count(Quality::Float), all.epochs),
-        pct(count(Quality::Single), all.epochs),
+        "epochs: {}\n{inputs}fix_pct: {fix:.2}\nfloat_pct: {float:.2}\nsingle_pct: {single:.2}\nlines: {}\n",
+        epochs.len(),
         lines.len()
     );
     let (mut in_lines, mut fixed_in_lines) = (0usize, 0usize);
     for (k, l) in lines.iter().enumerate() {
-        let s = summarize_window(&epochs, l.t0, l.t1);
-        in_lines += s.epochs;
-        fixed_in_lines += s.by_quality.get(&Quality::Fix).copied().unwrap_or(0);
+        in_lines += l.epochs;
+        fixed_in_lines += l.fixed;
         out.push_str(&format!(
             "line {}: start_s {:.1} duration_s {:.1} epochs {} fix_pct {:.2}\n",
             k + 1,
-            (l.t0.as_ns() - traj_t0.as_ns()) as f64 / NS_PER_S,
-            (l.t1.as_ns() - l.t0.as_ns()) as f64 / NS_PER_S,
-            s.epochs,
-            s.fix_pct
+            l.start_s,
+            l.duration_s,
+            l.epochs,
+            l.fix_pct
         ));
     }
     out.push_str(&format!(

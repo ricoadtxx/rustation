@@ -122,7 +122,7 @@ Limits:
 
 ## 10. Reading the result
 
-Each run makes a new folder `<output>\<flight name>\` (then `<name>_2`, and so on); earlier results are never overwritten. It holds `<name>.laz`. With an own trajectory also `<name>.sbet`, the accuracy file `<name>_smrmsg.out` and the working folder `<name>_ppk` (it holds the base position). With typed calibration values also `<name>_overrides.yaml` (calibration values). With strip adjustment also `<name>_adjust.txt` (the corrections, which are calibration values) and `<name>_report.html` (open it in a browser; print to PDF if needed). Do not share `<name>_ppk`, `<name>_overrides.yaml` or `<name>_adjust.txt`.
+Each run makes a new folder `<output>\<flight name>\` (then `<name>_2`, and so on); earlier results are never overwritten. It holds `<name>.laz`. With an own trajectory also `<name>.sbet`, its report `<name>_sbet_report.html`, the accuracy file `<name>_smrmsg.out` and the working folder `<name>_ppk` (it holds the base position). With typed calibration values also `<name>_overrides.yaml` (calibration values). With strip adjustment also `<name>_adjust.txt` (the corrections, which are calibration values) and `<name>_report.html` (open it in a browser; print to PDF if needed). Do not share `<name>_ppk`, `<name>_overrides.yaml` or `<name>_adjust.txt`.
 
 Coordinate system of the point cloud: **UTM WGS84**, zone chosen from the flight, heights are **ellipsoid** heights. If your project uses orthometric heights or another datum, convert in your GIS or CAD software.
 
@@ -171,9 +171,14 @@ In the 3D view: **Top view**, **Perspective**, **Fit**; colour by height, intens
 .\rustation.exe ppk <flight_folder> -o out.pos --base-llh <lat,lon,h>
 .\rustation.exe sbet <flight_folder> -o out.sbet --base-llh <lat,lon,h>
 .\rustation.exe process <flight_folder> -o out.laz --trajectory out.sbet
+.\rustation.exe convert out.laz -o out.las
 ```
 
-Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <for example 48S>`, `--scan-angle <deg>`, `--calib <folder>`, `--overrides <yaml>`, `--color` (with `--photos`, `--camera-calib`, `--photo-latency`), `--ortho <file.tif>`, `--progress`. Options of `ppk` and `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` with `--geoid-n <metres>|sbg`, `--base-ant-h <metres>|header`, `--snr-mask <dB-Hz>|off`. Put quotes around paths that contain spaces.
+`convert` rewrites a point cloud made by RUSTATION as LAS or LAZ (chosen by the extension of `-o`) without changing its points or coordinate system. It refuses to replace an existing file unless you add `--overwrite`; `--progress` shows percentages. A LAS file is several times larger than the LAZ file, so check the free disk space.
+
+`sbet` also writes `out_sbet_report.html` next to `out.sbet`: the run settings, PPK fix percentages, filter figures and a plot of the estimated uncertainty, without positions or file names. Its figures are the filter's own estimate, not measured accuracy.
+
+Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <for example 48S>`, `--scan-angle <deg>`, `--lines <file>` (own survey lines, one `<start> <end>` per row in GPS seconds since 1980-01-06; only returns inside them are written; not with `--from`/`--to`), `--calib <folder>`, `--overrides <yaml>`, `--color` (with `--photos`, `--camera-calib`, `--photo-latency`), `--ortho <file.tif>`, `--progress`. Options of `ppk` and `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` with `--geoid-n <metres>|sbg`, `--base-ant-h <metres>|header`, `--snr-mask <dB-Hz>|off`. Put quotes around paths that contain spaces.
 
 ## 13. Known limits
 

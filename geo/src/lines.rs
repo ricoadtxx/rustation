@@ -77,6 +77,55 @@ fn velocities(traj: &Trajectory) -> Vec<Option<(f64, f64)>> {
         .collect()
 }
 
+/// What the aircraft does during a `FlightSegment`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SegmentKind {
+    Survey,
+    Turn,
+    Transit,
+}
+
+/// One piece of the flight; consecutive segments share their boundary time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FlightSegment {
+    pub t0: GpsTime,
+    pub t1: GpsTime,
+    pub kind: SegmentKind,
+}
+
+/// The whole span of a trajectory cut into survey lines (exactly `survey_lines`), turns (between two
+/// straight stretches) and transit (other straight stretches, and everything before the first and
+/// after the last one). No segment has zero length, so a single-sample trajectory gives none.
+pub fn flight_segments(traj: &Trajectory) -> Vec<FlightSegment> {
+    let survey = survey_lines(traj);
+    let (mut at, end) = traj.span();
+    let mut out = Vec::new();
+    let mut push = |t1: GpsTime, kind: SegmentKind| {
+        if t1 > at {
+            out.push(FlightSegment { t0: at, t1, kind });
+            at = t1;
+        }
+    };
+    for (i, (line, _)) in segments(traj).iter().enumerate() {
+        push(
+            line.t0,
+            if i == 0 {
+                SegmentKind::Transit
+            } else {
+                SegmentKind::Turn
+            },
+        );
+        let kind = if survey.contains(line) {
+            SegmentKind::Survey
+        } else {
+            SegmentKind::Transit
+        };
+        push(line.t1, kind);
+    }
+    push(end, SegmentKind::Transit);
+    out
+}
+
 struct Segment {
     t0: GpsTime,
     t_last: GpsTime,
@@ -340,6 +389,60 @@ mod tests {
         assert!(!parallel(0.0, d(6.0)));
         assert!(!parallel(0.0, std::f64::consts::FRAC_PI_2));
         assert!(survey_lines(&traj(&[(60.0, 0.0, 0.0)])).is_empty());
+    }
+
+    fn check_cover(t: &Trajectory) -> Vec<FlightSegment> {
+        let segs = flight_segments(t);
+        let (start, end) = t.span();
+        assert_eq!(segs.first().map(|s| s.t0), (start < end).then_some(start));
+        assert_eq!(segs.last().map(|s| s.t1), (start < end).then_some(end));
+        assert!(segs.iter().all(|s| s.t0 < s.t1));
+        assert!(segs.windows(2).all(|w| w[0].t1 == w[1].t0));
+        let survey: Vec<SurveyLine> = segs
+            .iter()
+            .filter(|s| s.kind == SegmentKind::Survey)
+            .map(|s| SurveyLine { t0: s.t0, t1: s.t1 })
+            .collect();
+        assert_eq!(survey, survey_lines(t));
+        segs
+    }
+
+    #[test]
+    fn segments_name_survey_turn_and_transit() {
+        use SegmentKind::{Survey, Transit, Turn};
+        let segs = check_cover(&traj(&[
+            (10.0, 0.0, 0.0),
+            (60.0, 0.0, 5.0),
+            (10.0, 90.0, 5.0),
+            (60.0, 180.0, 5.0),
+            (10.0, 0.0, 0.0),
+            (30.0, 120.0, 5.0),
+            (10.0, 0.0, 0.0),
+        ]));
+        let kinds: Vec<SegmentKind> = segs.iter().map(|s| s.kind).collect();
+        // the last straight stretch is off the main axis: transit
+        assert_eq!(
+            kinds,
+            [Transit, Survey, Turn, Survey, Turn, Transit, Transit]
+        );
+    }
+
+    #[test]
+    fn no_straight_stretch_is_one_transit_and_one_sample_is_nothing() {
+        let segs = check_cover(&traj(&[(60.0, 0.0, 0.0)]));
+        assert_eq!(segs.len(), 1);
+        assert_eq!(segs[0].kind, SegmentKind::Transit);
+        assert!(check_cover(&traj(&[])).is_empty());
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config::with_cases(32))]
+        #[test]
+        fn segments_cover_the_span_in_order(
+            legs in proptest::collection::vec((0.0..50.0_f64, 0.0..360.0_f64, 0.0..8.0_f64), 0..6)
+        ) {
+            check_cover(&traj(&legs));
+        }
     }
 
     #[test]
