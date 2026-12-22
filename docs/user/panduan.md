@@ -56,12 +56,16 @@ Belum ada jendela pemilih folder: ketik atau tempel jalur lengkap folder (di Exp
 2. **Folder keluaran (jalur lengkap)**: bawaannya folder `output` di dalam folder proyek.
 3. Di **Folder penerbangan, satu jalur lengkap per baris**, isi penerbangan lalu pilih **Tambah**. Peringatan berawalan "Masalah:" berarti ada berkas yang tidak ada atau ganda.
 4. Buka **Trajektori** (ikon di kiri), halaman **Sumber trajektori**:
-   - **EKF real-time dari berkas .sbg**: bawaan, hanya untuk melihat cepat, bukan untuk pekerjaan survei (terukur sekitar 1,7 m RMSE tinggi).
+   - **EKF real-time dari berkas .sbg**: bawaan, hanya untuk melihat cepat, bukan untuk pekerjaan survei (sekitar 1,7 m RMSE tinggi pada satu penerbangan uji).
    - **Trajektori sendiri (PPK dengan base station, lalu INS)**: pakai ini untuk survei.
+     Dengan trajektori ini, pada satu penerbangan uji terukur selisih tinggi tetap sekitar 0,2 m; penyebabnya belum diketahui. Karena itu tinggi untuk survei memerlukan titik kontrol (strip adjustment plus berkas GCP, bagian 8) dan titik cek yang independen.
+     Di halaman yang sama, **SNR mask**: biarkan bawaan kecuali Anda tahu alasannya. Ia membuang sinyal satelit yang lemah, misalnya di bawah pohon.
 5. Untuk trajektori sendiri, isi halaman **Base station** (bagian 6). Halaman **Ringkasan** menunjukkan yang masih kurang. **Tutup**.
 6. Bila perlu: **Strip adjustment** (bagian 8) dan **Pewarnaan** (bagian 9).
 7. Pilih **Proses semua**. Jendela progres menampilkan langkahnya; **Batalkan** menghentikan proses. Penerbangan yang sudah selesai dilewati lain kali.
 8. Klik penerbangan yang selesai untuk melihat point cloud di tampilan 3D. Angka-angkanya ada di **Hasil: <nama>**.
+
+Pengaturan kalibrasi ada di **Pengaturan** (ikon roda gigi) > **Kalibrasi**, tampil bila ada proyek yang terbuka. Untuk mengetik nilai, pilih **Ketik nilai (halaman LiDAR dan Kamera)** di sana. Nilai LiDAR yang diketik menggantikan pemasangan semua beam; isi keenamnya atau kosongkan semua.
 
 Pengaturan berlaku untuk seluruh proyek. Di dalam dialog, **Pengaturan untuk** memberi satu penerbangan pengaturan trajektori, kalibrasi, atau pewarnaan sendiri. Setelah ada perubahan, muncul **Proses lagi: <nama>**; hasil lama tetap disimpan.
 
@@ -73,16 +77,16 @@ Nilai yang salah di sini menggeser seluruh hasil. Periksa setiap kolom.
 - **Tinggi base (meter)** dan jenisnya:
   - **Tinggi elipsoid**: tinggi dari GNSS.
   - **Tinggi ortometrik**: tinggi dari muka laut rata-rata. Anda juga perlu geoid N: **Ambil geoid N dari berkas .sbg**, atau **Ketik geoid N** (tinggi elipsoid dikurangi tinggi ortometrik).
+    Pakai N dari model geoid yang sama dengan yang dipakai membuat tinggi ortometrik Anda. Nilai di berkas `.sbg` adalah model bawaan sensor di area terbang: pakai hanya bila base berjarak paling jauh beberapa kilometer dari penerbangan.
 - Posisi yang dimaksud adalah **titik di tanah**.
 - **Tinggi antena**: jarak tegak dari titik di tanah ke antena. Pilih **Tinggi antena dari header RINEX**, atau **Ketik tinggi antena**. Isi 0 hanya bila koordinat Anda sudah di antena.
 - **Berkas observasi base**: kosongkan untuk memakai satu-satunya berkas di folder penerbangan.
-- **SNR mask**: biarkan bawaan kecuali Anda tahu alasannya. Ia membuang sinyal satelit yang lemah, misalnya di bawah pohon.
 
 Bila base lebih dari 100 km dari penerbangan, proses berhenti dan menyebut kesalahan yang mungkin (tanda lintang atau bujur, atau keduanya tertukar).
 
 ## 7. Berkas GCP
 
-Berkas teks biasa, paling besar 1 MiB. Baris pertama `ID X Y Z`. Lalu satu titik per baris, dipisah spasi atau tab, desimal memakai titik:
+Berkas teks biasa, paling besar 1 MiB. Baris pertama `ID X Y Z`. Lalu satu titik per baris, dipisah spasi atau tab, desimal memakai titik. Nama titik tidak boleh mengandung spasi:
 
 ```text
 ID X Y Z
@@ -118,7 +122,7 @@ Batasan:
 
 ## 10. Membaca hasil
 
-Tiap proses membuat folder baru `<keluaran>\<nama penerbangan>\` (lalu `<nama>_2`, dan seterusnya); hasil lama tidak pernah ditimpa. Isinya `<nama>.laz`. Dengan trajektori sendiri juga `<nama>.sbet`, berkas akurasi `<nama>_smrmsg.out`, dan folder kerja `<nama>_ppk`. Dengan strip adjustment juga `<nama>_adjust.txt` (koreksi, yang merupakan nilai kalibrasi) dan `<nama>_report.html` (buka di peramban; cetak ke PDF bila perlu).
+Tiap proses membuat folder baru `<keluaran>\<nama penerbangan>\` (lalu `<nama>_2`, dan seterusnya); hasil lama tidak pernah ditimpa. Isinya `<nama>.laz`. Dengan trajektori sendiri juga `<nama>.sbet`, berkas akurasi `<nama>_smrmsg.out`, dan folder kerja `<nama>_ppk` (memuat posisi base). Dengan nilai kalibrasi yang diketik juga `<nama>_overrides.yaml` (nilai kalibrasi). Dengan strip adjustment juga `<nama>_adjust.txt` (koreksi, yang merupakan nilai kalibrasi) dan `<nama>_report.html` (buka di peramban; cetak ke PDF bila perlu). Jangan bagikan `<nama>_ppk`, `<nama>_overrides.yaml`, atau `<nama>_adjust.txt`.
 
 Sistem koordinat point cloud: **UTM WGS84**, zona dipilih dari penerbangan, tinggi adalah tinggi **elipsoid**. Bila proyek Anda memakai tinggi ortometrik atau datum lain, konversikan di perangkat lunak GIS atau CAD.
 
@@ -132,7 +136,10 @@ Angka di **Hasil** (nama angka berbahasa Inggris):
 | `sigma_h_mean_m`, `sigma_v_mean_m` | perkiraan ketidakpastian posisi menurut filter, bukan akurasi terukur |
 | `strip_before_rmse_dz_m`, `strip_rmse_dz_m` | ketidakcocokan tinggi antar jalur sebelum dan sesudah adjustment |
 | `gcp <n>: points ... dz_m`, `gcp_rmse_dz_m` | tinggi point cloud dikurangi tinggi GCP; `none` berarti titik di dekat GCP terlalu sedikit |
+| `gcp_used`, `adjust_gcp_used` | jumlah GCP yang punya cukup titik (minimal 5 dalam 0,5 m) untuk pemeriksaan, dan untuk ikatan tinggi strip adjustment |
 | `points_colored`, `points_uncolored` | dengan pewarnaan: banyaknya titik yang mendapat warna |
+
+Setelah setiap proses dengan berkas GCP, periksa `gcp_used` dan, dengan strip adjustment, `adjust_gcp_used`: keduanya harus di atas 0 dan sama dengan jumlah titik di berkas. GCP yang titik di sekitarnya terlalu sedikit dilewati tanpa galat. Angka 0 biasanya berarti zona UTM salah, kolom X dan Y tertukar, atau titik di luar area terbang; dengan `adjust_gcp_used: 0` tinggi **tidak** diikat ke GCP mana pun.
 
 Di tampilan 3D: **Tampak atas**, **Perspektif**, **Paskan**; warna menurut tinggi, intensitas, jalur terbang, nomor return, atau RGB. Di **Timeline jalur** klik satu segmen untuk menampilkannya sendiri; **Tampilkan semua** mengembalikan.
 
@@ -172,7 +179,8 @@ Opsi `process` yang berguna: `--gcp <berkas>`, `--adjust`, `--strips`, `--zone <
 - Hanya Windows. Hanya Qube 640 dengan XT32M2X.
 - Ambang akurasi terhadap perangkat lunak acuan dan titik kontrol belum ditetapkan; tidak ada angka yang dijanjikan.
 - Di bawah hutan lebat persentase fix PPK bisa turun.
-- Tipe antena base tidak dipakai (offset pusat fase diabaikan, beberapa sentimeter).
+- Dengan trajektori sendiri, pada satu penerbangan uji terukur selisih tinggi tetap sekitar 0,2 m, penyebabnya belum diketahui. Tinggi untuk survei memerlukan GCP (strip adjustment plus berkas GCP) dan titik cek yang independen.
+- Pusat fase antena base dan rover tidak dimodelkan; ini bisa menggeser tinggi sekitar 5 sampai 15 cm.
 - Satu zona UTM per penerbangan; pengecualian zona Norwegia dan Svalbard tidak diterapkan.
 - Trajektori sendiri untuk penerbangan yang melewati batas minggu GPS belum didukung.
 - Jangan membuka proyek yang sama di dua jendela.
@@ -183,7 +191,7 @@ Buat issue di https://github.com/ricoadtxx/rustation/issues (judul dan isi dalam
 
 Kirim: versi (`.\rustation.exe --version`), versi Windows, langkah yang dilakukan, dan teks galatnya.
 
-**Jangan** kirim: berkas penerbangan, foto, ortomosaik, berkas kalibrasi atau namanya, berkas GCP, berkas proyek `rustation-project.yaml` (memuat koordinat base dan nilai kalibrasi), folder hasil, `_adjust.txt`, atau tangkapan layar yang menampilkan peta, koordinat, nama klien, atau jalur folder. Hapus jalur folder, nama klien, tanggal, dan kode EPSG dari teks yang Anda salin.
+**Jangan** kirim: berkas penerbangan, foto, ortomosaik, berkas kalibrasi atau namanya, berkas GCP, berkas proyek `rustation-project.yaml` (memuat koordinat base dan nilai kalibrasi), folder hasil (termasuk `_ppk`, yang memuat posisi base), `_adjust.txt`, `_overrides.yaml`, atau tangkapan layar yang menampilkan peta, koordinat, nama klien, atau jalur folder. Hapus jalur folder, nama klien, tanggal, dan kode EPSG dari teks yang Anda salin.
 
 ## Lisensi
 

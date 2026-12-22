@@ -55,8 +55,15 @@ function Get-PeImports {
 
 if (-not $Rtklib) { throw 'give -Rtklib <folder with convbin.exe and rnx2rtkp.exe>' }
 $Rtklib = (Resolve-Path -LiteralPath $Rtklib).Path
-foreach ($t in 'convbin.exe', 'rnx2rtkp.exe') {
-    if (-not (Test-Path -LiteralPath (Join-Path $Rtklib $t))) { throw "missing $t in the RTKLIB folder" }
+# the two programs of RTKLIB_EX_2.5.1.zip (get-rtklib.ps1 pins the zip)
+$pinned = @{
+    'convbin.exe'  = '245647b373cdc95f369dac2187027b36fe7dd0e035c57e2d48582bfb72f75d0b'
+    'rnx2rtkp.exe' = 'e3dcb3d7ebc57ed8fb3d48f6be2de70c0744b6ad56913846e4b303297a348926'
+}
+foreach ($t in $pinned.Keys) {
+    $path = Join-Path $Rtklib $t
+    if (-not (Test-Path -LiteralPath $path)) { throw "missing $t in the RTKLIB folder" }
+    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $pinned[$t]) { throw "$t is not the RTKLIB-EX 2.5.1 program (hash mismatch)" }
 }
 if (-not $OutDir) { $OutDir = Join-Path $root 'target\dist' }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
@@ -101,12 +108,16 @@ try {
     New-Item -ItemType Directory -Force (Join-Path $stage 'rtklib'), (Join-Path $stage 'docs\user') | Out-Null
     Copy-Item -LiteralPath (Join-Path $bin 'rustation.exe'), (Join-Path $bin 'rustation-gui.exe') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $Rtklib 'convbin.exe'), (Join-Path $Rtklib 'rnx2rtkp.exe') -Destination (Join-Path $stage 'rtklib')
-    Copy-Item -LiteralPath 'LICENSE', 'README.md', 'dist\LICENSE-RTKLIB.txt' -Destination $stage
+    Copy-Item -LiteralPath 'LICENSE', 'dist\LICENSE-RTKLIB.txt' -Destination $stage
     Copy-Item -LiteralPath 'docs\user\panduan.md', 'docs\user\guide.md' -Destination (Join-Path $stage 'docs\user')
 
     $notices = Join-Path $stage 'THIRD-PARTY.html'
     Invoke-Checked cargo @('about', 'generate', '--locked', '--fail', '--workspace', '-c', 'dist\about.toml', '-o', $notices, 'dist\about.hbs')
     if (-not (Test-Path -LiteralPath $notices) -or (Get-Item -LiteralPath $notices).Length -lt 10000) { throw 'third-party notices are missing or empty' }
+    # a licence text without its holder is no notice: add a clarify entry to about.toml
+    if ([IO.File]::ReadAllText($notices) -match '(<|&lt;)\s*(year|copyright holders?|owner)\s*(>|&gt;)') {
+        throw "third-party notices hold the placeholder '$($Matches[0])'"
+    }
 
     $user = [Environment]::UserName
     foreach ($exe in 'rustation.exe', 'rustation-gui.exe', 'rtklib\convbin.exe', 'rtklib\rnx2rtkp.exe') {

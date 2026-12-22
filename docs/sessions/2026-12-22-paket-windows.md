@@ -4,5 +4,5 @@
 - Selesai: `dist/` (package, get-rtklib, smoke, about, LICENSE-RTKLIB), `release.yml`, `docs/user/` ID+EN, README/ROADMAP/CHANGELOG.
 - Keputusan: `dist` (cargo-dist) dibuang, tak bisa satukan biner dua paket (ADR-008 revisi). CRT statis. Notice lewat cargo-about 0.9.3.
 - Ponytail lite, caveman: jalan.
-- Panduan memuat pewarnaan dari branch gui-color/ortho-color: merge itu dulu sebelum tag.
+- Temuan review diperbaiki: clarify libm/dpi, hash exe RTKLIB, smoke RTKLIB, README keluar zip, BOM GCP, panduan (bias 0,2 m, pusat antena, geoid N, gcp_used).
 - Belum: workflow jalan di GitHub, uji PC bersih tanpa VC++/Smart App Control, review silang.

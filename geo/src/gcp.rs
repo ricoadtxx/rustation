@@ -54,7 +54,10 @@ impl std::error::Error for GcpError {}
 /// Read a whitespace-separated GCP file: header `ID X Y Z`, then `ID easting northing height` per line.
 /// IDs are ignored; empty lines are skipped.
 pub fn read_gcp(text: &str) -> Result<Vec<Gcp>, GcpError> {
+    // Excel and Notepad may save a UTF-8 byte order mark
     let mut lines = text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(text)
         .lines()
         .enumerate()
         .filter(|(_, l)| !l.trim().is_empty());
@@ -183,6 +186,7 @@ mod tests {
         assert!((g[0].northing_m - 9_000_000.25).abs() < 1e-9);
         assert!((g[1].h_m - 20.0).abs() < 1e-9);
         assert!(read_gcp("id x y z\nA 1 2 3").is_ok());
+        assert!(read_gcp("\u{feff}ID X Y Z\nA 1 2 3").is_ok());
     }
 
     #[test]

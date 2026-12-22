@@ -6,7 +6,15 @@ on:
   push:
     tags: ['v*.*.*']
   pull_request:
-    paths: ['dist/**', '.github/workflows/release.yml']
+    paths:
+      - 'dist/**'
+      - '.github/workflows/release.yml'
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - 'deny.toml'
+      - 'rust-toolchain.toml'
+      - 'LICENSE'
+      - 'docs/user/**'
   workflow_dispatch:
 
 permissions:
@@ -58,6 +66,16 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: rustation-windows
+      # `gh release view` does not find a draft by its tag in every version, so list them all.
+      - name: Stop if the tag already has a release or a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name')
+          if grep -Fxq -- "$GITHUB_REF_NAME" <<< "$tags"; then
+            echo "::error::a release or draft for $GITHUB_REF_NAME already exists; delete it first, then run this job again"
+            exit 1
+          fi
       - env:
           GH_TOKEN: ${{ github.token }}
         run: >

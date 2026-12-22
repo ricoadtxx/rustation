@@ -5,6 +5,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ## Unreleased
 
 ### Changed
+- A GCP file saved with a UTF-8 byte order mark is accepted.
 - `rustation ppk` and `sbet` stop before RTKLIB runs when `--base-llh` is more than 100 km from the flight, and name the sign or latitude/longitude swap that would fix it.
 - Desktop application: every processing run writes into its own result folder `<output>/<name>/` (`<name>_2`, ...) instead of a single `.laz` file.
 - Survey line detection keeps only lines parallel to the flight's main axis (within 5 degrees; the axis with the most parallel flight time): transit, turn and cross legs are no longer survey lines. sample1 now gives 14 lines, matching the flight plan (was 19). Changes the per-line output of `rustation ppk` and `point_source_id` in `rustation process`.

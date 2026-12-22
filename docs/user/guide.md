@@ -56,12 +56,16 @@ There is no folder selection window yet: type or paste full folder paths (in Exp
 2. **Output folder (full path)**: by default the folder `output` inside the project folder.
 3. In **Flight folders, one full path per line**, enter the flights and choose **Add**. A warning starting with "Problem:" means a file is missing or appears twice.
 4. Open **Trajectory** (icon on the left), page **Trajectory source**:
-   - **Real-time EKF from the .sbg file**: the default, for a quick look only, not for survey work (measured about 1.7 m height RMSE).
+   - **Real-time EKF from the .sbg file**: the default, for a quick look only, not for survey work (about 1.7 m height RMSE on one test flight).
    - **Own trajectory (PPK with a base station, then INS)**: use this for survey work.
+     With it, a constant height offset of about 0.2 m was measured on one test flight; the cause is not known yet. For survey heights you therefore need ground control points (strip adjustment plus GCP file, section 8) and independent check points.
+     On the same page, **SNR mask**: keep the default unless you know why to change it. It drops weak satellite signals, for example under trees.
 5. For an own trajectory fill in the page **Base station** (section 6). The page **Summary** shows what is still missing. **Close**.
 6. Optional: **Strip adjustment** (section 8) and **Colouring** (section 9).
 7. Choose **Process all**. A progress window shows the step; **Cancel** stops the run. Flights already done are skipped next time.
 8. Click a finished flight to see its cloud in the 3D view. Its figures are under **Result: <name>**.
+
+Calibration settings are under **Settings** (gear icon) > **Calibration**, shown when a project is open. To type values, choose **Typed values (LiDAR and Camera pages)** there. Typed LiDAR values replace the mounting of all beams; fill all six or none.
 
 The settings apply to the whole project. In a dialog, **Settings for** lets you give one flight its own trajectory, calibration or colouring. After a change, **Process again: <name>** appears; the old result is kept.
 
@@ -73,16 +77,16 @@ A wrong value here shifts the whole result. Check each field.
 - **Base height (metres)** and its type:
   - **Ellipsoid height**: the height GNSS gives.
   - **Orthometric height**: height from mean sea level. You then also need the geoid N: **Take the geoid N from the .sbg file**, or **Type the geoid N** (ellipsoid height minus orthometric height).
+    Use the N of the same geoid model your orthometric height was made with. The value in the `.sbg` file is the sensor's own model at the flight area: use it only for a base within a few kilometres of the flight.
 - The position is that of the **ground mark**.
 - **Antenna height**: the vertical distance from the ground mark to the antenna. Either **Antenna height from the RINEX header**, or **Type the antenna height**. Type 0 only if your coordinates are already at the antenna.
 - **Base observation file**: leave empty to use the only one in the flight folder.
-- **SNR mask**: keep the default unless you know why to change it. It drops weak satellite signals, for example under trees.
 
 If the base is more than 100 km from the flight, processing stops and names the likely mistake (sign of latitude or longitude, or the two swapped).
 
 ## 7. GCP file
 
-A plain text file, at most 1 MiB. The first line is `ID X Y Z`. Then one point per line, separated by spaces or tabs, with a decimal point:
+A plain text file, at most 1 MiB. The first line is `ID X Y Z`. Then one point per line, separated by spaces or tabs, with a decimal point. A point name must not contain spaces:
 
 ```text
 ID X Y Z
@@ -118,7 +122,7 @@ Limits:
 
 ## 10. Reading the result
 
-Each run makes a new folder `<output>\<flight name>\` (then `<name>_2`, and so on); earlier results are never overwritten. It holds `<name>.laz`. With an own trajectory also `<name>.sbet`, the accuracy file `<name>_smrmsg.out` and the working folder `<name>_ppk`. With strip adjustment also `<name>_adjust.txt` (the corrections, which are calibration values) and `<name>_report.html` (open it in a browser; print to PDF if needed).
+Each run makes a new folder `<output>\<flight name>\` (then `<name>_2`, and so on); earlier results are never overwritten. It holds `<name>.laz`. With an own trajectory also `<name>.sbet`, the accuracy file `<name>_smrmsg.out` and the working folder `<name>_ppk` (it holds the base position). With typed calibration values also `<name>_overrides.yaml` (calibration values). With strip adjustment also `<name>_adjust.txt` (the corrections, which are calibration values) and `<name>_report.html` (open it in a browser; print to PDF if needed). Do not share `<name>_ppk`, `<name>_overrides.yaml` or `<name>_adjust.txt`.
 
 Coordinate system of the point cloud: **UTM WGS84**, zone chosen from the flight, heights are **ellipsoid** heights. If your project uses orthometric heights or another datum, convert in your GIS or CAD software.
 
@@ -132,7 +136,10 @@ Figures under **Result**:
 | `sigma_h_mean_m`, `sigma_v_mean_m` | the filter's own estimate of position uncertainty, not a measured accuracy |
 | `strip_before_rmse_dz_m`, `strip_rmse_dz_m` | height mismatch between lines before and after adjustment |
 | `gcp <n>: points ... dz_m`, `gcp_rmse_dz_m` | cloud height minus GCP height; `none` means too few points near the GCP |
+| `gcp_used`, `adjust_gcp_used` | number of GCPs with enough points (at least 5 within 0.5 m) for the check, and for the height tie of the strip adjustment |
 | `points_colored`, `points_uncolored` | with colouring: how many points got a colour |
+
+After every run with a GCP file, check `gcp_used` and, with strip adjustment, `adjust_gcp_used`: both must be above 0 and equal the number of points in the file. A GCP with too few points around it is left out without an error. 0 usually means a wrong UTM zone, swapped X and Y columns, or points outside the flown area; with `adjust_gcp_used: 0` the height was **not** tied to any GCP.
 
 In the 3D view: **Top view**, **Perspective**, **Fit**; colour by height, intensity, flight line, return number or RGB. In the **Line timeline** click a segment to show it alone; **Show all** restores.
 
@@ -172,7 +179,8 @@ Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <fo
 - Windows only. Only the Qube 640 with the XT32M2X.
 - Accuracy thresholds against reference software and control points are not set yet; no figure is promised.
 - Under dense forest the PPK fix rate may drop.
-- The base antenna type is not used (phase centre offset ignored, a few centimetres).
+- With an own trajectory a constant height offset of about 0.2 m was measured on one test flight, cause not known yet. Survey heights need GCPs (strip adjustment plus GCP file) and independent check points.
+- The antenna phase centres of base and rover are not modelled; this can shift heights by about 5 to 15 cm.
 - One UTM zone per flight; the Norway and Svalbard zone exceptions are not applied.
 - An own trajectory for a flight that crosses the GPS week boundary is not supported.
 - Do not open the same project in two windows.
@@ -183,7 +191,7 @@ Open an issue at https://github.com/ricoadtxx/rustation/issues. The issues are *
 
 Send: the version (`.\rustation.exe --version`), your Windows version, the steps you took, and the error text.
 
-Do **not** send: flight files, photos, orthomosaics, calibration files or their names, GCP files, the project file `rustation-project.yaml` (it holds base coordinates and calibration values), result folders, `_adjust.txt`, or screenshots that show a map, coordinates, client names or folder paths. Remove folder paths, client names, dates and the EPSG code from text you copy.
+Do **not** send: flight files, photos, orthomosaics, calibration files or their names, GCP files, the project file `rustation-project.yaml` (it holds base coordinates and calibration values), result folders (including `_ppk`, which holds the base position), `_adjust.txt`, `_overrides.yaml`, or screenshots that show a map, coordinates, client names or folder paths. Remove folder paths, client names, dates and the EPSG code from text you copy.
 
 ## Licences
 
