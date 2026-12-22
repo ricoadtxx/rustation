@@ -8,8 +8,13 @@ use std::io::{BufReader, Write};
 use std::path::Path;
 use std::time::Instant;
 
-use rustation_geo::wgs84::ecef_to_geodetic;
-use rustation_geo::{Georeferencer, QUBE640_AXIS_MAP, Utm, trajectory_from_sbg};
+use rustation_geo::tolerance::GCP_RADIUS_M;
+use rustation_geo::wgs84::{Geodetic, ecef_to_geodetic};
+use rustation_geo::{
+    Body, GcpTally, Georeferencer, Ned, QUBE640_AXIS_MAP, Rot, Sample, SurveyLine, Trajectory, Utm,
+    read_gcp, survey_lines, trajectory_from_sbg,
+};
+use rustation_ins::read_sbet;
 use rustation_lasio::{Options, Point, Writer};
 use rustation_parse::calib::LidarCalibration;
 use rustation_parse::hesai::{DEFAULT_MIN_RANGE_M, HesaiReader};
@@ -27,6 +32,7 @@ const INTENSITY_SCALE: u16 = 256;
 /// LAS coordinate offsets are rounded to whole kilometres of the flight's middle position.
 const OFFSET_STEP_M: f64 = 1000.0;
 const MAX_SCAN_ANGLE_DEG: f64 = 180.0;
+const SECONDS_PER_WEEK: i64 = 604_800;
 
 struct Args<'a> {
     flight: &'a Path,
@@ -37,6 +43,8 @@ struct Args<'a> {
     scan_angle_rad: Option<f64>,
     from_s: Option<f64>,
     to_s: Option<f64>,
+    trajectory: Option<&'a Path>,
+    gcp: Option<&'a Path>,
 }
 
 #[derive(Default)]
@@ -75,6 +83,7 @@ pub(crate) fn parse_f64(s: &str, name: &str) -> Result<f64, CliError> {
 fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     let (mut flight, mut out, mut calib, mut overrides) = (None, None, None, None);
     let (mut zone, mut scan, mut from_s, mut to_s) = (None, None, None, None);
+    let (mut trajectory, mut gcp) = (None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if !a.starts_with('-') {
@@ -100,6 +109,8 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
                 }
                 scan.replace(deg.to_radians()).is_some()
             }
+            "--trajectory" => trajectory.replace(Path::new(v)).is_some(),
+            "--gcp" => gcp.replace(Path::new(v)).is_some(),
             "--from" => from_s.replace(parse_f64(v, a)?).is_some(),
             "--to" => to_s.replace(parse_f64(v, a)?).is_some(),
             _ => return Err(usage(format!("unknown option: {a}"))),
@@ -134,6 +145,8 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         scan_angle_rad: scan,
         from_s,
         to_s,
+        trajectory,
+        gcp,
     })
 }
 
@@ -170,9 +183,19 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let profile = find_one(&calib_dir, "profile", "calibration folder")?
         .ok_or_else(|| fail("no *.profile file in the calibration folder"))?;
 
-    let (traj, report) = trajectory_from_sbg(BufReader::new(open(&sbg, "sbg")?))
+    let (sbg_traj, report) = trajectory_from_sbg(BufReader::new(open(&sbg, "sbg")?))
         .map_err(|e| fail(format!("sbg: {e}")))?;
     let leap = report.clock.leap_seconds;
+    let traj = match a.trajectory {
+        Some(p) => sbet_trajectory(p, sbg_traj.span().0)?,
+        None => sbg_traj,
+    };
+    let lines = survey_lines(&traj);
+    let gcps = a
+        .gcp
+        .map(|p| read_gcp(&read_text(p, "gcp")?).map_err(|e| fail(e.to_string())))
+        .transpose()?;
+    let mut tally = gcps.as_deref().map(|g| GcpTally::new(g, GCP_RADIUS_M));
     let mut lidar = LidarCalibration::from_yaml(&read_text(&profile, "profile")?)
         .map_err(|e| fail(e.to_string()))?;
     if let Some(o) = a.overrides {
@@ -252,6 +275,10 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
                 continue;
             };
             let u = utm.forward(&ecef_to_geodetic(&ecef));
+            let line_id = line_id_at(&lines, r.time);
+            if let Some(t) = &mut tally {
+                t.add(u.easting_m, u.northing_m, u.h_m, line_id);
+            }
             // Created at the first point: its return lies inside the trajectory, so its packet
             // carries a real date (not a pre-lock virtual one); the system clock is never used.
             let w = match &mut writer {
@@ -278,7 +305,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
                 return_number: r.return_number,
                 number_of_returns: r.number_of_returns,
                 scan_angle_rad: angle,
-                point_source_id: 0,
+                point_source_id: line_id,
                 rgb: None,
             })
             .map_err(|e| fail(e.to_string()))?;
@@ -293,8 +320,14 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         return Err(fail("point count differs from the writer's count"));
     }
 
-    let out = format!(
-        "packets: {}\npackets_bad_utc: {}\nreturns: {}\noutside_window: {}\nscan_angle_dropped: {}\noutside_trajectory: {}\npoints_written: {}\ncrs: EPSG:{}\nseconds: {:.1}\n",
+    let mut out = format!(
+        "trajectory: {}\nlines: {}\npackets: {}\npackets_bad_utc: {}\nreturns: {}\noutside_window: {}\nscan_angle_dropped: {}\noutside_trajectory: {}\npoints_written: {}\ncrs: EPSG:{}\nseconds: {:.1}\n",
+        if a.trajectory.is_some() {
+            "sbet"
+        } else {
+            "sbg"
+        },
+        lines.len(),
         n.packets,
         n.packets_bad_utc,
         n.returns,
@@ -305,7 +338,89 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         utm.epsg(),
         start.elapsed().as_secs_f64()
     );
+    if let Some(t) = tally {
+        out.push_str(&gcp_summary(t));
+    }
     std::io::stdout()
         .write_all(out.as_bytes())
         .map_err(|e| fail(format!("cannot write output: {e}")))
+}
+
+/// Trajectory from an SBET file. SBET time is seconds of week: the week is the one that puts the
+/// first record closest to `sbg_start` (handles a start near a week boundary).
+fn sbet_trajectory(path: &Path, sbg_start: GpsTime) -> Result<Trajectory, CliError> {
+    let recs =
+        read_sbet(BufReader::new(open(path, "sbet")?)).map_err(|e| fail(format!("sbet: {e}")))?;
+    let first = recs.first().ok_or_else(|| fail("sbet: no records"))?;
+    if !recs
+        .iter()
+        .all(|r| (0.0..SECONDS_PER_WEEK as f64).contains(&r.sow_s))
+    {
+        return Err(fail("sbet: time is not a second of week in [0, 604800)"));
+    }
+    let at = |week: i64, sow: f64| {
+        GpsTime::from_ns(
+            week.saturating_mul(SECONDS_PER_WEEK)
+                .saturating_mul(NS_PER_S as i64)
+                .saturating_add((sow * NS_PER_S).round() as i64),
+        )
+    };
+    let w0 = sbg_start.week_sow().0;
+    let week = (w0 - 1..=w0 + 1)
+        .min_by_key(|&w| (at(w, first.sow_s).as_ns() - sbg_start.as_ns()).abs())
+        .unwrap_or(w0);
+    let samples = recs
+        .iter()
+        .map(|r| Sample {
+            t: at(week, r.sow_s),
+            position: Geodetic {
+                lat_rad: r.lat_rad,
+                lon_rad: r.lon_rad,
+                h_m: r.h_m,
+            }
+            .to_ecef(),
+            attitude: Rot::<Body, Ned>::from_rpy(r.roll_rad, r.pitch_rad, r.heading_rad),
+        })
+        .collect();
+    Trajectory::from_samples(samples).map_err(|e| fail(format!("sbet: {e}")))
+}
+
+/// 1-based index of the survey line holding `t`, 0 when none. `lines` is sorted by time.
+fn line_id_at(lines: &[SurveyLine], t: GpsTime) -> u16 {
+    let i = lines.partition_point(|l| l.t0 <= t);
+    match i.checked_sub(1).and_then(|k| lines.get(k)) {
+        Some(l) if t <= l.t1 => u16::try_from(i).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Residual lines of the GCP check: counts and dz only, never coordinates.
+fn gcp_summary(t: GcpTally) -> String {
+    let mut s = String::new();
+    let mut medians = Vec::new();
+    for r in t.finish() {
+        let k = r.index + 1;
+        match r.dz_median_m {
+            Some(d) => {
+                s.push_str(&format!("gcp {k}: points {} dz_m {d:.3}\n", r.points));
+                medians.push(d);
+            }
+            None => s.push_str(&format!("gcp {k}: points {} dz_m none\n", r.points)),
+        }
+        for (line, points, d) in r.per_line {
+            s.push_str(&format!(
+                "gcp {k} line {line}: points {points} dz_m {d:.3}\n"
+            ));
+        }
+    }
+    s.push_str(&format!("gcp_used: {}\n", medians.len()));
+    if !medians.is_empty() {
+        let n = medians.len() as f64;
+        let mean = medians.iter().sum::<f64>() / n;
+        let rmse = (medians.iter().map(|d| d * d).sum::<f64>() / n).sqrt();
+        s.push_str(&format!(
+            "gcp_mean_dz_m: {mean:.3}\ngcp_rmse_dz_m: {rmse:.3}\n"
+        ));
+    }
+    s
 }

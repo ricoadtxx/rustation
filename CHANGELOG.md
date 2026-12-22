@@ -8,6 +8,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 - The scanner model is the YellowScan Qube 640 (was written Qube 240). `geo::QUBE240_AXIS_MAP` is renamed `QUBE640_AXIS_MAP`; its value, measured from flight data, is unchanged.
 
 ### Added
+- `rustation process --trajectory <file.sbet>` uses our own SBET instead of the `.sbg` EKF; `--gcp <file>` prints the vertical residual (dz, median within 0.5 m) of the written cloud at each GCP, per GCP and per survey line, with mean and RMSE. `point_source_id` is now the survey line number (1-based, 0 outside lines); the summary shows `trajectory:` and `lines:`. Library: `geo::{read_gcp, GcpTally}`.
 - `rustation sbet <flight_dir> -o <out.sbet> --base-llh <lat,lon,h>`: PPK + INS forward filter + RTS smoother to an SBET trajectory at IMU rate and a `<out_stem>_smrmsg.out` accuracy file (reference point = IMU, heading `[0, 360)`, smrmsg angles in arc-minutes; see `docs/research/sbet.md`). Prints counts and statistics only. Library: `rustation_ins::{write_sbet, write_smrmsg, read_sbet, read_smrmsg}`.
 - `rustation` command line skeleton: `--version` and `--help`.
 - `rustation info <file|folder> [--overrides <yaml>]`: summary of a `.sbg`, `.hesai`, `.ys`, `.profile`, or `.camera` file, or of a whole flight folder (counts, clock fit, IMU time span, packet statistics). Calibration shows only a summary, never values or file names.

@@ -67,6 +67,15 @@ Keputusan pemilik untuk 2.1: waktu GPS = Adjusted Standard GPS Time, skala koord
 | 4d | Perbandingan dengan laporan SBET vendor (keputusan pemilik: laporan cukup, tanpa SBET per epoch) | selesai 2026-12-22 untuk angka laporan sample1; posisi absolut dicek lewat GCP di langkah 5 |
 
 ### Langkah 5: Strip adjustment dan GCP
+- Strip adjustment wajib jalan tanpa GCP; GCP opsional (hanya sample1 yang punya). Acuan: laporan strip vendor sample1 di `data/MANIFEST.md`.
+- Koreksi butuh data sensor mentah (boresight), jadi GCP dan selisih strip dihitung di dalam pipeline `process`, bukan dari LAS.
+
+| Sub-langkah | Isi | Status |
+|---|---|---|
+| 5a | `process --trajectory <sbet>` dan `--gcp <file>`: residual tinggi per GCP dan per jalur; `point_source_id` = nomor jalur | selesai 2026-12-22 ([validasi-gcp.md](../research/validasi-gcp.md)); sample1 RMSE 0,221 m (vendor awal 0,185 m) |
+| 5b | Selisih tinggi antar-strip di area tumpang-tindih (mean, std, RMSE) | belum |
+| 5c | Strip adjustment robust: boresight + koreksi per strip, iteratif, tanpa GCP; ikatan tinggi GCP opsional | belum |
+| 5d | Laporan dan proses ulang otomatis saat koreksi berubah | belum |
 ### Langkah 6: Pewarnaan
 ### Langkah 7: Aplikasi desktop dan paket Windows
 - Spike `spike/gui-pointcloud` sebelum GUI dikerjakan (syarat ADR-005). ADR bahasa UI dan mekanisme teks pesan dibuat sebelum string UI pertama.

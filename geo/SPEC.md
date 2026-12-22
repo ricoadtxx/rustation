@@ -3,7 +3,7 @@
 ## Tujuan
 Mengubah titik sensor menjadi koordinat peta memakai trajektori dan kalibrasi, menyesuaikan antar-strip, dan mengikat ke GCP.
 
-Langkah 2.2: tipe frame dan konvensi. Langkah 2.3: trajektori EKF real-time dan interpolasinya. Langkah 2.4a: georeferensi titik lidar dan alat QC untuk memilih `R_nominal`. Langkah 2.4b (sekarang): proyeksi UTM. Strip adjustment dan GCP belum ada. Konvensi lengkap dan contoh numerik: [docs/frames.md](../docs/frames.md).
+Langkah 2.2: tipe frame dan konvensi. Langkah 2.3: trajektori EKF real-time dan interpolasinya. Langkah 2.4a: georeferensi titik lidar dan alat QC untuk memilih `R_nominal`. Langkah 2.4b (sekarang): proyeksi UTM. Langkah 5a: GCP (`gcp`). Strip adjustment belum ada. Konvensi lengkap dan contoh numerik: [docs/frames.md](../docs/frames.md).
 
 ## API publik
 - Frame (tipe kosong): `Sensor`, `Body` (FRD), `Ned`, `Ecef`.
@@ -28,9 +28,10 @@ Langkah 2.2: tipe frame dan konvensi. Langkah 2.3: trajektori EKF real-time dan 
 - `qc::spread_metric(&[Vec3<Ned>]) -> Option<Spread>`: sebaran vertikal (p90 - p10 komponen down) per sel 1 m, median atas sel dengan >= 10 titik; alat peringkat hipotesis, bukan angka akurasi.
 - `examples/axis_search.rs <folder_penerbangan> <folder_kalibrasi_lidar> [stride] [radius_m]`: menyaring `AxisMap::ALL` secara fisik dan mencetak tabel sebaran per kandidat dan hipotesis waktu (UTC atau GPST). Hanya angka metrik yang dicetak.
 - `survey_lines(&Trajectory) -> Vec<SurveyLine { t0, t1 }>`: jalur terbang dari trajektori EKF, satu kali lewat. Kecepatan di sampel i = selisih posisi ke sampel pertama >= 1 s kemudian, diputar ke NED (`R_ne` di sampel i); arah = `atan2(v_e, v_n)` (dari utara ke timur), laju = `hypot(v_n, v_e)`. Jalur mulai saat laju >= `LINE_MIN_SPEED_MPS` dan berakhir saat laju lebih rendah, saat sudut antara arah sekarang dan arah rata-rata jalur (jumlah vektor arah satuan, dibandingkan dengan `atan2(cross, dot)`) > `LINE_HEADING_RAD`, atau saat ada celah > `MAX_GAP_NS`. Setelah putus karena arah, jalur berikutnya mulai di sampel yang sama. Segmen < `LINE_MIN_DURATION_S` dibuang. `t1` = waktu sampel terakhir yang punya kecepatan (detik terakhir trajektori tidak punya kecepatan maju, jadi jalur di ujung berakhir hingga 1 s lebih awal). `Debug` hanya menampilkan waktu.
+- `Gcp { easting_m, northing_m, h_m }` (`Debug` disamarkan); `read_gcp(&str) -> Result<Vec<Gcp>, GcpError>`: header `ID X Y Z` (tidak peka huruf besar), pemisah spasi apa pun, titik desimal, baris kosong dilewati, ID diabaikan; `GcpError` (`BadHeader`, `BadColumns { line }`, `BadNumber { line }`, `Empty`) hanya memuat nomor baris. `GcpTally::new(&[Gcp], radius_m)`, `add(easting, northing, z, line: u16)`, `finish() -> Vec<GcpResidual { index, points, dz_median_m: Option<f64>, per_line: Vec<(u16, usize, f64)> }>`: dz = z - h GCP untuk titik dalam radius horizontal; median (urut `total_cmp`) hanya bila titik >= `GCP_MIN_POINTS`; `per_line` hanya jalur dengan >= `GCP_MIN_POINTS`, urut nomor jalur.
 - `Utm { zone, south }`: UTM WGS84 (deret Krueger orde 6, Karney 2011; k0 0,9996, FE 500000, FN 0 atau 10000000 di selatan). `new(zone 1..=60, south) -> Result<_, GeoError>`, `for_geodetic(&Geodetic)` (zona dari bujur, `south` dari tanda lintang; satu zona per penerbangan, dipilih dari titik tengah), `zone()`, `south()`, `forward(&Geodetic) -> UtmPoint`, `inverse(&UtmPoint) -> Geodetic`, `epsg()` (326xx/327xx), `wkt()` (OGC WKT 1 untuk header LAS). Tinggi elipsoid diteruskan tanpa diubah. Tanpa pengecualian zona Norwegia/Svalbard. Akurasi diuji untuk titik dalam 10° dari meridian tengah; zona pilihan pemanggil yang jauh dari titik tidak dicek (deret Krüger akurat sampai sekitar 3900 km dari meridian tengah).
 - `UtmPoint { easting_m, northing_m, h_m }`.
-- `tolerance`: `TM_M` (galat TM maju/balik terhadap TMcoords Karney dan roundtrip, 1e-6 m), `TM_SCALE_REL`, `NEWTON_REL`, `PUBLISHED_MM` (tes), `MAX_GAP_NS` (50 ms), `QC_CELL_M`, `QC_MIN_CELL_POINTS`, `LINE_MIN_SPEED_MPS` (3 m/s), `LINE_HEADING_RAD` (10 derajat), `LINE_MIN_DURATION_S` (20 s), plus konstanta toleransi tes (roundtrip, rotasi, sikap, contoh).
+- `tolerance`: `TM_M` (galat TM maju/balik terhadap TMcoords Karney dan roundtrip, 1e-6 m), `TM_SCALE_REL`, `NEWTON_REL`, `PUBLISHED_MM` (tes), `MAX_GAP_NS` (50 ms), `QC_CELL_M`, `QC_MIN_CELL_POINTS`, `LINE_MIN_SPEED_MPS` (3 m/s), `LINE_HEADING_RAD` (10 derajat), `LINE_MIN_DURATION_S` (20 s), `GCP_RADIUS_M` (0,5 m, asumsi), `GCP_MIN_POINTS` (5, asumsi), plus konstanta toleransi tes (roundtrip, rotasi, sikap, contoh).
 
 ## Invariant
 - f64 dan satuan SI (radian, meter) di dalam kode. Derajat hanya di batas I/O.
@@ -46,7 +47,7 @@ Langkah 2.2: tipe frame dan konvensi. Langkah 2.3: trajektori EKF real-time dan 
 ## Non-goals
 - Klasifikasi ground (v0.4+).
 - CRS selain UTM WGS84 ([ADR-011](../docs/adr/ADR-011-crs.md)), geoid dan tinggi ortometrik.
-- Strip adjustment dan GCP (langkah berikutnya).
+- Strip adjustment (langkah berikutnya); penyesuaian terhadap GCP juga belum ada, hanya pengukuran residual.
 
 ## Rujukan
 AGENTS.md §4, §6; ADR-004; ADR-006; docs/frames.md

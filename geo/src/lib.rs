@@ -3,6 +3,7 @@
 
 mod axis_map;
 mod frame;
+mod gcp;
 mod georef;
 mod lines;
 pub mod qc;
@@ -14,6 +15,7 @@ pub mod wgs84;
 
 pub use axis_map::{AxisMap, GeoError};
 pub use frame::{Body, Ecef, Ned, Rot, Sensor, Vec3};
+pub use gcp::{Gcp, GcpError, GcpResidual, GcpTally, read_gcp};
 pub use georef::{Georeferencer, LidarMount, LocalNed, QUBE640_AXIS_MAP, georeference};
 pub use lines::{SurveyLine, survey_lines};
 pub use trajectory::{

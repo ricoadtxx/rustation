@@ -71,6 +71,8 @@ fn flight(sample: &str, stem: &str) {
         let key = l.split(':').next().unwrap_or_default();
         assert!(
             [
+                "trajectory",
+                "lines",
                 "packets",
                 "packets_bad_utc",
                 "returns",

@@ -169,9 +169,15 @@ pub(crate) fn open(path: &Path, kind: &str) -> Result<File, CliError> {
 pub(crate) fn read_text(path: &Path, kind: &str) -> Result<String, CliError> {
     let mut s = String::new();
     open(path, kind)?
-        .take(YAML_READ_CAP)
+        .take(YAML_READ_CAP + 1)
         .read_to_string(&mut s)
         .map_err(|e| fail(format!("cannot read {kind} file: {e}")))?;
+    // A silently cut file would parse as a shorter one (dropped GCPs or calibration lines).
+    if s.len() as u64 > YAML_READ_CAP {
+        return Err(fail(format!(
+            "{kind} file is larger than {YAML_READ_CAP} bytes"
+        )));
+    }
     Ok(s)
 }
 

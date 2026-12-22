@@ -61,3 +61,11 @@ pub const LINE_HEADING_RAD: f64 = 10.0 * std::f64::consts::PI / 180.0;
 
 /// Shortest duration of a segment that is kept as a survey line, seconds. Owner-approved 2026-12-22.
 pub const LINE_MIN_DURATION_S: f64 = 20.0;
+
+/// Horizontal radius around a GCP within which written points count as on the GCP, metres. Assumption (`asumsi`): small enough to stay on a
+/// flat target, large enough to hold a few returns at survey density; to be set from the first measurement.
+pub const GCP_RADIUS_M: f64 = 0.5;
+
+/// Fewest points within `GCP_RADIUS_M` that make a GCP (or a line at a GCP) report a median dz.
+/// Assumption (`asumsi`): with fewer, the median is not stable.
+pub const GCP_MIN_POINTS: usize = 5;
