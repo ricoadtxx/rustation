@@ -176,7 +176,10 @@ pub fn write_sbet<W: Write>(
             vel_ned_mps: [v.x, v.y, v.z],
             roll_rad: roll,
             pitch_rad: pitch,
-            heading_rad: heading.rem_euclid(TWO_PI),
+            // rem_euclid of a tiny negative angle rounds to exactly 2 pi: keep [0, 2 pi)
+            heading_rad: Some(heading.rem_euclid(TWO_PI))
+                .filter(|h| *h < TWO_PI)
+                .unwrap_or(0.0),
             wander_rad: 0.0,
             accel_b_mps2: [f.x, f.y, f.z],
             rate_b_radps: [om.x, om.y, om.z],

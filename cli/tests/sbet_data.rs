@@ -128,21 +128,54 @@ fn flight(sample: &str, sbg: &str, vendor: bool) {
         println!("{sample}: {k}={}", value(&so, k));
     }
     if vendor {
-        // vendor report (MANIFEST, sample1); comparison only, the two are not the same quantity
+        // vendor report figures are read from data/MANIFEST.md (AGENTS.md §6); comparison only,
+        // the separations are not the same quantity (vendor: forward vs backward)
+        let v = |label: &str, idx: usize| manifest_value(label, idx);
         let rp = (value(&so, "sigma_roll_mean_deg") + value(&so, "sigma_pitch_mean_deg")) / 2.0;
-        println!(
-            "{sample}: vs_vendor sigma_h_m ours={:.4} vendor=0.009 | sigma_v_m ours={:.4} vendor=0.011 | sigma_roll_pitch_deg ours={rp:.4} vendor=0.0062 | sigma_heading_deg ours={:.4} vendor=0.0272",
-            value(&so, "sigma_h_mean_m"),
-            value(&so, "sigma_v_mean_m"),
-            value(&so, "sigma_heading_mean_deg"),
-        );
-        println!(
-            "{sample}: vs_vendor fwd_smooth_sep h_rms_m ours={:.4} vendor=0.0216 | v_rms_m ours={:.4} vendor=0.019 | roll_pitch_rms_deg ours={:.4} vendor=0.0183 | heading_rms_deg ours={:.4} vendor=0.2227",
-            value(&so, "sep_h_rms_m"),
-            value(&so, "sep_v_rms_m"),
-            value(&so, "sep_roll_pitch_rms_deg"),
-            value(&so, "sep_heading_rms_deg"),
-        );
+        for (name, ours, vendor) in [
+            (
+                "sigma_h_m",
+                value(&so, "sigma_h_mean_m"),
+                v("Akurasi posisi terestimasi horizontal (m)", 0),
+            ),
+            (
+                "sigma_v_m",
+                value(&so, "sigma_v_mean_m"),
+                v("Akurasi posisi terestimasi vertikal (m)", 0),
+            ),
+            (
+                "sigma_roll_pitch_deg",
+                rp,
+                v("Akurasi sikap roll/pitch (°)", 0),
+            ),
+            (
+                "sigma_heading_deg",
+                value(&so, "sigma_heading_mean_deg"),
+                v("Akurasi heading (°)", 0),
+            ),
+            (
+                "sep_h_rms_m",
+                value(&so, "sep_h_rms_m"),
+                v("Separasi maju-mundur posisi horizontal (m)", 2),
+            ),
+            (
+                "sep_v_rms_m",
+                value(&so, "sep_v_rms_m"),
+                v("Separasi posisi vertikal (m)", 2),
+            ),
+            (
+                "sep_roll_pitch_rms_deg",
+                value(&so, "sep_roll_pitch_rms_deg"),
+                v("Separasi sikap roll/pitch (°)", 2),
+            ),
+            (
+                "sep_heading_rms_deg",
+                value(&so, "sep_heading_rms_deg"),
+                v("Separasi heading (°)", 2),
+            ),
+        ] {
+            println!("{sample}: vs_vendor {name} ours={ours:.4} vendor={vendor:.4}");
+        }
     }
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -155,4 +188,23 @@ fn sample1() {
 #[test]
 fn sample2() {
     flight("sample2", "YS-20261219-023708.sbg", false);
+}
+
+/// Value `idx` of the MANIFEST table row `| <label> | a / b / c / d / e |` (decimal comma).
+fn manifest_value(label: &str, idx: usize) -> f64 {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/MANIFEST.md");
+    let text = fs::read_to_string(path).expect("read data/MANIFEST.md");
+    let row = text
+        .lines()
+        .find(|l| l.starts_with(&format!("| {label} |")))
+        .unwrap_or_else(|| panic!("MANIFEST row {label}"));
+    let cell = row.split('|').nth(2).expect("value cell");
+    cell.split('/')
+        .nth(idx)
+        .expect("value index")
+        .trim()
+        .replace('−', "-")
+        .replace(',', ".")
+        .parse()
+        .expect("number")
 }

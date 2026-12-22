@@ -59,6 +59,13 @@ Keputusan pemilik untuk 2.1: waktu GPS = Adjusted Standard GPS Time, skala koord
 - Putuskan bagian B ADR-004 (desain filter) berdasarkan prototipe filter, lalu INS + smoother RTS, penulis SBET dan smrmsg, laporan.
 - `validate`: trajektori vs SBET CloudStation.
 
+| Sub-langkah | Isi | Status |
+|---|---|---|
+| 4a | ADR-004 B; filter maju ES-EKF 15 state loosely coupled | selesai 2026-12-22 (PR #23) |
+| 4b | Smoother RTS dengan node berkala 0,2 s | selesai 2026-12-22 (PR #25); outage 10 s p95 tengah 0,06 / 0,03 m |
+| 4c | Penulis SBET + smrmsg, `rustation sbet` | selesai 2026-12-22 ([sbet.md](../research/sbet.md)) |
+| 4d | Perbandingan dengan laporan SBET vendor (keputusan pemilik: laporan cukup, tanpa SBET per epoch) | selesai 2026-12-22 untuk angka laporan sample1; posisi absolut dicek lewat GCP di langkah 5 |
+
 ### Langkah 5: Strip adjustment dan GCP
 ### Langkah 6: Pewarnaan
 ### Langkah 7: Aplikasi desktop dan paket Windows

@@ -38,9 +38,10 @@ fn ys_lever_arm(flight: &Path) -> Result<Vec3<Body>, CliError> {
     Ok(Vec3::new(la[0], la[1], la[2]))
 }
 
+/// Mean; 0 for an empty list (no smoother epochs).
 fn mean(v: impl Iterator<Item = f64>) -> f64 {
     let (s, n) = v.fold((0.0, 0usize), |(s, n), x| (s + x, n + 1));
-    s / n as f64
+    if n == 0 { 0.0 } else { s / n as f64 }
 }
 
 pub fn run(args: &[String]) -> Result<(), CliError> {
