@@ -45,6 +45,54 @@ impl State {
     }
 }
 
+/// Report line that stands where lines were cut.
+pub const CUT: &str = "report_cut";
+/// Report line that names the folder of a finished result.
+pub const OUTPUT: &str = "output: ";
+
+/// The first and last lines within the limits, with [`CUT`] where the middle was. The end of a
+/// report holds the GCP and strip numbers, so the last line always stays.
+pub(crate) fn cut(lines: &[String], max_lines: usize, max_bytes: usize) -> Vec<String> {
+    let size = |l: &[String]| l.iter().map(String::len).sum::<usize>();
+    if lines.len() <= max_lines && size(lines) <= max_bytes {
+        return lines.to_vec();
+    }
+    let mut used = 0;
+    let mut fits = |l: &&String| {
+        used += l.len();
+        used <= max_bytes / 2
+    };
+    let head = lines
+        .iter()
+        .take(max_lines / 2)
+        .take_while(|l| fits(l))
+        .count();
+    let mut used = 0;
+    let tail = lines[head..]
+        .iter()
+        .rev()
+        .take(max_lines - max_lines / 2)
+        .take_while(|l| {
+            used += l.len();
+            used <= max_bytes / 2
+        })
+        .count()
+        .max(1)
+        .min(lines.len() - head);
+    let mut out = lines[..head].to_vec();
+    out.push(CUT.to_owned());
+    out.extend_from_slice(&lines[lines.len() - tail..]);
+    out
+}
+
+/// Settings of one group that a flight may use instead of the project's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Own {
+    /// Switched off keeps the values for later.
+    pub on: bool,
+    pub values: Values,
+}
+
 /// Why a flight folder cannot be processed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Issue {
@@ -90,13 +138,23 @@ pub struct Flight {
     /// Error text of the last failed run.
     pub error: Vec<String>,
     /// Trajectory settings of this flight instead of the project's.
-    pub trajectory: Option<Values>,
+    pub trajectory: Option<Own>,
     /// Calibration settings of this flight instead of the project's.
-    pub calib: Option<Values>,
+    pub calib: Option<Own>,
     /// The options the last finished result was made with.
     pub used: Values,
     /// Not saved: what [`check_flight`] found last.
     pub issues: Vec<Issue>,
+}
+
+impl Flight {
+    /// The folder name of a finished result that the current state is not about: a later run
+    /// failed, was cancelled or still runs.
+    pub fn earlier_result(&self) -> Option<&str> {
+        (self.state != State::Done)
+            .then(|| self.report.iter().find_map(|l| l.strip_prefix(OUTPUT)))
+            .flatten()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -245,7 +303,17 @@ impl Project {
                 .ok_or_else(|| bad("flights.state"))?;
             let values =
                 |key: &str| read_values(f, key).map_err(|()| bad(&format!("flights.{key}")));
-            let (trajectory, calib) = (values("trajectory")?, values("calib")?);
+            // without the flag (as first written) the settings are on
+            let own = |key: &str| -> Result<Option<Own>, FileError> {
+                let on = match yaml::get(f, &format!("{key}_on")) {
+                    None => true,
+                    Some(v) => v
+                        .as_bool()
+                        .ok_or_else(|| bad(&format!("flights.{key}_on")))?,
+                };
+                Ok(values(key)?.map(|values| Own { on, values }))
+            };
+            let (trajectory, calib) = (own("trajectory")?, own("calib")?);
             let used = values("used")?.unwrap_or_default();
             flights.push(Flight {
                 trajectory,
@@ -274,18 +342,41 @@ impl Project {
         })
     }
 
+    /// Writes the project. Reports are cut as far as needed for the file to stay storable.
     pub fn save(&self) -> Result<(), FileError> {
+        let file = self.dir.join(FILE_NAME);
+        let mut budget = usize::MAX;
+        loop {
+            match yaml::write(&file, self.to_yaml(budget)) {
+                Err(e) if e.reason == Reason::NotStorable && budget > 0 => {
+                    budget = if budget == usize::MAX {
+                        1 << 20
+                    } else {
+                        budget / 2
+                    };
+                }
+                done => return done,
+            }
+        }
+    }
+
+    /// `budget`: most bytes of each report and error list.
+    fn to_yaml(&self, budget: usize) -> Hash {
+        let list = |l: &[String]| yaml::strings(&cut(l, usize::MAX, budget));
         let path = |p: &Path| yaml::string(&p.to_string_lossy());
         let flights = self.flights.iter().map(|f| {
             let mut h = Hash::new();
             yaml::put(&mut h, "name", yaml::string(&f.name));
             yaml::put(&mut h, "folder", path(&f.folder));
             yaml::put(&mut h, "state", yaml::string(f.state.code()));
-            yaml::put(&mut h, "report", yaml::strings(&f.report));
-            yaml::put(&mut h, "error", yaml::strings(&f.error));
+            yaml::put(&mut h, "report", list(&f.report));
+            yaml::put(&mut h, "error", list(&f.error));
             for (key, v) in [("trajectory", &f.trajectory), ("calib", &f.calib)] {
-                if let Some(v) = v {
-                    yaml::put(&mut h, key, values_yaml(v));
+                if let Some(own) = v {
+                    yaml::put(&mut h, key, values_yaml(&own.values));
+                    if !own.on {
+                        yaml::put(&mut h, &format!("{key}_on"), Yaml::Boolean(false));
+                    }
                 }
             }
             yaml::put(&mut h, "used", values_yaml(&f.used));
@@ -297,7 +388,7 @@ impl Project {
         yaml::put(&mut h, "output", path(&self.output));
         yaml::put(&mut h, "options", values_yaml(&self.options));
         yaml::put(&mut h, "flights", Yaml::Array(flights.collect()));
-        yaml::write(&self.dir.join(FILE_NAME), h)
+        h
     }
 
     /// The options that processing flight `i` would use now, canonical.
@@ -310,9 +401,9 @@ impl Project {
             (Group::Trajectory, &f.trajectory),
             (Group::Calibration, &f.calib),
         ] {
-            if let Some(own) = own {
+            if let Some(own) = own.as_ref().filter(|o| o.on) {
                 all.retain(|k, _| k.group() != group);
-                let own = own.iter().filter(|(k, _)| k.group() == group);
+                let own = own.values.iter().filter(|(k, _)| k.group() == group);
                 all.extend(own.map(|(k, v)| (*k, v.clone())));
             }
         }
@@ -321,9 +412,9 @@ impl Project {
 
     /// A finished flight whose result was made with other options.
     pub fn outdated(&self, i: usize) -> bool {
-        self.flights
-            .get(i)
-            .is_some_and(|f| f.state == State::Done && f.used != self.effective(i))
+        self.flights.get(i).is_some_and(|f| {
+            f.state == State::Done && options::canonical(&f.used) != self.effective(i)
+        })
     }
 
     /// Adds a flight folder, also one with [`Issue`]s. Does not save.
@@ -436,8 +527,9 @@ pub(crate) mod tests {
 
         // the flight's own settings replace the whole group, and only that group
         p.options.insert(Field::Source, "own".into());
-        p.flights[0].trajectory = Some(Values::new());
-        p.flights[0].calib = Some(Values::from([(Field::CalibFolder, "c \"x\" #".into())]));
+        let own = |values| Some(Own { on: true, values });
+        p.flights[0].trajectory = own(Values::new());
+        p.flights[0].calib = own(Values::from([(Field::CalibFolder, "c \"x\" #".into())]));
         assert_eq!(
             p.effective(0),
             Values::from([
@@ -456,6 +548,55 @@ pub(crate) mod tests {
             assert_ne!(changed, text);
             std::fs::write(root.join(FILE_NAME), changed).unwrap();
             assert!(Project::open(&root).is_err(), "{bad}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn settings_switched_off_are_kept() {
+        let root = temp("off");
+        let abs = root.to_string_lossy().replace('\\', "/");
+        // version 2 as first written: no flag means on
+        std::fs::write(
+            root.join(FILE_NAME),
+            format!("version: 2\nname: p\noutput: '{abs}'\nflights:\n- name: f\n  folder: '{abs}'\n  state: done\n  calib: {{scan_angle_deg: '1', calib_folder: c}}\n"),
+        )
+        .unwrap();
+        let mut p = Project::open(&root).unwrap();
+        assert!(p.flights[0].calib.as_ref().is_some_and(|o| o.on));
+        assert_eq!(p.effective(0).get(&Field::CalibFolder).unwrap(), "c");
+        p.flights[0].calib.as_mut().unwrap().on = false;
+        assert!(p.effective(0).is_empty());
+        p.save().unwrap();
+        let q = Project::open(&root).unwrap();
+        assert_eq!(q.flights, p.flights);
+        assert_eq!(q.flights[0].calib.as_ref().unwrap().values.len(), 2);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn long_reports_are_cut_and_never_make_the_project_unsavable() {
+        let lines: Vec<String> = (0..10).map(|i| format!("k{i}: v")).collect();
+        assert_eq!(cut(&lines, 10, 1000), lines);
+        assert_eq!(
+            cut(&lines, 4, 1000),
+            ["k0: v", "k1: v", CUT, "k8: v", "k9: v"]
+        );
+        assert_eq!(cut(&lines, 10, 0), [CUT, "k9: v"]);
+
+        let root = temp("big");
+        let mut p = Project::create(&root, "p").unwrap();
+        for i in 0..20 {
+            p.add_flight(&flight(&root, &format!("f{i}"))).unwrap();
+            p.flights[i].report = (0..2000)
+                .map(|k| format!("k{k}: {}", "é".repeat(200)))
+                .collect();
+        }
+        p.save().unwrap();
+        let q = Project::open(&root).unwrap();
+        for f in &q.flights {
+            assert!(f.report.contains(&CUT.to_owned()));
+            assert!(f.report.last().unwrap().starts_with("k1999: "));
         }
         std::fs::remove_dir_all(root).unwrap();
     }

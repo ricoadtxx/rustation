@@ -2,6 +2,7 @@
 
 use crate::options::{Field, Problem};
 use crate::yaml::{FileError, Reason};
+use rustation_geo::GcpError;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Lang {
@@ -131,8 +132,8 @@ texts! {
         "Own trajectory (PPK with a base station, then INS)"
     ),
     NoteSource => (
-        "EKF adalah posisi yang dihitung alat saat terbang; trajektori sendiri lebih teliti tetapi butuh data base station.",
-        "The EKF is the position the unit computed in flight; an own trajectory is more accurate but needs base station data."
+        "EKF adalah posisi yang dihitung alat saat terbang: hanya untuk melihat cepat, bukan untuk pekerjaan survei (terukur sekitar 1,7 m RMSE tinggi). Untuk survei pakai trajektori sendiri, yang butuh data base station.",
+        "The EKF is the position the unit computed in flight: for a quick look only, not for survey work (measured about 1.7 m height RMSE). For survey work use an own trajectory, which needs base station data."
     ),
     NoteCoordinate => (
         "Derajat desimal (-7.5 atau 7.5 S) atau derajat menit detik (7 30 15.2 S). Huruf N/S/E/W atau U/S/T/B; desimal memakai titik.",
@@ -179,25 +180,30 @@ texts! {
         "To type values here, choose \"Typed values\" on the General page."
     ),
     NoteLidar => (
-        "Boresight adalah sudut pemasangan sensor; lever arm adalah jarak sensor dari acuan IMU. Nilai LiDAR yang diketik berlaku sebagai satu pemasangan untuk semua beam. Isi ketiga angka atau kosongkan.",
-        "Boresight is the mounting angle of the sensor; the lever arm is its offset from the IMU reference. Typed LiDAR values are one mounting for all beams. Fill all three numbers or none."
+        "Boresight adalah sudut pemasangan sensor; lever arm adalah jarak sensor dari acuan IMU. Nilai LiDAR yang diketik berlaku sebagai satu pemasangan untuk semua beam. Isi keenam angka atau kosongkan semua.",
+        "Boresight is the mounting angle of the sensor; the lever arm is its offset from the IMU reference. Typed LiDAR values are one mounting for all beams. Fill all six numbers or none."
     ),
     NoteCamera => (
-        "Nilai kamera hanya berpengaruh pada pewarnaan, bukan posisi titik. Kosongkan yang tidak diubah.",
-        "Camera values only affect colouring, not point positions. Leave empty what you do not change."
+        "Belum dipakai: nilai kamera disimpan di proyek, tetapi belum memengaruhi hasil (pewarnaan menyusul). Kosongkan yang tidak diubah.",
+        "Not used yet: camera values are saved in the project but do not affect any result (colouring comes later). Leave empty what you do not change."
     ),
     AdjustOn => ("Jalankan strip adjustment", "Run the strip adjustment"),
     NoteAdjust => (
-        "Menyamakan tinggi antar jalur terbang yang bertumpang; waktu proses sekitar dua kali lebih lama.",
-        "Matches the heights of overlapping flight lines; processing takes about twice as long."
+        "Menyamakan tinggi antar jalur terbang yang bertumpang dan mengoreksi boresight sensor; waktu proses sekitar dua kali lebih lama.",
+        "Matches the heights of overlapping flight lines and also corrects the sensor boresight; processing takes about twice as long."
     ),
     NoteGcp => (
-        "GCP adalah titik kontrol di tanah. Berkas berisi baris \"ID X Y Z\": easting, northing UTM, dan tinggi elipsoid.",
-        "A GCP is a surveyed ground point. The file has lines \"ID X Y Z\": UTM easting, northing, and ellipsoid height."
+        "GCP adalah titik kontrol di tanah. Baris pertama berkas harus persis \"ID X Y Z\", lalu satu titik per baris: ID, easting, northing UTM, tinggi elipsoid. Tanpa strip adjustment, GCP hanya memeriksa point cloud. Dengan adjustment, GCP juga menggeser tingginya, sehingga RMSE bukan lagi uji akurasi yang independen.",
+        "A GCP is a surveyed ground point. The first line of the file must be exactly \"ID X Y Z\", then one point per line: ID, UTM easting, northing, ellipsoid height. Without strip adjustment the GCPs only check the cloud. With it they also shift its height, so the RMSE is then no independent accuracy check."
     ),
     NoteScan => (
         "Hanya titik dengan sudut pindai sampai batas ini yang ditulis. Kosongkan untuk semua.",
         "Only points within this scan angle are written. Leave empty for all."
+    ),
+    CheckingFiles => ("Memeriksa berkas...", "Checking files..."),
+    ReportCut => (
+        "(Sebagian baris di tengah laporan dipotong.)",
+        "(Some lines in the middle of the report were cut.)"
     ),
     Outdated => (
         "Pengaturan sudah berubah sejak hasil ini dibuat.",
@@ -275,6 +281,26 @@ pub fn own_calibration(lang: Lang, name: &str) -> String {
 
 pub fn read_as(lang: Lang, degrees: f64) -> String {
     format!("{}: {degrees:.7}°", lang.pick("Dibaca sebagai", "Read as"))
+}
+
+pub fn not_deleted(lang: Lang, path: &str) -> String {
+    format!(
+        "{} {path}",
+        lang.pick(
+            "Folder yang belum selesai tidak bisa dihapus dan dapat memuat posisi base. Hapus sendiri:",
+            "An unfinished folder could not be deleted and may hold the base position. Delete it yourself:"
+        )
+    )
+}
+
+pub fn earlier_result(lang: Lang, name: &str) -> String {
+    format!(
+        "{} {name}",
+        lang.pick(
+            "Hasil di bawah dari proses sebelumnya yang selesai, di folder",
+            "The result below is from the earlier finished run, in folder"
+        )
+    )
 }
 
 pub fn result_kept(lang: Lang, path: &str) -> String {
@@ -386,6 +412,31 @@ pub fn problem(lang: Lang, problem: Problem) -> String {
             "isi ketiga angka (X, Y, Z) atau kosongkan semua",
             "fill all three numbers (X, Y, Z) or none",
         ),
+        Problem::AllSix => (
+            "isi keenam nilai LiDAR (boresight dan lever arm) atau kosongkan semua",
+            "fill all six LiDAR values (boresight and lever arm) or none",
+        ),
+        Problem::Unreadable => (
+            "tidak bisa dibaca (bukan teks, atau lebih dari 1 MiB)",
+            "cannot be read (not a text file, or over 1 MiB)",
+        ),
+        Problem::Gcp(GcpError::BadHeader) => (
+            "baris pertama harus persis: ID X Y Z",
+            "the first line must be exactly: ID X Y Z",
+        ),
+        Problem::Gcp(GcpError::Empty) => ("tidak memuat satu pun GCP", "holds no GCP"),
+        Problem::Gcp(GcpError::BadColumns { line }) => {
+            return match lang {
+                Lang::Id => format!("baris {line} harus berisi 4 kolom"),
+                Lang::En => format!("line {line} needs 4 columns"),
+            };
+        }
+        Problem::Gcp(GcpError::BadNumber { line }) => {
+            return match lang {
+                Lang::Id => format!("baris {line} memuat nilai yang bukan angka"),
+                Lang::En => format!("line {line} holds a value that is not a number"),
+            };
+        }
         Problem::NothingTyped => (
             "belum ada nilai yang diketik",
             "no value has been typed yet",
@@ -522,6 +573,10 @@ mod tests {
                 own_calibration(lang, "p"),
                 read_as(lang, 1.5),
                 result_kept(lang, "p"),
+                not_deleted(lang, "p"),
+                earlier_result(lang, "p"),
+                problem(lang, Problem::AllSix),
+                problem(lang, Problem::Gcp(GcpError::BadColumns { line: 2 })),
                 problem(lang, Problem::Range(0.0, 1.0)),
             ]
             .into_iter()

@@ -4,14 +4,16 @@
 mod view;
 
 use eframe::egui;
-use rustation_gui::job::{self, Batch, KEPT, Spawner, Wake};
+use rustation_gui::job::{self, Batch, KEPT, NOT_DELETED, Spawner, Wake};
 use rustation_gui::options::{self, Group, Values};
-use rustation_gui::project::{AddError, FILE_NAME, Flight, Issue, Project, State, leftovers};
+use rustation_gui::probe::{self, Files, Found};
+use rustation_gui::project::{AddError, CUT, FILE_NAME, Flight, Issue, Own, Project, State};
 use rustation_gui::settings::Settings;
 use rustation_gui::text::{self, Lang, Text};
 use rustation_gui::yaml::FileError;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 use view::{Form, calibration, field, processing, trajectory};
 
@@ -30,8 +32,8 @@ fn main() -> eframe::Result {
 }
 
 /// The pages of one group of settings. Returns whether to save.
-fn pages(ui: &mut egui::Ui, lang: Lang, group: Group, values: &mut Values) -> bool {
-    let mut form = Form::new(lang, values);
+fn pages(ui: &mut egui::Ui, lang: Lang, group: Group, values: &mut Values, files: &Files) -> bool {
+    let mut form = Form::new(lang, values, files);
     match group {
         Group::Trajectory => {
             trajectory::payload(ui, &mut form);
@@ -49,7 +51,13 @@ fn pages(ui: &mut egui::Ui, lang: Lang, group: Group, values: &mut Values) -> bo
 }
 
 /// Trajectory and calibration of one flight, when they differ from the project's.
-fn flight_settings(ui: &mut egui::Ui, lang: Lang, project: &Values, flight: &mut Flight) -> bool {
+fn flight_settings(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    project: &Values,
+    files: &Files,
+    flight: &mut Flight,
+) -> bool {
     let mut save = false;
     for (group, own, label) in [
         (
@@ -63,17 +71,23 @@ fn flight_settings(ui: &mut egui::Ui, lang: Lang, project: &Values, flight: &mut
             text::own_calibration(lang, &flight.name),
         ),
     ] {
-        let mut on = own.is_some();
+        let mut on = own.as_ref().is_some_and(|o| o.on);
         if ui.checkbox(&mut on, label).changed() {
-            // starts as a copy of the project's settings
-            *own = on.then(|| {
+            // starts as a copy of the project's settings; unticking keeps what was typed
+            let own = own.get_or_insert_with(|| {
                 let same = project.iter().filter(|(f, _)| f.group() == group);
-                same.map(|(f, v)| (*f, v.clone())).collect()
+                Own {
+                    on,
+                    values: same.map(|(f, v)| (*f, v.clone())).collect(),
+                }
             });
+            own.on = on;
             save = true;
         }
-        if let Some(values) = own {
-            ui.indent(group as u8, |ui| save |= pages(ui, lang, group, values));
+        if let Some(own) = own.as_mut().filter(|o| o.on) {
+            ui.indent(group as u8, |ui| {
+                save |= pages(ui, lang, group, &mut own.values, files)
+            });
         }
     }
     save
@@ -102,6 +116,14 @@ struct App {
     confirm_remove: Option<usize>,
     confirm_close: bool,
     closing: bool,
+    /// What was last found on disk, and the look that is under way.
+    files: Files,
+    leftovers: Vec<String>,
+    looking: Option<Receiver<Found>>,
+    /// Something changed that makes a new look due.
+    stale: bool,
+    /// "Process" was pressed (`Some(flight)`: that one again) and waits for the look.
+    pending: Option<Option<usize>>,
 }
 
 /// A path as typed or pasted (Explorer's "Copy as path" adds quotes).
@@ -159,12 +181,21 @@ impl App {
         if output.is_absolute() {
             if output != project.output {
                 project.output = output.to_owned();
+                self.stale = true;
                 self.save_project();
             }
         } else {
             self.notice = Some((Text::PathError, typed(&self.fields.output).to_owned()));
             self.fields.output = project.output.to_string_lossy().into_owned();
         }
+    }
+
+    /// Drops what belongs to the previous project.
+    fn forget(&mut self) {
+        self.files.clear();
+        self.leftovers.clear();
+        self.looking = None;
+        self.pending = None;
     }
 
     fn show_project(&mut self, project: Result<Project, FileError>) {
@@ -180,6 +211,8 @@ impl App {
                     ..Default::default()
                 };
                 self.project = Some(p);
+                self.forget();
+                self.stale = true;
             }
             Err(e) => {
                 let detail = text::file_error(self.settings.lang, &e);
@@ -205,6 +238,7 @@ impl App {
             }
         }
         self.notice = (!refused.is_empty()).then(|| (Text::ImportError, refused.join("\n")));
+        self.stale = true;
         self.save_project();
     }
 
@@ -237,15 +271,21 @@ impl App {
             return;
         };
         let wanted = again.map_or_else(|| Batch::waiting(project), |i| vec![i]);
-        let incomplete: Vec<String> = wanted
-            .into_iter()
-            .flat_map(|i| {
-                let name = &project.flights[i].name;
-                options::check(&project.effective(i))
-                    .into_iter()
-                    .map(move |(f, p)| format!("{name}: {}", text::field_problem(lang, f, p)))
-            })
-            .collect();
+        let mut incomplete = Vec::new();
+        for i in wanted {
+            let values = project.effective(i);
+            let Some(files) = probe::problems(&values, &self.files) else {
+                // changed since the look: look again first
+                self.pending = Some(again);
+                self.stale = true;
+                return;
+            };
+            let name = &project.flights[i].name;
+            let problems = options::check(&values).into_iter().chain(files);
+            incomplete.extend(
+                problems.map(|(f, p)| format!("{name}: {}", text::field_problem(lang, f, p))),
+            );
+        }
         if !incomplete.is_empty() {
             self.notice = Some((Text::SettingsIncomplete, incomplete.join("\n")));
             return;
@@ -363,10 +403,9 @@ impl App {
         });
         ui.label(project.dir.display().to_string());
         let commit = field(ui, Text::OutputFolder.get(lang), &mut self.fields.output).lost_focus();
-        let left = leftovers(&project.output);
-        if self.batch.is_none() && !left.is_empty() {
+        if self.batch.is_none() && !self.leftovers.is_empty() {
             ui.label(Text::Leftovers.get(lang));
-            for name in left {
+            for name in &self.leftovers {
                 ui.monospace(name);
             }
         }
@@ -379,7 +418,7 @@ impl App {
             egui::CollapsingHeader::new(title.get(lang))
                 .id_salt(group as u8)
                 .show(ui, |ui| {
-                    save |= pages(ui, lang, group, &mut project.options);
+                    save |= pages(ui, lang, group, &mut project.options, &self.files);
                 });
         }
         ui.separator();
@@ -397,10 +436,13 @@ impl App {
         ui.heading(Text::Flights.get(lang));
         let process = ui
             .add_enabled(
-                !project.flights.is_empty(),
+                !project.flights.is_empty() && self.pending.is_none(),
                 egui::Button::new(Text::ProcessAll.get(lang)),
             )
             .clicked();
+        if self.pending.is_some() {
+            ui.label(Text::CheckingFiles.get(lang));
+        }
         if project.flights.is_empty() {
             ui.label(Text::NoFlights.get(lang));
         }
@@ -433,21 +475,29 @@ impl App {
                             .id_salt("result")
                             .default_open(!f.error.is_empty())
                             .show(ui, |ui| {
-                                for line in &f.report {
-                                    match line.strip_prefix(KEPT) {
-                                        Some(path) => ui.strong(text::result_kept(lang, path)),
-                                        None => ui.monospace(line),
-                                    };
-                                }
                                 if !f.error.is_empty() {
                                     ui.strong(Text::Failure.get(lang));
                                     for line in &f.error {
                                         ui.monospace(line);
                                     }
                                 }
+                                if let Some(name) = f.earlier_result() {
+                                    ui.strong(text::earlier_result(lang, name));
+                                }
+                                for line in &f.report {
+                                    if let Some(path) = line.strip_prefix(KEPT) {
+                                        ui.strong(text::result_kept(lang, path));
+                                    } else if let Some(path) = line.strip_prefix(NOT_DELETED) {
+                                        ui.strong(text::not_deleted(lang, path));
+                                    } else if line == CUT {
+                                        ui.strong(Text::ReportCut.get(lang));
+                                    } else {
+                                        ui.monospace(line);
+                                    }
+                                }
                             });
                     }
-                    save |= flight_settings(ui, lang, &project.options, f);
+                    save |= flight_settings(ui, lang, &project.options, &self.files, f);
                     if self.confirm_remove == Some(i) {
                         ui.strong(text::confirm_remove(lang, &f.name));
                         ui.horizontal(|ui| {
@@ -467,9 +517,12 @@ impl App {
         if let Some(i) = remove {
             project.flights.remove(i);
             self.confirm_remove = None;
+            // the waiting index would point at another flight
+            self.pending = None;
             save = true;
         }
         if save {
+            self.stale = true;
             self.save_project();
         }
         if commit {
@@ -488,9 +541,12 @@ impl App {
             self.import(folders);
         }
         if process || again.is_some() {
-            self.process(ui.ctx(), again);
+            // runs when the look is back
+            self.pending = Some(again);
+            self.stale = true;
         }
         if close {
+            self.forget();
             self.project = None;
             self.confirm_remove = None;
         }
@@ -564,6 +620,7 @@ impl eframe::App for App {
             }
             if batch.is_finished() {
                 self.batch = None;
+                self.stale = true;
                 self.confirm_close = false;
                 if self.closing {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -572,6 +629,27 @@ impl eframe::App for App {
                 // For the elapsed time.
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
+        }
+        if let Some(found) = self.looking.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.looking = None;
+            self.files = found.files;
+            self.leftovers = found.leftovers;
+            if !self.stale
+                && let Some(again) = self.pending.take()
+            {
+                self.process(ctx, again);
+            }
+            ctx.request_repaint();
+        }
+        if self.stale
+            && let Some(project) = &self.project
+        {
+            self.stale = false;
+            let ctx = ctx.clone();
+            self.looking = Some(probe::spawn(
+                project,
+                Arc::new(move || ctx.request_repaint()),
+            ));
         }
         if self.batch.is_some() && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

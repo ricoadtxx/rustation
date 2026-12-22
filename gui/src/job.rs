@@ -1,7 +1,7 @@
 //! Runs the pipeline as child processes, one flight at a time.
 
 use crate::options::{self, Values};
-use crate::project::{Flight, Project, State, UNFINISHED, check_flight};
+use crate::project::{CUT, Flight, OUTPUT, Project, State, UNFINISHED, check_flight, cut};
 use crate::yaml::FileError;
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -13,11 +13,18 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-const REPORT_LINES: usize = 100;
+/// Far above a real run; beyond it the middle is cut.
+const REPORT_LINES: usize = 2000;
+/// Tries to delete a run folder, [`REMOVE_WAIT`] apart: a scanner or a dying process can hold a
+/// file for a moment.
+const REMOVE_TRIES: u32 = 20;
+const REMOVE_WAIT: Duration = Duration::from_millis(100);
 const ERROR_LINES: usize = 20;
 const LINE_CHARS: usize = 500;
 /// Report line of a complete result that could not be renamed; the path follows.
 pub const KEPT: &str = "kept_in: ";
+/// Report line of an unfinished run folder that could not be deleted; the path follows.
+pub const NOT_DELETED: &str = "not_deleted: ";
 
 /// Called from worker threads whenever there is something new to show.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -93,16 +100,9 @@ impl Job {
         std::fs::create_dir(&self.temp)?;
         self.created = true;
         if let Some((path, yaml)) = &self.overrides {
-            std::fs::write(path, yaml).inspect_err(|_| self.discard())?;
+            std::fs::write(path, yaml)?;
         }
         Ok(())
-    }
-
-    /// Removes the unfinished folder of this run.
-    fn discard(&self) {
-        if self.created {
-            let _ = std::fs::remove_dir_all(&self.temp);
-        }
     }
 
     /// Gives the finished folder its final name, never over an existing one.
@@ -113,7 +113,7 @@ impl Job {
         }
         std::fs::rename(&self.temp, &self.last).map_err(|e| at(&self.temp, &e))?;
         let name = self.last.file_name().unwrap_or_default().to_string_lossy();
-        Ok(format!("output: {name}"))
+        Ok(format!("{OUTPUT}{name}"))
     }
 }
 
@@ -144,8 +144,22 @@ fn kill_tree(child: &mut Child) {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = cmd.status();
+    // once more if it failed; `child.kill` below still ends the child itself
+    let _ = (0..2).any(|_| cmd.status().is_ok_and(|s| s.success()));
     let _ = child.kill();
+}
+
+/// Deletes a run folder, trying for a short while. It can block: not for the UI thread.
+fn remove_folder(dir: &Path) -> bool {
+    for attempt in 1..=REMOVE_TRIES {
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) if attempt < REMOVE_TRIES => std::thread::sleep(REMOVE_WAIT),
+            Err(_) => {}
+        }
+    }
+    false
 }
 
 /// The pipeline command: the `rustation` binary with no console window of its own.
@@ -222,12 +236,20 @@ impl Runner {
             // Both pipes are drained all the time, so the child never blocks on a full one.
             let out = std::thread::spawn(move || {
                 let mut report = Vec::new();
+                let mut dropped = false;
                 if let Some(out) = out {
                     lines(out, |l| {
-                        if l.contains(": ") && report.len() < REPORT_LINES {
+                        if l.contains(": ") {
                             report.push(l);
+                            if report.len() > REPORT_LINES {
+                                report.remove(REPORT_LINES / 2);
+                                dropped = true;
+                            }
                         }
                     });
+                }
+                if dropped {
+                    report.insert(REPORT_LINES / 2, CUT.to_owned());
                 }
                 report
             });
@@ -291,6 +313,25 @@ impl Runner {
         })
     }
 
+    /// Deletes a run folder; `success` tells whether it is gone.
+    fn remove(dir: PathBuf, wake: Wake) -> Self {
+        let (send, messages) = channel();
+        let thread = std::thread::spawn(move || {
+            let _ = send.send(Message::Exit(Exit {
+                success: remove_folder(&dir),
+                cancelled: false,
+                report: Vec::new(),
+                error: Vec::new(),
+            }));
+            wake();
+        });
+        Self {
+            cancel: Arc::default(),
+            messages,
+            thread: Some(thread),
+        }
+    }
+
     fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
@@ -311,6 +352,8 @@ struct Current {
     job: Job,
     step: usize,
     report: Vec<String>,
+    /// Set while the run folder is being deleted: how the flight ends then.
+    ending: Option<(State, Vec<String>)>,
 }
 
 /// Builds the command for one step of a job.
@@ -433,30 +476,32 @@ impl Batch {
         if let Some(e) = exit
             && let Some((mut c, _)) = self.active.take()
         {
-            c.report.extend(e.report);
-            c.report.truncate(REPORT_LINES);
-            c.step += 1;
-            // a cancel can arrive just after a step ended by itself; the next one must not start
-            let stop = self.cancelling && c.step < c.job.steps.len();
-            saved = if e.cancelled || (e.success && stop) {
-                c.job.discard();
-                end(project, &c, State::Cancelled, Vec::new())
-            } else if !e.success {
-                c.job.discard();
-                end(project, &c, State::Failed, e.error)
-            } else if c.step < c.job.steps.len() {
-                self.start_step(project, c)
+            saved = if let Some((state, error)) = c.ending.take() {
+                let left = (!e.success).then(|| format!("{NOT_DELETED}{}", c.job.temp.display()));
+                end(project, &c, state, error, left)
             } else {
-                match c.job.publish() {
-                    Ok(name) => {
-                        c.report.push(name);
-                        project.flights[c.flight].used = c.job.values.clone();
-                        end(project, &c, State::Done, Vec::new())
-                    }
-                    // The result is complete: it stays under its temporary name.
-                    Err(e) => {
-                        c.report.push(format!("{KEPT}{}", c.job.temp.display()));
-                        end(project, &c, State::Failed, vec![e])
+                c.report.extend(e.report);
+                c.step += 1;
+                // a cancel can arrive just after a step ended by itself; the next one must not start
+                let stop = self.cancelling && c.step < c.job.steps.len();
+                if e.cancelled || (e.success && stop) {
+                    self.abandon(project, c, State::Cancelled, Vec::new())
+                } else if !e.success {
+                    self.abandon(project, c, State::Failed, e.error)
+                } else if c.step < c.job.steps.len() {
+                    self.start_step(project, c)
+                } else {
+                    match c.job.publish() {
+                        Ok(name) => {
+                            c.report.push(name);
+                            project.flights[c.flight].used = c.job.values.clone();
+                            end(project, &c, State::Done, Vec::new(), None)
+                        }
+                        // The result is complete: it stays under its temporary name.
+                        Err(e) => {
+                            let kept = format!("{KEPT}{}", c.job.temp.display());
+                            end(project, &c, State::Failed, vec![e], Some(kept))
+                        }
                     }
                 }
             };
@@ -474,30 +519,52 @@ impl Batch {
         let job = Job::new(&project.flights[i], &project.output, project.effective(i));
         let flight = &mut project.flights[i];
         flight.state = State::Running;
-        flight.report.clear();
+        // the report stays until the new result is published
         flight.error.clear();
         let saved = project.save();
-        let job = job.and_then(|mut job| match job.prepare() {
-            Ok(()) => Ok(job),
-            Err(e) => Err(format!("{}: {e}", job.temp.display())),
-        });
-        saved.and(match job {
-            Ok(job) => self.start_step(
-                project,
-                Current {
+        let started = match job {
+            Ok(mut job) => {
+                let prepared = job.prepare();
+                let failed = prepared
+                    .err()
+                    .map(|e| format!("{}: {e}", job.temp.display()));
+                let c = Current {
                     flight: i,
                     job,
                     step: 0,
                     report: Vec::new(),
-                },
-            ),
+                    ending: None,
+                };
+                match failed {
+                    None => self.start_step(project, c),
+                    Some(e) => self.abandon(project, c, State::Failed, vec![e]),
+                }
+            }
             Err(e) => {
                 let f = &mut project.flights[i];
                 f.state = State::Failed;
                 f.error = vec![e];
                 project.save()
             }
-        })
+        };
+        saved.and(started)
+    }
+
+    /// Ends a flight without a result: its run folder is deleted first, off this thread.
+    fn abandon(
+        &mut self,
+        project: &mut Project,
+        mut c: Current,
+        state: State,
+        error: Vec<String>,
+    ) -> Result<(), FileError> {
+        if !c.job.created {
+            return end(project, &c, state, error, None);
+        }
+        c.ending = Some((state, error));
+        let runner = Runner::remove(c.job.temp.clone(), self.wake.clone());
+        self.active = Some((c, runner));
+        Ok(())
     }
 
     fn start_step(&mut self, project: &mut Project, c: Current) -> Result<(), FileError> {
@@ -507,24 +574,29 @@ impl Batch {
                 self.active = Some((c, runner));
                 Ok(())
             }
-            Err(e) => {
-                c.job.discard();
-                end(project, &c, State::Failed, vec![e.to_string()])
-            }
+            Err(e) => self.abandon(project, c, State::Failed, vec![e.to_string()]),
         }
     }
 }
 
-/// Records how a flight ended.
+/// Records how a flight ended. Without a new result, the report of an earlier one stays.
 fn end(
     project: &mut Project,
     c: &Current,
     state: State,
     error: Vec<String>,
+    note: Option<String>,
 ) -> Result<(), FileError> {
     let f = &mut project.flights[c.flight];
+    let earlier = state != State::Done && f.report.iter().any(|l| l.starts_with(OUTPUT));
+    if earlier {
+        f.report
+            .retain(|l| !l.starts_with(KEPT) && !l.starts_with(NOT_DELETED));
+    } else {
+        f.report = cut(&c.report, REPORT_LINES, usize::MAX);
+    }
+    f.report.extend(note);
     f.state = state;
-    f.report = c.report.clone();
     f.error = error;
     project.save()
 }
@@ -567,6 +639,11 @@ mod tests {
             "fail" => {
                 writeln!(e, "error: broken input").unwrap();
                 std::process::exit(1);
+            }
+            "long" => {
+                for i in 0..5000 {
+                    writeln!(o, "key{i}: 1").unwrap();
+                }
             }
             "noisy" => {
                 for i in 0..20_000 {
@@ -713,10 +790,75 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         batch.cancel();
-        batch.tick(&mut p).unwrap();
-        assert!(batch.is_finished());
+        // the run folder is deleted off this thread, so it takes more ticks
+        until(&mut batch, &mut p, Batch::is_finished);
         assert_eq!(p.flights[0].state, State::Cancelled);
         assert!(files(&p.output).is_empty());
+        std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    #[test]
+    fn a_long_report_keeps_its_end_and_says_that_it_was_cut() {
+        let mut p = setup("long", 1);
+        run(&mut p, "long");
+        let report = &p.flights[0].report;
+        assert_eq!(report[0], "key0: 1");
+        assert!(report.contains(&CUT.to_owned()));
+        assert_eq!(report[report.len() - 2..], ["key4999: 1", "output: f0"]);
+        std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    #[test]
+    fn a_rerun_without_result_keeps_the_earlier_report() {
+        for mode in ["fail", "sleep"] {
+            let mut p = setup(&format!("earlier-{mode}"), 1);
+            run(&mut p, "ok");
+            let first = p.flights[0].report.clone();
+            assert_eq!(p.flights[0].earlier_result(), None);
+            let mut batch = Batch::again(&mut p, 0, spawner(mode), Arc::new(|| {}));
+            batch.tick(&mut p).unwrap();
+            // also what a crash during the rerun would leave on disk
+            assert_eq!(Project::open(&p.dir).unwrap().flights[0].report, first);
+            if mode == "sleep" {
+                batch.cancel();
+            }
+            until(&mut batch, &mut p, Batch::is_finished);
+            assert_eq!(p.flights[0].report, first);
+            assert!(!p.flights[0].error.is_empty() || p.flights[0].state == State::Cancelled);
+            assert_eq!(p.flights[0].earlier_result(), Some("f0"));
+            std::fs::remove_dir_all(&p.dir).unwrap();
+        }
+    }
+
+    /// A file that is held open without delete sharing keeps its folder.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_that_cannot_be_deleted_is_reported() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut p = setup("held", 1);
+        let mut batch = Batch::new(&mut p, spawner("sleep"), Arc::new(|| {}));
+        let beat = p.dir.join("f0.beat");
+        until(&mut batch, &mut p, |_| beat.exists());
+        let temp = p.output.join(leftovers(&p.output).remove(0));
+        let held = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(temp.join("held"))
+            .unwrap();
+        batch.cancel();
+        let t = Instant::now();
+        batch.tick(&mut p).unwrap();
+        assert!(t.elapsed() < Duration::from_secs(1), "tick waits");
+        until(&mut batch, &mut p, Batch::is_finished);
+        assert_eq!(p.flights[0].state, State::Cancelled);
+        assert_eq!(
+            p.flights[0].report,
+            [format!("{NOT_DELETED}{}", temp.display())]
+        );
+        drop(held);
+        assert!(remove_folder(&temp));
         std::fs::remove_dir_all(&p.dir).unwrap();
     }
 
@@ -747,11 +889,10 @@ mod tests {
         let job = |p: &Project| Job::new(&p.flights[0], &p.output, Values::new()).unwrap();
         let (mut a, b) = (job(&p), job(&p));
         assert_ne!(a.temp, b.temp);
-        // a clash is an error, and the folder that was there is kept
+        // a clash is an error, and the folder that was there is not ours to delete
         std::fs::create_dir(&a.temp).unwrap();
         assert!(a.prepare().is_err());
-        a.discard();
-        assert!(a.temp.is_dir());
+        assert!(!a.created);
         std::fs::remove_dir_all(&p.dir).unwrap();
     }
 
@@ -777,7 +918,8 @@ mod tests {
         let mut p = setup("noisy", 1);
         run(&mut p, "noisy");
         let f = &p.flights[0];
-        assert_eq!(f.report.len(), REPORT_LINES);
+        // head, marker, tail
+        assert_eq!(f.report.len(), REPORT_LINES + 1);
         assert_eq!(f.error.len(), ERROR_LINES);
         assert!(f.error[ERROR_LINES - 1].starts_with("noise 19999"));
         assert!(Project::open(&p.dir).is_ok());
@@ -903,7 +1045,9 @@ mod tests {
 
         own_trajectory(&mut p);
         p.options.insert(Field::Override, "typed".into());
-        p.options.insert(Field::CameraK1, "0.5".into());
+        for (i, f) in options::VECTORS[..2].iter().flat_map(|v| v.0).enumerate() {
+            p.options.insert(f, format!("0.{i}5"));
+        }
         p.options.insert(Field::Adjust, "yes".into());
         let mut job = Job::new(&p.flights[0], &p.output, p.effective(0)).unwrap();
         let [laz, sbet, yaml] =
@@ -938,7 +1082,11 @@ mod tests {
             ]
         );
         job.prepare().unwrap();
-        assert!(std::fs::read_to_string(&yaml).unwrap().contains("k1: 0.5"));
+        assert!(
+            std::fs::read_to_string(&yaml)
+                .unwrap()
+                .contains("boresights: [0.05, 0.15, 0.25]")
+        );
         std::fs::remove_dir_all(&p.dir).unwrap();
     }
 

@@ -88,8 +88,10 @@ pub fn summary(ui: &mut egui::Ui, form: &Form) {
         }
         .get(lang),
     );
-    let problems: Vec<_> = options::check(form.values)
-        .into_iter()
+    let problems: Vec<_> = form
+        .problems
+        .iter()
+        .copied()
         .filter(|(f, _)| f.group() == Group::Trajectory)
         .collect();
     if problems.is_empty() {

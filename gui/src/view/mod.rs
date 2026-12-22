@@ -6,6 +6,7 @@ pub mod trajectory;
 
 use eframe::egui;
 use rustation_gui::options::{self, Field, Problem, Values};
+use rustation_gui::probe::{self, Files};
 use rustation_gui::text::{self, Lang, Text};
 
 /// A text field with its label, also for screen readers.
@@ -19,16 +20,19 @@ pub fn field(ui: &mut egui::Ui, label: &str, value: &mut String) -> egui::Respon
 pub struct Form<'a> {
     pub lang: Lang,
     pub values: &'a mut Values,
-    problems: Vec<(Field, Problem)>,
+    pub problems: Vec<(Field, Problem)>,
     /// A field was left or a choice was made: time to save.
     pub save: bool,
 }
 
 impl<'a> Form<'a> {
-    pub fn new(lang: Lang, values: &'a mut Values) -> Self {
+    /// `files` is what was last found on disk; drawing never looks itself.
+    pub fn new(lang: Lang, values: &'a mut Values, files: &Files) -> Self {
+        let mut problems = options::check(values);
+        problems.extend(probe::problems(values, files).unwrap_or_default());
         Self {
             lang,
-            problems: options::check(values),
+            problems,
             values,
             save: false,
         }

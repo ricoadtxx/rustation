@@ -2,6 +2,7 @@
 
 pub mod job;
 pub mod options;
+pub mod probe;
 pub mod project;
 pub mod settings;
 pub mod text;

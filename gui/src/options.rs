@@ -6,6 +6,7 @@
 //! Sensitive data: the base position and typed calibration values. Nothing here puts a value into
 //! a message.
 
+use rustation_geo::{GcpError, read_gcp};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
@@ -119,6 +120,12 @@ pub const VECTORS: [([Field; 3], f64); 4] = {
     ]
 };
 
+/// Step 7d switches this on when colouring reads the camera values: until then they are kept in
+/// the project but change no result.
+const CAMERA_WIRED: bool = false;
+/// Largest GCP file that is read, bytes.
+const GCP_MAX_BYTES: u64 = 1 << 20;
+
 /// The typed strings of an option set.
 pub type Values = BTreeMap<Field, String>;
 
@@ -131,6 +138,11 @@ pub enum Problem {
     Range(f64, f64),
     /// Three values of a vector belong together.
     AllThree,
+    /// Typed LiDAR values replace the whole mounting: boresight and lever arm belong together.
+    AllSix,
+    /// The GCP file cannot be read by the pipeline; holds line numbers only.
+    Gcp(GcpError),
+    Unreadable,
     /// "Typed values" chosen and every field is empty.
     NothingTyped,
     NotFullPath,
@@ -159,13 +171,63 @@ pub fn relevant(v: &Values, f: Field) -> bool {
     }
 }
 
-/// Only what affects the result: empty and unused fields are dropped.
+fn is_lidar(f: Field) -> bool {
+    VECTORS[..2].iter().any(|(fields, _)| fields.contains(&f))
+}
+
+fn is_camera(f: Field) -> bool {
+    (Field::CameraIndex..=Field::CameraT2).contains(&f)
+}
+
+/// Only what affects the result: empty, unused and not yet wired fields are dropped.
 pub fn canonical(v: &Values) -> Values {
+    let typed = |of: fn(Field) -> bool| Field::ALL.iter().any(|&f| of(f) && !get(v, f).is_empty());
+    // with camera values only, there is nothing the pipeline would override yet
+    let camera_only = !CAMERA_WIRED && typed(is_camera) && !typed(is_lidar);
     Field::ALL
         .iter()
         .filter(|&&f| relevant(v, f) && !get(v, f).is_empty())
+        .filter(|&&f| CAMERA_WIRED || !is_camera(f))
+        .filter(|&&f| !(f == Field::Override && camera_only && get(v, f) == "typed"))
         .map(|&f| (f, get(v, f).to_owned()))
         .collect()
+}
+
+/// The paths among the fields that have an effect.
+pub fn paths(v: &Values) -> impl Iterator<Item = (Field, &str)> {
+    use Field::*;
+    [BaseObs, CalibFolder, OverrideFile, Gcp]
+        .into_iter()
+        .filter(|&f| relevant(v, f))
+        .map(|f| (f, get(v, f)))
+        .filter(|(_, s)| !s.is_empty())
+}
+
+/// What the file system says about one of [`paths`]. It can block on a network path.
+pub fn check_path(f: Field, path: &str) -> Option<Problem> {
+    let path = Path::new(path);
+    if !path.is_absolute() {
+        return Some(Problem::NotFullPath);
+    }
+    if f == Field::CalibFolder {
+        return (!path.is_dir()).then_some(Problem::NotFolder);
+    }
+    let Ok(meta) = std::fs::metadata(path) else {
+        return Some(Problem::NotFile);
+    };
+    if !meta.is_file() {
+        return Some(Problem::NotFile);
+    }
+    if f != Field::Gcp {
+        return None;
+    }
+    if meta.len() > GCP_MAX_BYTES {
+        return Some(Problem::Unreadable);
+    }
+    match std::fs::read_to_string(path) {
+        Ok(text) => read_gcp(&text).err().map(Problem::Gcp),
+        Err(_) => Some(Problem::Unreadable),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -239,7 +301,8 @@ fn number(s: &str) -> Result<f64, Problem> {
         .ok_or(Problem::NotNumber)
 }
 
-/// Every field that stops the options from being used, in [`Field::ALL`] order.
+/// Every field that stops the options from being used, in [`Field::ALL`] order. It does not touch
+/// the file system: see [`check_path`] for that.
 pub fn check(v: &Values) -> Vec<(Field, Problem)> {
     use Field::*;
     // `open`: the pipeline refuses the limits themselves
@@ -251,11 +314,9 @@ pub fn check(v: &Values) -> Vec<(Field, Problem)> {
             Ok(())
         }
     };
-    let path = |s: &str, ok: fn(&Path) -> bool, bad: Problem| match Path::new(s) {
-        p if !p.is_absolute() => Err(Problem::NotFullPath),
-        p if !ok(p) => Err(bad),
-        _ => Ok(()),
-    };
+    let lidar_typed = Field::ALL
+        .iter()
+        .any(|&f| is_lidar(f) && !get(v, f).is_empty());
     let mut problems = Vec::new();
     for &f in Field::ALL.iter().filter(|&&f| relevant(v, f)) {
         let s = get(v, f);
@@ -265,6 +326,7 @@ pub fn check(v: &Values) -> Vec<(Field, Problem)> {
                 Lat | Lon | Height | GeoidN | AntennaH | SnrValue | OverrideFile => {
                     Err(Problem::Required)
                 }
+                _ if is_lidar(f) && lidar_typed => Err(Problem::AllSix),
                 _ => match vector {
                     Some((fields, _)) if fields.iter().any(|&o| !get(v, o).is_empty()) => {
                         Err(Problem::AllThree)
@@ -284,8 +346,13 @@ pub fn check(v: &Values) -> Vec<(Field, Problem)> {
                     n if n > 0.0 => Ok(()),
                     _ => Err(Problem::Range(0.0, 180.0)),
                 }),
-                BaseObs | OverrideFile | Gcp => path(s, Path::is_file, Problem::NotFile),
-                CalibFolder => path(s, Path::is_dir, Problem::NotFolder),
+                BaseObs | OverrideFile | Gcp | CalibFolder => {
+                    if Path::new(s).is_absolute() {
+                        Ok(())
+                    } else {
+                        Err(Problem::NotFullPath)
+                    }
+                }
                 CameraIndex => match s.parse::<u8>() {
                     Ok(n) if n <= 15 => Ok(()),
                     _ => Err(Problem::Range(0.0, 15.0)),
@@ -356,7 +423,7 @@ pub fn override_yaml(v: &Values) -> Option<String> {
             out.push_str(&format!("      mounting-parameters:\n{camera}"));
         }
     }
-    Some(out)
+    (!out.is_empty()).then_some(out)
 }
 
 /// Arguments of `rustation sbet` after the flight and `-o`; `None` for the `.sbg` trajectory.
@@ -523,21 +590,65 @@ mod tests {
         );
         let typed = values(&[(Override, "typed"), (CameraIndex, "0")]);
         assert_eq!(check(&typed), [(Override, Problem::NothingTyped)]);
-        let part = values(&[(Override, "typed"), (LidarBoresightY, "1")]);
+        // one LiDAR vector alone would silently change the other one
+        let part = values(&[
+            (Override, "typed"),
+            (LidarBoresightX, "1"),
+            (LidarBoresightY, "1"),
+            (LidarBoresightZ, "1"),
+        ]);
+        assert_eq!(
+            check(&part),
+            [LidarLeverX, LidarLeverY, LidarLeverZ].map(|f| (f, Problem::AllSix))
+        );
+        let part = values(&[(Override, "typed"), (CameraLeverY, "1")]);
         assert_eq!(
             check(&part),
             [
-                (LidarBoresightX, Problem::AllThree),
-                (LidarBoresightZ, Problem::AllThree)
+                (CameraLeverX, Problem::AllThree),
+                (CameraLeverZ, Problem::AllThree)
             ]
         );
+        // the file system is only asked by `check_path`
         let gone = std::env::temp_dir().join("rustation-none");
         let gone = gone.to_str().unwrap();
-        let files = values(&[(CalibFolder, gone), (Gcp, gone)]);
-        assert_eq!(
-            check(&files),
-            [(CalibFolder, Problem::NotFolder), (Gcp, Problem::NotFile)]
-        );
+        assert_eq!(check(&values(&[(CalibFolder, gone), (Gcp, gone)])), []);
+        assert_eq!(check_path(CalibFolder, gone), Some(Problem::NotFolder));
+        assert_eq!(check_path(Gcp, gone), Some(Problem::NotFile));
+        assert_eq!(check_path(BaseObs, "rel"), Some(Problem::NotFullPath));
+    }
+
+    #[test]
+    fn gcp_file_is_checked_before_the_run() {
+        let path = std::env::temp_dir().join(format!("rustation-gcp-{}", std::process::id()));
+        let text = path.to_str().unwrap();
+        for (content, want) in [
+            ("ID X Y Z\nA 1 2 3\n", None),
+            ("A 1 2 3\n", Some(GcpError::BadHeader)),
+            ("ID X Y Z\n", Some(GcpError::Empty)),
+            ("ID X Y Z\nA 1 2\n", Some(GcpError::BadColumns { line: 2 })),
+            ("ID X Y Z\nA 1 x 3\n", Some(GcpError::BadNumber { line: 2 })),
+        ] {
+            std::fs::write(&path, content).unwrap();
+            assert_eq!(check_path(Gcp, text), want.map(Problem::Gcp), "{content}");
+        }
+        std::fs::write(&path, [0xff, 0xfe]).unwrap();
+        assert_eq!(check_path(Gcp, text), Some(Problem::Unreadable));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn camera_values_change_no_result_yet() {
+        let lidar = [(Override, "typed"), (LidarLeverX, "1")];
+        let mut v = values(&lidar);
+        v.insert(CameraK1, "1".into());
+        assert_eq!(canonical(&v), values(&lidar));
+        let camera = values(&[(Override, "typed"), (CameraK1, "1")]);
+        assert_eq!(canonical(&camera), Values::new());
+        assert_eq!(override_yaml(&canonical(&camera)), None);
+        // nothing typed at all is still a mistake
+        let none = values(&[(Override, "typed")]);
+        assert_eq!(canonical(&none), none);
     }
 
     #[test]

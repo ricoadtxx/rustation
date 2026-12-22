@@ -125,6 +125,7 @@ fn flow(v: &Yaml, out: &mut String) {
             out.push('"');
         }
         Yaml::Integer(i) => out.push_str(&i.to_string()),
+        Yaml::Boolean(b) => out.push_str(&b.to_string()),
         Yaml::Array(a) => list(out, '[', ']', &mut a.iter().map(one)),
         Yaml::Hash(h) => list(
             out,

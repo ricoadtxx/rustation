@@ -2876,6 +2876,7 @@ name = "rustation-gui"
 version = "0.1.0-dev"
 dependencies = [
  "eframe",
+ "rustation-geo",
  "rustation-parse",
  "wgpu",
  "winit",
