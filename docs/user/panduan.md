@@ -50,11 +50,11 @@ Jangan ganti nama atau ubah berkas mentah.
 
 Aplikasi terbuka dalam bahasa Indonesia. Bahasa diganti di **Pengaturan** (ikon roda gigi, kiri bawah) > **Umum** > **Bahasa**. Biarkan **Folder alat RTKLIB (opsional)** kosong.
 
-Belum ada jendela pemilih folder: ketik atau tempel jalur lengkap folder (di Explorer, tahan Shift, klik kanan folder, **Copy as path**), atau seret folder ke jendela.
+Setiap kolom jalur punya tombol **Pilih...**. Jalur lengkap juga bisa diketik atau ditempel (di Explorer, tahan Shift, klik kanan folder, **Copy as path**), atau folder diseret ke jendela. Menyeret berkas `.sbg`, `.hesai`, atau `.ys` menambahkan folder yang memuatnya.
 
-1. Di beranda pilih **Proyek baru**. Isi **Nama proyek** dan **Folder proyek (jalur lengkap)**, lalu **Buat proyek**. Lain kali pakai **Buka proyek**, atau kartu di **Proyek terakhir**.
+1. Di beranda pilih **Proyek baru**. Isi **Nama proyek** dan **Lokasi (jalur lengkap)** (bawaan `Documents\RUSTATION`); baris di bawahnya menunjukkan folder yang akan dibuat. Lalu **Buat proyek**. Lain kali pakai **Buka proyek**, atau klik kartu proyeknya. Klik kanan kartu, atau tombol **...**, untuk menghapusnya dari daftar (folder tidak dihapus). Tanggal di kartu dalam UTC.
 2. **Folder keluaran (jalur lengkap)**: bawaannya folder `output` di dalam folder proyek.
-3. Di **Folder penerbangan, satu jalur lengkap per baris**, isi penerbangan lalu pilih **Tambah**. Peringatan berawalan "Masalah:" berarti ada berkas yang tidak ada atau ganda.
+3. Pilih ikon **Tambah penerbangan** di kiri dan pilih satu atau beberapa folder penerbangan (atau ketik di **Folder penerbangan, satu jalur lengkap per baris** lalu pilih **Tambah**). Peringatan berawalan "Masalah:" berarti ada berkas yang tidak ada atau ganda.
 4. Buka **Trajektori** (ikon di kiri), halaman **Sumber trajektori**:
    - **EKF real-time dari berkas .sbg**: bawaan, hanya untuk melihat cepat, bukan untuk pekerjaan survei (sekitar 1,7 m RMSE tinggi pada satu penerbangan uji).
    - **Trajektori sendiri (PPK dengan base station, lalu INS)**: pakai ini untuk survei.

@@ -2,6 +2,7 @@
 
 use crate::App;
 use crate::view::dialog::Kind;
+use crate::view::pick::Pick;
 use eframe::egui::{self, RichText};
 use rustation_gui::style::{self, Icon};
 use rustation_gui::text::{self, Text};
@@ -23,7 +24,8 @@ impl App {
             self.go_home(&ctx);
         }
         if button(ui, open, Icon::Import, Text::Import, false).clicked() {
-            self.focus_import = true;
+            self.pick = Some(Pick::Import);
+            ctx.request_repaint();
         }
         for (icon, name, kind) in [
             (Icon::Trajectory, Text::Trajectory, Kind::Trajectory),

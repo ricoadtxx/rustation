@@ -4,6 +4,7 @@ use crate::options::{Field, Problem};
 use crate::viewer::SegmentKind;
 use crate::yaml::{FileError, Reason};
 use rustation_geo::GcpError;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Lang {
@@ -68,13 +69,22 @@ texts! {
     RtklibFolder => ("Folder alat RTKLIB (opsional)", "RTKLIB tools folder (optional)"),
     NewProject => ("Proyek baru", "New project"),
     ProjectName => ("Nama proyek", "Project name"),
-    ProjectFolder => ("Folder proyek (jalur lengkap)", "Project folder (full path)"),
+    ProjectLocation => ("Lokasi (jalur lengkap)", "Location (full path)"),
+    Browse => ("Pilih...", "Browse..."),
+    FilterRinex => ("Observasi RINEX", "RINEX observation"),
+    FilterGcp => ("Berkas GCP", "GCP file"),
+    FilterTiff => ("GeoTIFF", "GeoTIFF"),
+    FilterYaml => ("YAML", "YAML"),
+    FilterAll => ("Semua berkas", "All files"),
+    Projects => ("Proyek", "Projects"),
+    NoProjects => ("Belum ada proyek", "No projects yet"),
+    NoProjectsHint => (
+        "Buat proyek baru, atau buka folder proyek yang sudah ada.",
+        "Create a new project, or open the folder of an existing one."
+    ),
     Create => ("Buat proyek", "Create project"),
     OpenProject => ("Buka proyek", "Open project"),
-    FolderToOpen => ("Folder proyek yang dibuka", "Project folder to open"),
     Open => ("Buka", "Open"),
-    Recent => ("Proyek terakhir", "Recent projects"),
-    NoRecent => ("Belum ada proyek.", "No projects yet."),
     Home => ("Beranda", "Home"),
     Colour => ("Pewarnaan", "Colouring"),
     PageColour => ("Sumber warna", "Colour source"),
@@ -284,6 +294,11 @@ texts! {
 }
 
 pub fn flight_count(lang: Lang, n: usize) -> String {
+    if n == 0 {
+        return lang
+            .pick("Belum ada penerbangan", "No flights yet")
+            .to_owned();
+    }
     let en = if n == 1 { "flight" } else { "flights" };
     format!("{n} {}", lang.pick("penerbangan", en))
 }
@@ -339,11 +354,60 @@ pub fn open_named(lang: Lang, name: &str) -> String {
     format!("{}: {name}", lang.pick("Buka", "Open"))
 }
 
-pub fn remove_recent(lang: Lang, name: &str) -> String {
+pub fn saved_projects(lang: Lang, n: usize) -> String {
+    let en = if n == 1 { "project" } else { "projects" };
     format!(
-        "{}: {name}",
-        lang.pick("Hapus dari daftar", "Remove from list")
+        "{n} {}",
+        lang.pick("proyek tersimpan", &format!("saved {en}"))
     )
+}
+
+pub fn remove_recent(lang: Lang) -> &'static str {
+    lang.pick(
+        "Hapus dari daftar (folder tidak dihapus)",
+        "Remove from list (folder is not deleted)",
+    )
+}
+
+pub fn menu_of(lang: Lang, name: &str) -> String {
+    format!("{}: {name}", lang.pick("Menu", "Menu"))
+}
+
+/// "Changed 2026-12-22 08:15 UTC". Local time would need a new dependency, so it says UTC.
+pub fn changed(lang: Lang, at: SystemTime) -> String {
+    format!("{} {}", lang.pick("Diubah", "Changed"), utc(at))
+}
+
+/// Date and time in the proleptic Gregorian calendar (H. Hinnant, `civil_from_days`). A time
+/// before 1970 is shown as 1970.
+fn utc(at: SystemTime) -> String {
+    let secs = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (days, rest) = (secs / 86_400, secs % 86_400);
+    // days since 0000-03-01
+    let z = days + 719_468;
+    let doe = z % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = z / 146_097 * 400 + yoe + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
+        rest / 3600,
+        rest / 60 % 60
+    )
+}
+
+/// `text` with its middle replaced by an ellipsis so that `keep` characters of it remain.
+pub fn elide_middle(text: &str, keep: usize) -> String {
+    let n = text.chars().count();
+    if n <= keep {
+        return text.to_owned();
+    }
+    let head: String = text.chars().take(keep / 2).collect();
+    let tail: String = text.chars().skip(n - (keep - keep / 2)).collect();
+    format!("{head}\u{2026}{tail}")
 }
 
 pub fn flight_of(lang: Lang, i: usize, n: usize) -> String {
@@ -770,7 +834,11 @@ mod tests {
                 earlier_result(lang, "p"),
                 flight_count(lang, 1),
                 open_named(lang, "p"),
-                remove_recent(lang, "p"),
+                remove_recent(lang).to_owned(),
+                menu_of(lang, "p"),
+                saved_projects(lang, 1),
+                flight_count(lang, 0),
+                changed(lang, UNIX_EPOCH),
                 segment_counts(lang, 1, 2, 0),
                 segment_name(lang, SegmentKind::Turn, None),
                 segment_detail(lang, "p", 1.0, 2.0, 3),
@@ -794,6 +862,20 @@ mod tests {
             field_problem(Lang::En, Field::PhotoFolder, Problem::NoJpg),
             "Aerial photo folder: the folder holds no .jpg file"
         );
+    }
+
+    #[test]
+    fn card_dates_and_paths() {
+        let at = |s| changed(Lang::En, UNIX_EPOCH + std::time::Duration::from_secs(s));
+        assert_eq!(at(0), "Changed 1970-01-01 00:00 UTC");
+        // leap day of a year divisible by 400, and the last minute of a year
+        assert_eq!(at(951_825_599), "Changed 2000-02-29 11:59 UTC");
+        assert_eq!(at(1_798_761_599), "Changed 2026-12-31 23:59 UTC");
+        assert_eq!(at(1_798_761_600), "Changed 2027-01-01 00:00 UTC");
+        assert_eq!(elide_middle("abcdef", 6), "abcdef");
+        assert_eq!(elide_middle("abcdefgh", 5), "ab\u{2026}fgh");
+        assert_eq!(elide_middle("éééé", 2), "é\u{2026}é");
+        assert_eq!(elide_middle("abc", 0), "\u{2026}");
     }
 
     #[test]

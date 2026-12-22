@@ -3,10 +3,12 @@
 
 use crate::job::Wake;
 use crate::options::{self, Field, Problem, Values};
-use crate::project::{Project, leftovers, summary};
+use crate::project::{FILE_NAME, Project, leftovers, summary};
+use crate::yaml::FileError;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
+use std::time::SystemTime;
 
 /// What is wrong, if anything, with each path that was looked at.
 pub type Files = BTreeMap<(Field, String), Option<Problem>>;
@@ -58,8 +60,16 @@ pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
     receive
 }
 
-/// What the card of a recent project shows; `None` if the project cannot be read.
-pub type Card = Option<(String, usize)>;
+/// What the card of a readable recent project shows.
+pub struct Summary {
+    pub name: String,
+    pub flights: usize,
+    /// When the project file was last written.
+    pub changed: Option<SystemTime>,
+}
+
+/// A recent project, or why it cannot be read.
+pub type Card = Result<Summary, FileError>;
 
 /// Reads each recent project on a thread of its own, so one dead drive does not hold up the
 /// cards of the others.
@@ -68,7 +78,14 @@ pub fn recent(dirs: &[String], wake: Wake) -> Receiver<(String, Card)> {
     for dir in dirs {
         let (send, wake, dir) = (send.clone(), wake.clone(), dir.clone());
         std::thread::spawn(move || {
-            let card = summary(Path::new(&dir)).ok();
+            let path = Path::new(&dir);
+            let card = summary(path).map(|(name, flights)| Summary {
+                name,
+                flights,
+                changed: std::fs::metadata(path.join(FILE_NAME))
+                    .and_then(|m| m.modified())
+                    .ok(),
+            });
             let _ = send.send((dir, card));
             wake();
         });
@@ -135,8 +152,10 @@ mod tests {
         p.save().unwrap();
         let dirs = [root.join("a"), root.join("none")].map(|d| d.display().to_string());
         let cards: BTreeMap<String, Card> = recent(&dirs, Arc::new(|| {})).iter().collect();
-        assert_eq!(cards[&dirs[0]], Some(("Block A".to_owned(), 1)));
-        assert_eq!(cards[&dirs[1]], None);
+        let card = cards[&dirs[0]].as_ref().unwrap();
+        assert_eq!((card.name.as_str(), card.flights), ("Block A", 1));
+        assert!(card.changed.is_some());
+        assert!(cards[&dirs[1]].is_err());
 
         assert_eq!(p.result_file(0), None);
         assert_eq!(p.result_file(1), None);
