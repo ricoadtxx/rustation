@@ -91,6 +91,7 @@ impl App {
         };
         let mut clicked = None;
         let mut browse = false;
+        self.notice(ui);
         // both columns end at the bottom of the dialog; only the right one scrolls as a whole
         let height = ui.available_height();
         ui.horizontal_top(|ui| {
@@ -105,7 +106,7 @@ impl App {
                         .max(spacing.interact_size.y)
                         + spacing.item_spacing.y;
                     egui::ScrollArea::vertical()
-                        .id_salt("files")
+                        .id_salt(("files", kind.extension()))
                         .max_height(ui.available_height() - button)
                         .auto_shrink(false)
                         .show(ui, |ui| {
@@ -122,13 +123,12 @@ impl App {
             });
             ui.add_space(style::PANEL_GAP);
             egui::ScrollArea::vertical()
-                .id_salt("details")
+                .id_salt(("details", kind.extension()))
                 .auto_shrink(false)
                 .show(ui, |ui| {
                     ui.vertical(|ui| {
                         // room for the scroll bar, which floats
                         ui.set_max_width(ui.available_width() - style::PANEL_GAP);
-                        self.notice(ui);
                         self.own_settings(ui, kind);
                         match found {
                             None => {
