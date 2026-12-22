@@ -1,10 +1,11 @@
 //! GCP check of the full chain on sample1 with our SBET trajectory, over the whole flight. Needs
 //! `RUSTATION_DATA` (skip, or failure with `RUSTATION_REQUIRE_DATA=1`) and RTKLIB. Only residual
 //! lines (counts, dz) are printed; GCP coordinates and file names never are.
-//! Ignored by default (about 30 min in release: SBET plus a full-flight `process`). Run with
+//! Ignored by default (about 50 min in release: SBET plus a two-pass `process --adjust`). Run with
 //! `cargo test -p rustation-cli --release --test gcp_data -- --ignored`.
-//! Threshold: RMSE at most `VENDOR_FACTOR` times the vendor's GCP RMSE before strip adjustment
-//! (MANIFEST). First measurement 2026-12-22: mean -0.219 m, RMSE 0.221 m, vendor 0.185 m.
+//! Thresholds (5c, with `--adjust`): the adjusted GCP and strip RMSE are at most `VENDOR_FACTOR`
+//! times the vendor's final RMSE (MANIFEST), and the strip RMSE falls. Before 5c, 2026-12-22:
+//! GCP mean -0.219 m, RMSE 0.221 m (vendor initial 0.185 m); strip RMSE 0.142 m.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use std::process::Command;
 
 use rustation_testdata::{data_file, data_file_with_ext};
 
-/// Our GCP RMSE may be at most this many times the vendor's initial one (before strip adjustment).
+/// Our adjusted GCP and strip RMSE may be at most this many times the vendor's final ones.
 const VENDOR_FACTOR: f64 = 1.5;
 
 fn scratch(name: &str) -> PathBuf {
@@ -42,9 +43,9 @@ fn value(stdout: &str, key: &str) -> f64 {
         .unwrap_or_else(|| panic!("summary lacks {key}"))
 }
 
-/// Vendor initial RMSE from the MANIFEST line containing `marker`, "... RMSE a → b" (decimal comma):
-/// the value after the first "RMSE ".
-fn vendor_initial_rmse(marker: &str) -> f64 {
+/// Vendor final RMSE from the MANIFEST line containing `marker`, "... RMSE a → b" (decimal comma):
+/// the value after the arrow that follows the first "RMSE ".
+fn vendor_final_rmse(marker: &str) -> f64 {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/MANIFEST.md");
     let text = fs::read_to_string(path).expect("read data/MANIFEST.md");
     let line = text
@@ -52,9 +53,12 @@ fn vendor_initial_rmse(marker: &str) -> f64 {
         .find(|l| l.contains(marker))
         .expect("MANIFEST line");
     let rest = line.split("RMSE ").nth(1).expect("RMSE value");
-    rest.split_whitespace()
-        .next()
-        .expect("number")
+    let after = rest.split('→').nth(1).expect("arrow");
+    after
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == ',')
+        .collect::<String>()
         .replace(',', ".")
         .parse()
         .expect("number")
@@ -72,7 +76,8 @@ fn run_process(flight: &Path, calib: &Path, out: &Path, gcp: &Path, sbet: &Path)
         .arg(gcp)
         .arg("--trajectory")
         .arg(sbet)
-        .arg("--strips");
+        .arg("--strips")
+        .arg("--adjust");
     let t = std::time::Instant::now();
     let res = cmd.output().expect("run rustation");
     let secs = t.elapsed().as_secs_f64();
@@ -80,7 +85,7 @@ fn run_process(flight: &Path, calib: &Path, out: &Path, gcp: &Path, sbet: &Path)
     let so = String::from_utf8(res.stdout).expect("utf-8 output");
     println!("process: wall_s={secs:.1}");
     for l in so.lines().filter(|l| {
-        ["gcp", "lines:", "trajectory:", "strip"]
+        ["gcp", "lines:", "trajectory:", "strip", "adjust"]
             .iter()
             .any(|p| l.starts_with(p))
     }) {
@@ -135,20 +140,26 @@ fn sample1_gcp_residuals() {
     assert!(value(&so, "gcp_used") >= 1.0);
     let (rmse, vendor) = (
         value(&so, "gcp_rmse_dz_m"),
-        vendor_initial_rmse("Misadjustment GCP global"),
+        vendor_final_rmse("Misadjustment GCP global"),
     );
-    println!("vendor initial GCP RMSE (MANIFEST): {vendor:.3}");
+    println!("vendor final GCP RMSE (MANIFEST): {vendor:.3}");
     assert!(
         rmse <= VENDOR_FACTOR * vendor,
         "GCP RMSE {rmse:.3} above {VENDOR_FACTOR} x vendor {vendor:.3}"
     );
-    let (strip, vendor) = (
+    let (before, after, vendor) = (
+        value(&so, "strip_before_rmse_dz_m"),
         value(&so, "strip_rmse_dz_m"),
-        vendor_initial_rmse("Misadjustment antar-strip global"),
+        vendor_final_rmse("Misadjustment antar-strip global"),
     );
-    println!("vendor initial strip RMSE (MANIFEST): {vendor:.3}");
-    // Before adjustment this is a baseline only (2026-12-22: 0.142 m); the threshold is set on the
-    // adjusted result in step 5c.
-    assert!(strip.is_finite() && value(&so, "strip_pairs") >= 1.0);
+    println!("vendor final strip RMSE (MANIFEST): {vendor:.3}");
+    assert!(
+        after < before,
+        "strip RMSE did not fall: {before:.3} -> {after:.3}"
+    );
+    assert!(
+        after <= VENDOR_FACTOR * vendor,
+        "strip RMSE {after:.3} above {VENDOR_FACTOR} x vendor {vendor:.3}"
+    );
     let _ = fs::remove_dir_all(&tmp);
 }

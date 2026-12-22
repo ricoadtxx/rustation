@@ -87,3 +87,34 @@ const _: () = assert!(STRIP_MIN_POINTS >= 2);
 /// Largest sample standard deviation of heights in a (cell, line) that still enters the strip check,
 /// metres. Assumption (`asumsi`): rejects vegetation, edges and steep cells, keeps flat hard surfaces.
 pub const STRIP_MAX_CELL_STD_M: f64 = 0.10;
+
+/// Tie cells of the strip adjustment are the 1 m cells with both indices a multiple of this stride
+/// (`TieCollector`). Assumption (`asumsi`): thins the ties to 1/16 of the cells, which keeps memory
+/// small and still gives thousands of observations on a survey.
+pub const STRIP_TIE_STRIDE: i64 = 4;
+
+/// Most points kept per (tie cell, line). Assumption (`asumsi`): enough for a stable cell mean
+/// (`STRIP_MIN_POINTS` is 5), small enough to bound memory.
+pub const STRIP_TIE_MAX_POINTS: usize = 8;
+
+/// Huber reweighting passes after the first plain solve of the strip adjustment. Assumption (`asumsi`).
+pub const STRIP_ADJUST_ITERATIONS: usize = 3;
+
+/// Huber threshold in robust sigmas of the residuals (1.4826 x MAD). Assumption (`asumsi`).
+pub const STRIP_HUBER_K: f64 = 1.5;
+
+/// A priori noise of one cell-mean height difference, metres, and the floor of the robust sigma
+/// (so exact data does not give a zero threshold). Assumption (`asumsi`): about the noise of a
+/// 5..8 point mean on a flat surface.
+pub const STRIP_OBS_SIGMA_M: f64 = 0.05;
+
+/// Weak priors on the unknowns of the strip adjustment: boresight correction (0.5 degree, radians),
+/// line height offset (m) and line height drift (m). Assumption (`asumsi`): they keep the normal
+/// equations positive definite where a parameter is not observable.
+pub const STRIP_PRIOR_DELTA_RAD: f64 = 0.5 * std::f64::consts::PI / 180.0;
+pub const STRIP_PRIOR_A_M: f64 = 0.5;
+pub const STRIP_PRIOR_B_M: f64 = 0.2;
+
+/// Weight of the pseudo-observation "sum of the line height offsets is 0" (the gauge of the
+/// relative adjustment). Method constant: large against `1 / STRIP_OBS_SIGMA_M^2` = 400.
+pub const STRIP_GAUGE_WEIGHT: f64 = 1e6;

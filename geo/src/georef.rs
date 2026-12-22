@@ -44,6 +44,15 @@ impl LidarMount {
     }
 }
 
+impl LidarMount {
+    /// Boresight correction `R(delta)` in the body frame on top of the mounting: `R_bs' = R(delta) * R_bs`.
+    pub fn with_boresight_delta(mut self, rpy_rad: [f64; 3]) -> Self {
+        let [r, p, y] = rpy_rad;
+        self.r_bs = Rot::<Body, Body>::from_delta_rpy(r, p, y) * self.r_bs;
+        self
+    }
+}
+
 /// `p_e = r_e + R_ne * R_nb * (R_bs * p_s + l_b)`.
 pub fn georeference(p_s: Vec3<Sensor>, pose: &Pose, mount: &LidarMount) -> Vec3<Ecef> {
     let p_b = mount.r_bs * p_s + mount.lever_b;
@@ -77,6 +86,30 @@ impl<'a> Georeferencer<'a> {
             *slot = LidarMount::new(lidar.mounting_for_channel(u8::try_from(i + 1).ok()?)?, axis);
         }
         Some(Self { trajectory, mounts })
+    }
+
+    /// Boresight correction (roll, pitch, yaw radians, body frame) applied to every channel.
+    pub fn with_boresight_delta(mut self, rpy_rad: [f64; 3]) -> Self {
+        for m in &mut self.mounts {
+            *m = m.with_boresight_delta(rpy_rad);
+        }
+        self
+    }
+
+    /// Derivative of the ellipsoid height of a return with respect to a small boresight correction
+    /// `delta` (roll, pitch, yaw in the body frame), metres per radian: `u_e^T (-R_eb [v_b]x)` with
+    /// `v_b = R_bs p_s`. With `u_e` the local up and `R_eb = R_ne R_nb`, this is `-(w x v_b)` where
+    /// `w = R_nb^T (0, 0, -1)` is up in the body frame. `None` as for `point`.
+    pub fn height_jacobian(&self, r: &LidarReturn) -> Option<[f64; 3]> {
+        let mount = self.mounts.get(usize::from(r.channel).checked_sub(1)?)?;
+        let pose = self.trajectory.pose(r.time)?;
+        let v = mount.r_bs * hesai_point(r.range_m, r.azimuth_rad, r.elevation_rad);
+        let w = pose.r_nb.matrix().transpose() * nalgebra::Vector3::new(0.0, 0.0, -1.0);
+        Some([
+            -(w.y * v.z() - w.z * v.y()),
+            -(w.z * v.x() - w.x * v.z()),
+            -(w.x * v.y() - w.y * v.x()),
+        ])
     }
 
     /// ECEF position of a return. `None` outside the trajectory (or in a gap), or for a channel
@@ -294,6 +327,39 @@ mod tests {
         }
         assert!(g.scan_angle_rad(&ret(0, 0.0, 0.0)).is_none());
         assert!(g.scan_angle_rad(&ret(33, 0.0, 0.0)).is_none());
+    }
+
+    // The analytic height derivative against a central finite difference of the georeferenced height.
+    #[test]
+    fn height_jacobian_matches_finite_difference() {
+        use crate::trajectory::Sample;
+        use crate::wgs84::ecef_to_geodetic;
+        let pose = pose_at(-6.2, 106.8, [0.1, -0.05, 2.0]);
+        let traj = Trajectory::from_samples(vec![Sample {
+            t: pose.t,
+            position: pose.position,
+            attitude: pose.r_nb,
+        }])
+        .unwrap();
+        let cal = LidarCalibration::from_yaml(&yaml_identity_mount()).unwrap();
+        let g = Georeferencer::new(&traj, &cal, AxisMap::ALL[19]).unwrap();
+        let r = ret(5, 0.7, -0.4);
+        let h = |d: [f64; 3]| {
+            let g = Georeferencer::new(&traj, &cal, AxisMap::ALL[19])
+                .unwrap()
+                .with_boresight_delta(d);
+            ecef_to_geodetic(&g.point(&r).unwrap()).h_m
+        };
+        let j = g.height_jacobian(&r).unwrap();
+        let eps = 1e-5;
+        for (k, jk) in j.iter().enumerate() {
+            let (mut p, mut m) = ([0.0; 3], [0.0; 3]);
+            p[k] = eps;
+            m[k] = -eps;
+            let fd = (h(p) - h(m)) / (2.0 * eps);
+            assert!(fd.abs() > 0.1 || k == 2, "axis {k} too weak to test");
+            assert!((fd - jk).abs() < 1e-3, "axis {k}: {fd} vs {jk}");
+        }
     }
 
     proptest! {

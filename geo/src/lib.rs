@@ -1,6 +1,7 @@
 //! Georeferensi, strip adjustment, CRS, dan GCP. See `SPEC.md` and `docs/frames.md`.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+mod adjust;
 mod axis_map;
 mod frame;
 mod gcp;
@@ -14,6 +15,7 @@ mod trajectory;
 mod utm;
 pub mod wgs84;
 
+pub use adjust::{AdjustError, Adjustment, LineCorrection, TieCollector, TiePoint};
 pub use axis_map::{AxisMap, GeoError};
 pub use frame::{Body, Ecef, Ned, Rot, Sensor, Vec3};
 pub use gcp::{Gcp, GcpError, GcpResidual, GcpTally, read_gcp};
