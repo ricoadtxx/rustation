@@ -82,16 +82,16 @@ texts! {
     PaintPhotos => ("Foto udara dari penerbangan", "Aerial photos of the flight"),
     PaintOrtho => ("Ortomosaik (GeoTIFF)", "Orthomosaic (GeoTIFF)"),
     NotePhotos => (
-        "Tiap penerbangan butuh foto udaranya dan satu berkas kalibrasi kamera (.camera). Bila kolom folder dikosongkan, dipakai folder EmbeddedCameraPhotos dan calibration/Camera di folder penerbangan.",
-        "Each flight needs its aerial photos and one camera calibration file (.camera). Left empty, the folders EmbeddedCameraPhotos and calibration/Camera of the flight folder are used."
+        "Tiap penerbangan butuh foto udaranya dan satu berkas kalibrasi kamera (.camera). Bila kolom folder dikosongkan, dipakai folder EmbeddedCameraPhotos dan calibration/Camera di folder penerbangan. Foto milik satu penerbangan: bila penerbangannya lebih dari satu, isi folder yang berbeda di pengaturan pewarnaan sendiri tiap penerbangan. Fotonya harus set .jpg asli yang lengkap dari penerbangan itu, tanpa ada yang dihapus.",
+        "Each flight needs its aerial photos and one camera calibration file (.camera). Left empty, the folders EmbeddedCameraPhotos and calibration/Camera of the flight folder are used. Photos belong to one flight: with several flights, set a different folder in each flight's own colouring settings. The photos must be the complete original .jpg set of the flight, none deleted."
     ),
     NoteLatency => (
         "Selang dari tanda waktu kamera sampai foto benar-benar diambil. Kosongkan untuk 0.25 detik.",
         "Delay from the camera time mark to the moment the photo is taken. Leave empty for 0.25 seconds."
     ),
     NoteOrtho => (
-        "Berkas harus GeoTIFF RGB (8 atau 16 bit) di zona UTM WGS84 yang sama dengan keluaran, dan mencakup seluruh area survei.",
-        "The file must be an RGB GeoTIFF (8 or 16 bit) in the same UTM zone (WGS84) as the output, and must cover the whole survey area."
+        "Berkas harus GeoTIFF RGB (8 atau 16 bit) di zona UTM WGS84 yang sama dengan keluaran, dan mencakup seluruh area survei. Ortomosaik dimuat utuh ke memori, paling besar 4 GiB setelah didekode (sekitar 0,4 km2 pada piksel 2 cm dengan kanal alpha).",
+        "The file must be an RGB GeoTIFF (8 or 16 bit) in the same UTM zone (WGS84) as the output, and must cover the whole survey area. The orthomosaic is held in memory whole, at most 4 GiB decoded (about 0.4 km2 at 2 cm pixels with an alpha band)."
     ),
     NoteColourCost => (
         "Pemrosesan berwarna jelas lebih lama; dengan foto udara butuh sekitar 2 GB memori. Halangan belum ditangani: atap dan tajuk pohon bisa mewarnai tanah di bawahnya.",
@@ -483,10 +483,8 @@ pub fn field_label(lang: Lang, field: Field) -> &'static str {
         LidarLeverX => ("Lever arm LiDAR X (meter)", "LiDAR lever arm X (metres)"),
         LidarLeverY => ("Lever arm LiDAR Y (meter)", "LiDAR lever arm Y (metres)"),
         LidarLeverZ => ("Lever arm LiDAR Z (meter)", "LiDAR lever arm Z (metres)"),
-        CameraIndex => (
-            "Nomor kamera (mulai dari 0)",
-            "Camera number (starting at 0)",
-        ),
+        // never shown
+        CameraIndex => return field.key(),
         CameraBoresightX => (
             "Boresight kamera X (derajat)",
             "Camera boresight X (degrees)",
@@ -562,6 +560,12 @@ pub fn problem(lang: Lang, problem: Problem) -> String {
                 Lang::En => format!("must be between {lo} and {hi}"),
             };
         }
+        Problem::Above(limit) => {
+            return match lang {
+                Lang::Id => format!("harus lebih besar dari {limit}"),
+                Lang::En => format!("must be greater than {limit}"),
+            };
+        }
         Problem::AllThree => (
             "isi ketiga angka (X, Y, Z) atau kosongkan semua",
             "fill all three numbers (X, Y, Z) or none",
@@ -606,9 +610,17 @@ pub fn problem(lang: Lang, problem: Problem) -> String {
             "folder harus berisi tepat satu berkas .camera",
             "the folder must hold exactly one .camera file",
         ),
+        Problem::NoJpg => (
+            "folder tidak memuat satu pun berkas .jpg",
+            "the folder holds no .jpg file",
+        ),
+        Problem::SharedPhotos => (
+            "folder yang sama dipakai penerbangan lain, padahal foto milik satu penerbangan; nyalakan pengaturan pewarnaan sendiri untuk penerbangan ini dan isi folder fotonya di sana",
+            "another flight uses the same folder, but photos belong to one flight; switch on this flight's own colouring settings and set its photo folder there",
+        ),
         Problem::NoPhotos => (
-            "penerbangan ini tidak punya folder EmbeddedCameraPhotos; isi folder foto di Pewarnaan",
-            "this flight has no EmbeddedCameraPhotos folder; set a photo folder under Colouring",
+            "penerbangan ini tidak punya folder EmbeddedCameraPhotos berisi berkas .jpg; nyalakan pengaturan pewarnaan sendiri untuk penerbangan ini dan isi folder fotonya di sana",
+            "this flight has no EmbeddedCameraPhotos folder with .jpg files; switch on this flight's own colouring settings and set its photo folder there",
         ),
         Problem::NoCameraCalib => (
             "penerbangan ini tidak punya folder calibration/Camera berisi satu berkas .camera; isi folder kalibrasi kamera di Pewarnaan",
@@ -620,7 +632,10 @@ pub fn problem(lang: Lang, problem: Problem) -> String {
 
 /// "label: problem".
 pub fn field_problem(lang: Lang, field: Field, why: Problem) -> String {
-    format!("{}: {}", field_label(lang, field), problem(lang, why))
+    // without the "(full path, optional)" kind of hint
+    let label = field_label(lang, field);
+    let label = label.split_once(" (").map_or(label, |(name, _)| name);
+    format!("{label}: {}", problem(lang, why))
 }
 
 /// The application's own reasons translated; those of the system stay in English.
@@ -745,6 +760,9 @@ mod tests {
                 problem(lang, Problem::NotTiff),
                 problem(lang, Problem::NotOneCamera),
                 problem(lang, Problem::NoPhotos),
+                problem(lang, Problem::NoJpg),
+                problem(lang, Problem::SharedPhotos),
+                problem(lang, Problem::Above(0.0)),
                 problem(lang, Problem::NoCameraCalib),
                 read_as(lang, 1.5),
                 result_kept(lang, "p"),
@@ -768,6 +786,14 @@ mod tests {
             }
         }
         assert!(elapsed(Lang::En, 3725).ends_with("01:02:05"));
+    }
+
+    #[test]
+    fn problem_messages_drop_the_label_hint() {
+        assert_eq!(
+            field_problem(Lang::En, Field::PhotoFolder, Problem::NoJpg),
+            "Aerial photo folder: the folder holds no .jpg file"
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@ mod view;
 
 use eframe::egui;
 use rustation_gui::job::{self, Batch, Spawner, Wake};
-use rustation_gui::options;
+use rustation_gui::options::{self, Field, Problem};
 use rustation_gui::probe::{self, Card, Files, Found};
 use rustation_gui::project::{AddError, FILE_NAME, Project};
 use rustation_gui::settings::Settings;
@@ -302,7 +302,12 @@ impl App {
                 return;
             };
             let name = &flight.name;
-            let problems = options::check(&values).into_iter().chain(files);
+            let shared = probe::shared_photos(project, i)
+                .then_some((Field::PhotoFolder, Problem::SharedPhotos));
+            let problems = options::check(&values)
+                .into_iter()
+                .chain(files)
+                .chain(shared);
             incomplete.extend(
                 problems.map(|(f, p)| format!("{name}: {}", text::field_problem(lang, f, p))),
             );

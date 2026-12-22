@@ -48,7 +48,6 @@ pub fn camera(ui: &mut egui::Ui, form: &mut Form) {
         return;
     }
     form.note(ui, Text::NoteCamera);
-    form.input(ui, Field::CameraIndex);
     let mounting = VECTORS[2..].iter().flat_map(|(fields, _)| fields);
     for &f in mounting.chain(&INTRINSICS) {
         form.input(ui, f);
