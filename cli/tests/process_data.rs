@@ -77,6 +77,7 @@ fn flight(sample: &str, stem: &str) {
                 "overrides",
                 "adjust",
                 "lines",
+                "lines_source",
                 "packets",
                 "packets_bad_utc",
                 "returns",

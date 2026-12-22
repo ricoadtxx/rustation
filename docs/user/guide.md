@@ -178,7 +178,7 @@ In the 3D view: **Top view**, **Perspective**, **Fit**; colour by height, intens
 
 `sbet` also writes `out_sbet_report.html` next to `out.sbet`: the run settings, PPK fix percentages, filter figures and a plot of the estimated uncertainty, without positions or file names. Its figures are the filter's own estimate, not measured accuracy.
 
-Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <for example 48S>`, `--scan-angle <deg>`, `--calib <folder>`, `--overrides <yaml>`, `--color` (with `--photos`, `--camera-calib`, `--photo-latency`), `--ortho <file.tif>`, `--progress`. Options of `ppk` and `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` with `--geoid-n <metres>|sbg`, `--base-ant-h <metres>|header`, `--snr-mask <dB-Hz>|off`. Put quotes around paths that contain spaces.
+Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <for example 48S>`, `--scan-angle <deg>`, `--lines <file>` (own survey lines, one `<start> <end>` per row in GPS seconds since 1980-01-06; only returns inside them are written; not with `--from`/`--to`), `--calib <folder>`, `--overrides <yaml>`, `--color` (with `--photos`, `--camera-calib`, `--photo-latency`), `--ortho <file.tif>`, `--progress`. Options of `ppk` and `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` with `--geoid-n <metres>|sbg`, `--base-ant-h <metres>|header`, `--snr-mask <dB-Hz>|off`. Put quotes around paths that contain spaces.
 
 ## 13. Known limits
 

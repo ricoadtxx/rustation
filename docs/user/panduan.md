@@ -178,7 +178,7 @@ Di tampilan 3D: **Tampak atas**, **Perspektif**, **Paskan**; warna menurut tingg
 
 `sbet` juga menulis `out_sbet_report.html` di samping `out.sbet`: pengaturan proses, persentase fix PPK, angka filter, dan grafik ketidakpastian taksiran, tanpa posisi atau nama berkas (teks laporan berbahasa Inggris). Angkanya adalah perkiraan filter sendiri, bukan akurasi terukur.
 
-Opsi `process` yang berguna: `--gcp <berkas>`, `--adjust`, `--strips`, `--zone <misalnya 48S>`, `--scan-angle <derajat>`, `--calib <folder>`, `--overrides <yaml>`, `--color` (dengan `--photos`, `--camera-calib`, `--photo-latency`), `--ortho <berkas.tif>`, `--progress`. Opsi `ppk` dan `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` dengan `--geoid-n <meter>|sbg`, `--base-ant-h <meter>|header`, `--snr-mask <dB-Hz>|off`. Beri tanda kutip pada jalur yang memuat spasi.
+Opsi `process` yang berguna: `--gcp <berkas>`, `--adjust`, `--strips`, `--zone <misalnya 48S>`, `--scan-angle <derajat>`, `--lines <berkas>` (jalur terbang sendiri, satu `<awal> <akhir>` per baris dalam detik GPS sejak 1980-01-06; hanya return di dalamnya yang ditulis; tidak bisa bersama `--from`/`--to`), `--calib <folder>`, `--overrides <yaml>`, `--color` (dengan `--photos`, `--camera-calib`, `--photo-latency`), `--ortho <berkas.tif>`, `--progress`. Opsi `ppk` dan `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` dengan `--geoid-n <meter>|sbg`, `--base-ant-h <meter>|header`, `--snr-mask <dB-Hz>|off`. Beri tanda kutip pada jalur yang memuat spasi.
 
 ## 13. Batasan yang diketahui
 
