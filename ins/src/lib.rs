@@ -14,7 +14,7 @@ pub use filter::{Forward, InsConfig, RecordKind, Stats, UpdateRecord, forward};
 pub use imu::{ImuSample, read_imu};
 pub use mech::{NavSample, OMEGA_IE, gravity};
 pub use sbet::{
-    SBET_RECORD_BYTES, SMRMSG_RECORD_BYTES, SbetRecord, SmrmsgRecord, read_sbet, read_smrmsg,
-    write_sbet, write_smrmsg,
+    SBET_RECORD_BYTES, SMRMSG_RECORD_BYTES, SbetRecord, SbetTrajectoryError, SmrmsgRecord,
+    read_sbet, read_smrmsg, sbet_trajectory, write_sbet, write_smrmsg,
 };
 pub use smooth::{Separation, Sigma, SmoothEpoch, Smoothed, Stat, smooth};

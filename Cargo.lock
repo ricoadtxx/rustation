@@ -2920,6 +2920,8 @@ dependencies = [
  "eframe",
  "rfd",
  "rustation-geo",
+ "rustation-gnss",
+ "rustation-ins",
  "rustation-lasio",
  "rustation-parse",
  "rustation-testdata",

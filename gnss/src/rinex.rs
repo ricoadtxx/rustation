@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rustation_time::{GpsTime, UtcDateTime};
 
@@ -235,6 +235,77 @@ pub fn antenna_delta(path: &Path) -> Result<Option<[f64; 3]>, GnssError> {
     }
 }
 
+/// The RINEX observation files directly in `dir`: extension `.yyo` (two-digit year, e.g. `.26o`)
+/// or `.obs`, in any case. The pipeline takes the base file from here only when there is exactly
+/// one.
+pub fn find_base_obs(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let b = ext.as_bytes();
+        let rinex = ext == "obs"
+            || (b.len() == 3
+                && b.iter().take(2).all(u8::is_ascii_digit)
+                && b.get(2) == Some(&b'o'));
+        if rinex && path.is_file() {
+            found.push(path);
+        }
+    }
+    Ok(found)
+}
+
+/// What the header says about the station. No `Debug`: it holds a position.
+#[derive(Clone, PartialEq)]
+pub struct ObsHeader {
+    /// [`antenna_delta`].
+    pub antenna_enu_m: Option<[f64; 3]>,
+    /// `MARKER NAME`, when present and not blank.
+    pub marker: Option<String>,
+    /// `APPROX POSITION XYZ`, ECEF metres; `None` when absent, unreadable or zero.
+    pub approx_ecef_m: Option<[f64; 3]>,
+}
+
+/// Reads the header lines up to `END OF HEADER` (RINEX 2 and 3).
+pub fn obs_header(path: &Path) -> Result<ObsHeader, GnssError> {
+    let mut header = ObsHeader {
+        antenna_enu_m: antenna_delta(path)?,
+        marker: None,
+        approx_ecef_m: None,
+    };
+    let mut r = BufReader::new(File::open(path).map_err(io_err(path))?);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if r.read_until(b'\n', &mut line).map_err(io_err(path))? == 0
+            || contains(&line, b"END OF HEADER")
+        {
+            return Ok(header);
+        }
+        let label = line.get(60..).unwrap_or_default();
+        if label.starts_with(b"MARKER NAME") {
+            let name = String::from_utf8_lossy(line.get(..60).unwrap_or_default());
+            header.marker = Some(name.trim().to_owned()).filter(|n| !n.is_empty());
+        } else if label.starts_with(b"APPROX POSITION XYZ") {
+            // three F14.4 fields
+            let field = |a: usize| {
+                line.get(a..a + 14)
+                    .and_then(|f| std::str::from_utf8(f).ok())
+                    .and_then(|f| f.trim().parse::<f64>().ok())
+                    .filter(|v| v.is_finite())
+            };
+            header.approx_ecef_m = match (field(0), field(14), field(28)) {
+                (Some(x), Some(y), Some(z)) if x != 0.0 || y != 0.0 || z != 0.0 => Some([x, y, z]),
+                _ => None,
+            };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,5 +424,42 @@ mod tests {
             assert!(matches!(e, GnssError::Rinex { .. }));
         }
         assert!(antenna_delta(&write("antnoend", &line(&v(1.0, 0.0, 0.0)))).is_err());
+    }
+
+    fn header_line(body: &str, label: &str) -> String {
+        format!("{body:<60}{label}\n")
+    }
+
+    #[test]
+    fn station_header() {
+        let xyz = |x: f64| format!("{x:14.4}{x:14.4}{x:14.4}");
+        let text = |xyz: &str, marker: &str| {
+            header_line(marker, "MARKER NAME")
+                + &header_line(xyz, "APPROX POSITION XYZ")
+                + &header_line("", "END OF HEADER")
+        };
+        let p = write("header", &text(&xyz(1000.5), "PILLAR 1"));
+        let h = obs_header(&p).unwrap();
+        assert_eq!(h.marker.as_deref(), Some("PILLAR 1"));
+        assert!(h.approx_ecef_m == Some([1000.5; 3]) && h.antenna_enu_m.is_none());
+        for (xyz, marker) in [(xyz(0.0), ""), ("junk".to_owned(), "  ")] {
+            let p = write("header", &text(&xyz, marker));
+            let h = obs_header(&p).unwrap();
+            assert!(h.approx_ecef_m.is_none() && h.marker.is_none());
+        }
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn base_files_by_extension() {
+        let dir = std::env::temp_dir().join(format!("rustation-gnss-base-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub.obs")).unwrap();
+        for name in ["a.26O", "b.OBS", "c.2xo", "d.rnx", "e.o", "f.26n"] {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        let mut found = find_base_obs(&dir).unwrap();
+        found.sort();
+        assert_eq!(found, [dir.join("a.26O"), dir.join("b.OBS")]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

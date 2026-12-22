@@ -2,6 +2,7 @@
 
 pub mod calibration;
 pub mod dialog;
+pub mod export;
 pub mod home;
 pub mod past;
 pub mod pick;
@@ -93,12 +94,19 @@ impl<'a> Form<'a> {
         self.problem(ui, f);
     }
 
-    /// Radio buttons; the empty string is the default choice.
-    pub fn choice(&mut self, ui: &mut egui::Ui, f: Field, choices: &[(&str, Text)]) {
+    /// [`Form::choice`] under a page title that already says what it is: the field's label is
+    /// only the accessible name of the group.
+    pub fn titled_choice(&mut self, ui: &mut egui::Ui, f: Field, choices: &[(&str, Text)]) {
         if !self.relevant(f) {
             return;
         }
-        ui.label(text::field_label(self.lang, f));
+        let name = text::field_label(self.lang, f);
+        let group = ui.vertical(|ui| self.radios(ui, f, choices)).response;
+        group.widget_info(|| egui::WidgetInfo::labeled(egui::Role::RadioGroup, true, name));
+        self.problem(ui, f);
+    }
+
+    fn radios(&mut self, ui: &mut egui::Ui, f: Field, choices: &[(&str, Text)]) {
         for &(value, label) in choices {
             let on = self.get(f) == value;
             if ui.radio(on, label.get(self.lang)).clicked() && !on {
@@ -106,6 +114,43 @@ impl<'a> Form<'a> {
                 self.save = true;
             }
         }
+    }
+
+    /// Radio buttons; the empty string is the default choice.
+    pub fn choice(&mut self, ui: &mut egui::Ui, f: Field, choices: &[(&str, Text)]) {
+        if !self.relevant(f) {
+            return;
+        }
+        ui.label(text::field_label(self.lang, f));
+        self.radios(ui, f, choices);
         self.problem(ui, f);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_titled_choice_names_its_group_for_screen_readers() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut values = Values::new();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let mut form = Form::new(Lang::En, &mut values, &Files::new());
+            form.titled_choice(ui, Field::Source, &[("", Text::SourceEkf)]);
+        });
+        // no renderer takes the font texture here
+        out.textures_delta.clear();
+        let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+        let name = text::field_label(Lang::En, Field::Source);
+        let (_, group) = nodes
+            .iter()
+            .find(|(_, n)| n.role() == egui::Role::RadioGroup)
+            .unwrap();
+        assert_eq!(group.label(), Some(name));
+        assert!(!group.children().is_empty());
+        // and it is not written on the page as well
+        assert!(!nodes.iter().any(|(_, n)| n.value() == Some(name)));
     }
 }

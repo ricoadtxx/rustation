@@ -55,12 +55,12 @@ Setiap kolom jalur punya tombol **Pilih...**. Jalur lengkap juga bisa diketik at
 1. Di beranda pilih **Proyek baru**. Isi **Nama proyek** dan **Lokasi (jalur lengkap)** (bawaan `Documents\RUSTATION`); baris di bawahnya menunjukkan folder yang akan dibuat. Lalu **Buat proyek**. Lain kali pakai **Buka proyek**, atau klik kartu proyeknya. Klik kanan kartu, atau tombol **...**, untuk menghapusnya dari daftar (folder tidak dihapus). Tanggal di kartu dalam UTC.
 2. **Folder keluaran (jalur lengkap)**: bawaannya folder `output` di dalam folder proyek.
 3. Pilih ikon **Tambah penerbangan** di kiri dan pilih satu atau beberapa folder penerbangan (atau ketik di **Folder penerbangan, satu jalur lengkap per baris** lalu pilih **Tambah**). Peringatan berawalan "Masalah:" berarti ada berkas yang tidak ada atau ganda.
-4. Buka **Trajektori** (ikon di kiri), halaman **Sumber trajektori**:
+4. Buka **Trajektori** (ikon di kiri). Pindah halaman dengan **Lanjut** dan **Kembali**. Halaman **Sumber trajektori**:
    - **EKF real-time dari berkas .sbg**: bawaan, hanya untuk melihat cepat, bukan untuk pekerjaan survei (sekitar 1,7 m RMSE tinggi pada satu penerbangan uji).
    - **Trajektori sendiri (PPK dengan base station, lalu INS)**: pakai ini untuk survei.
      Dengan trajektori ini, pada satu penerbangan uji terukur selisih tinggi tetap sekitar 0,2 m; penyebabnya belum diketahui. Karena itu tinggi untuk survei memerlukan titik kontrol (strip adjustment plus berkas GCP, bagian 8) dan titik cek yang independen.
-     Di halaman yang sama, **SNR mask**: biarkan bawaan kecuali Anda tahu alasannya. Ia membuang sinyal satelit yang lemah, misalnya di bawah pohon.
-5. Untuk trajektori sendiri, isi halaman **Base station** (bagian 6). Halaman **Ringkasan** menunjukkan yang masih kurang. **Tutup**.
+   - **Berkas SBET (trajektori yang sudah jadi)**: pilih berkas `.sbet` atau `.out` milik penerbangan ini, misalnya dari CloudStation atau POSPac. Aplikasi memperingatkan bila berkas mencakup kurang dari separuh penerbangan, dan menolak berkas yang tidak mencakupnya sama sekali. Satu berkas yang mencakup beberapa penerbangan (satu misi) boleh dipakai semuanya; bila tidak, isi tiap berkas lewat **Pengaturan untuk** penerbangan itu.
+5. Untuk trajektori sendiri, isi halaman **Base station** (bagian 6). Halaman **Payload / opsi PPK** memuat **SNR mask**: biarkan bawaan kecuali Anda tahu alasannya. Ia membuang sinyal satelit yang lemah, misalnya di bawah pohon. Halaman **Ringkasan** menunjukkan yang masih kurang dan apakah alat RTKLIB ditemukan; setelah pemrosesan ada **Buka laporan trajektori**. **Tutup**.
 6. Bila perlu: **Strip adjustment** (bagian 8) dan **Pewarnaan** (bagian 9).
 7. Pilih **Proses semua**. Jendela progres menampilkan langkahnya; **Batalkan** menghentikan proses. Penerbangan yang sudah selesai dilewati lain kali.
 8. Klik penerbangan yang selesai untuk melihat point cloud di tampilan 3D. Angka-angkanya ada di **Hasil: <nama>**.
@@ -106,7 +106,11 @@ Nilai yang salah di sini menggeser seluruh hasil. Periksa setiap kolom.
     Pakai N dari model geoid yang sama dengan yang dipakai membuat tinggi ortometrik Anda. Nilai di berkas `.sbg` adalah model bawaan sensor di area terbang: pakai hanya bila base berjarak paling jauh beberapa kilometer dari penerbangan.
 - Posisi yang dimaksud adalah **titik di tanah**.
 - **Tinggi antena**: jarak tegak dari titik di tanah ke antena. Pilih **Tinggi antena dari header RINEX**, atau **Ketik tinggi antena**. Isi 0 hanya bila koordinat Anda sudah di antena.
-- **Berkas observasi base**: kosongkan untuk memakai satu-satunya berkas di folder penerbangan.
+- **Berkas observasi base**: kosongkan untuk memakai satu-satunya berkas di folder penerbangan. Halaman menampilkan berkas mana itu (atau bahwa tidak ada, atau lebih dari satu), tinggi antena dan nama stasiunnya, dan memberi peringatan bila observasinya tidak mencakup seluruh penerbangan.
+- **Datum koordinat base**: catatan untuk Anda, disimpan di proyek. Tidak ada transformasi; point cloud berada di datum koordinat yang Anda ketik.
+- Anda bisa menempel `lintang, bujur` atau `lintang, bujur, tinggi` di kolom lintang; bujur ikut diganti, begitu juga tinggi; bila tempelan tanpa tinggi, kolom tinggi dikosongkan supaya dua stasiun tidak tercampur.
+
+Posisi yang diketik dibandingkan dengan posisi perkiraan di header RINEX. Lintang atau bujur bertanda berlawanan menghentikan proses bila area terbang membenarkan kesalahannya; selain itu hanya peringatan. Jarak lebih dari 1 km, atau sama persis dengan posisi header, memberi peringatan. Baseline ke area terbang di atas 30 km ditandai merah.
 
 Bila base lebih dari 100 km dari penerbangan, proses berhenti dan menyebut kesalahan yang mungkin (tanda lintang atau bujur, atau keduanya tertukar).
 
@@ -173,6 +177,10 @@ Angka di **Hasil** (nama angka berbahasa Inggris):
 Setelah setiap proses dengan berkas GCP, periksa `gcp_used` dan, dengan strip adjustment, `adjust_gcp_used`: keduanya harus di atas 0 dan sama dengan jumlah titik di berkas. GCP yang titik di sekitarnya terlalu sedikit dilewati tanpa galat. Angka 0 biasanya berarti zona UTM salah, kolom X dan Y tertukar, atau titik di luar area terbang; dengan `adjust_gcp_used: 0` tinggi **tidak** diikat ke GCP mana pun.
 
 Di tampilan 3D, tombol di atas adalah **Tampak atas**, **Perspektif**, **Paskan**, dan **Grid tanah**, diikuti warna titik (tinggi, intensitas, jalur terbang, nomor return, atau RGB) dan ukuran titik (otomatis, 1 px, atau 2 px). Di **Timeline jalur** klik satu segmen untuk menampilkannya sendiri; **Tampilkan semua** mengembalikan.
+
+### Ekspor ke LAS atau LAZ
+
+**Ekspor LAS/LAZ** (ikon di kiri bawah, di atas Pengaturan) menulis hasil penerbangan yang selesai ke folder pilihan Anda, sebagai LAS atau LAZ. Centang penerbangan, pilih format dan folder tujuan, lalu **Ekspor**. Berkas yang sudah ada dibiarkan kecuali Anda mencentang **Timpa berkas yang sudah ada**. Hasil asli tidak diubah. Berkas LAS beberapa kali lebih besar daripada LAZ.
 
 ## 11. Masalah yang sering terjadi
 

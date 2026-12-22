@@ -7,7 +7,7 @@ use crate::view::{Form, calibration, processing, strips, trajectory};
 use eframe::egui::{self, RichText};
 use rustation_gui::calib_view;
 use rustation_gui::options::{Field, Group, get};
-use rustation_gui::project::{Flight, Own};
+use rustation_gui::project::{Flight, Own, Project};
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
 
@@ -17,25 +17,30 @@ pub enum Kind {
     Strips,
     StripResult,
     Colour,
+    Export,
     Settings,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Page {
-    Payload,
+    Source,
     Base,
+    Options,
     Summary,
     Colour,
     General,
     Calibration,
     Lidar,
     Camera,
+    Export,
 }
 
 impl Page {
     fn title(self) -> Text {
         match self {
-            Self::Payload => Text::PagePayload,
+            Self::Source => Text::PagePayload,
+            Self::Options => Text::PageOptions,
+            Self::Export => Text::Export,
             Self::Base => Text::PageBase,
             Self::Summary => Text::PageSummary,
             Self::Colour => Text::PageColour,
@@ -49,10 +54,10 @@ impl Page {
     /// The group a flight can have its own settings of.
     fn own_group(self) -> Option<Group> {
         match self {
-            Self::Payload | Self::Base | Self::Summary => Some(Group::Trajectory),
+            Self::Source | Self::Base | Self::Options | Self::Summary => Some(Group::Trajectory),
             Self::Calibration | Self::Lidar | Self::Camera => Some(Group::Calibration),
             Self::Colour => Some(Group::Color),
-            Self::General => None,
+            Self::General | Self::Export => None,
         }
     }
 }
@@ -61,7 +66,8 @@ impl Kind {
     /// Without a project only the application's own settings can be shown.
     fn pages(self, project: bool) -> &'static [Page] {
         match self {
-            Self::Trajectory => &[Page::Payload, Page::Base, Page::Summary],
+            Self::Trajectory => &[Page::Source, Page::Base, Page::Options, Page::Summary],
+            Self::Export => &[Page::Export],
             // drawn by `strips`, without a page list
             Self::Strips | Self::StripResult => &[],
             Self::Colour => &[Page::Colour],
@@ -79,6 +85,7 @@ impl Kind {
             Self::Strips => Text::Strips,
             Self::StripResult => Text::StripResult,
             Self::Colour => Text::Colour,
+            Self::Export => Text::Export,
             Self::Settings => Text::Settings,
         }
     }
@@ -88,7 +95,7 @@ impl Kind {
             Self::Trajectory => style::WIZARD_SIZE,
             Self::Strips => style::STRIP_SIZE,
             Self::StripResult => style::RESULT_SIZE,
-            Self::Colour | Self::Settings => style::SETTINGS_SIZE,
+            Self::Colour | Self::Export | Self::Settings => style::SETTINGS_SIZE,
         }
     }
 }
@@ -131,6 +138,8 @@ impl App {
             camera: Default::default(),
         });
         self.return_focus = Some(from);
+        // results may have come or gone outside the application
+        self.stale = true;
         // a run must not start with a half-typed value
         self.pending = None;
     }
@@ -164,7 +173,10 @@ impl App {
             .frame(style::dialog_frame(style::RADIUS_CARD, egui::Margin::ZERO))
             .show(ctx, |ui| {
                 let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                let (nav, rest) = rect.split_left_right_at_x(rect.left() + style::DIALOG_NAV_WIDTH);
+                // a dialog of one page named like itself needs no list
+                let listed = dialog.kind != Kind::Export;
+                let nav_width = if listed { style::DIALOG_NAV_WIDTH } else { 0.0 };
+                let (nav, rest) = rect.split_left_right_at_x(rect.left() + nav_width);
                 let (body, footer) =
                     rest.split_top_bottom_at_y(rest.bottom() - style::DIALOG_FOOTER_HEIGHT);
                 let radius = style::RADIUS_CARD;
@@ -180,6 +192,7 @@ impl App {
                 ui.painter().rect_filled(
                     footer,
                     egui::CornerRadius {
+                        sw: if listed { 0 } else { radius },
                         se: radius,
                         ..Default::default()
                     },
@@ -192,9 +205,12 @@ impl App {
                 };
 
                 let mut ui_nav = part(ui, "nav", nav - style::DIALOG_BAR_MARGIN);
-                ui_nav.label(RichText::new(dialog.kind.title().get(lang)).size(style::FONT_DIALOG));
-                ui_nav.add_space(style::PANEL_GAP);
-                for (i, page) in pages.iter().enumerate() {
+                if listed {
+                    let title = RichText::new(dialog.kind.title().get(lang));
+                    ui_nav.label(title.size(style::FONT_DIALOG));
+                    ui_nav.add_space(style::PANEL_GAP);
+                }
+                for (i, page) in pages.iter().enumerate().filter(|_| listed) {
                     let on = i == dialog.page;
                     let mut name = RichText::new(page.title().get(lang));
                     if on {
@@ -222,11 +238,36 @@ impl App {
 
                 let mut ui_footer = part(ui, "footer", footer - style::DIALOG_BAR_MARGIN);
                 ui_footer.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = ui.button(Text::Close.get(lang)).clicked();
+                    let response = ui.button(Text::Close.get(lang));
+                    // without a page list the focus starts here
+                    if std::mem::take(&mut dialog.fresh) {
+                        response.request_focus();
+                    }
+                    close = response.clicked();
+                    if !listed {
+                        self.export_button(ui);
+                    }
+                    if dialog.kind == Kind::Trajectory {
+                        // drawn from the right: Back, Next, Close
+                        let last = pages.len() - 1;
+                        let next = ui.add_enabled_ui(dialog.page < last, |ui| {
+                            ui.button(Text::Next.get(lang))
+                        });
+                        let back = ui
+                            .add_enabled_ui(dialog.page > 0, |ui| ui.button(Text::Back.get(lang)));
+                        if next.inner.clicked() {
+                            dialog.page += 1;
+                        }
+                        if back.inner.clicked() {
+                            dialog.page -= 1;
+                        }
+                    }
                 });
             });
         // Escape first closes an open list, then the dialog.
+        // Escape belongs to the progress card while something runs
         close |= !modal.any_popup_open
+            && !self.busy()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         self.dialog = Some(dialog);
         if close {
@@ -272,6 +313,12 @@ impl App {
             self.general(ui);
             return;
         }
+        if page == Page::Export {
+            self.export_page(ui);
+            return;
+        }
+        let selected = self.selected;
+        let mut open_report = None;
         let Some(project) = &mut self.project else {
             return;
         };
@@ -281,6 +328,11 @@ impl App {
         }
         // egui keeps the undo history per id: it must not carry over to another set of values
         let owner = scope.and_then(|i| project.flights.get(i));
+        let trajectory = Targets::of(project, *scope);
+        let report = scope
+            .or(selected)
+            .and_then(|i| self.looks.outputs.get(&project.result_file(i)?))
+            .and_then(|o| o.report.clone());
         let id = (project.dir.clone(), owner.map(|f| f.name.clone()));
         let mut save = false;
         let mut pick = None;
@@ -311,20 +363,24 @@ impl App {
         };
         if let Some(values) = values {
             let mut form = Form::new(lang, values, &self.files);
+            let checks = trajectory::Checks {
+                looks: &self.looks,
+                flights: &trajectory.flights,
+            };
             ui.push_id(id, |ui| match page {
-                Page::Payload => trajectory::payload(ui, &mut form),
-                Page::Base => {
-                    if !form.relevant(Field::Lat) {
-                        form.note(ui, Text::NoteBaseOff);
+                Page::Source => trajectory::source(ui, &mut form, &checks),
+                Page::Base => trajectory::base(ui, &mut form, &checks),
+                Page::Options => trajectory::options(ui, &mut form),
+                Page::Summary => {
+                    if trajectory::summary(ui, &form, &checks, report.as_deref()) {
+                        open_report = report.clone();
                     }
-                    trajectory::base(ui, &mut form);
                 }
-                Page::Summary => trajectory::summary(ui, &form),
                 Page::Calibration => calibration::general(ui, &mut form),
                 Page::Lidar => calibration::lidar(ui, &mut form),
                 Page::Camera => calibration::camera(ui, &mut form),
                 Page::Colour => processing::colour(ui, &mut form),
-                Page::General => {}
+                Page::General | Page::Export => {}
             });
             save |= form.save;
             pick = form
@@ -332,6 +388,11 @@ impl App {
                 .map(|f| Pick::Option(f, scope.filter(|_| group.is_some())));
         } else {
             ui.label(Text::UsesProject.get(lang));
+        }
+        if let Some(path) = open_report
+            && let Err(e) = rustation_gui::open::path(&path)
+        {
+            self.notice = Some((Text::OpenError, e.to_string()));
         }
         if save {
             self.stale = true;
@@ -359,12 +420,38 @@ impl App {
         let label = Text::RtklibFolder.get(lang);
         let (response, browse) = path_field(ui, lang, label, &mut self.settings.rtklib);
         if response.lost_focus() {
+            self.stale = true;
             self.save_settings();
         }
         if browse {
             self.pick = Some(Pick::Rtklib);
             ui.ctx().request_repaint();
         }
+    }
+}
+
+/// The flights the trajectory settings of the chosen scope apply to.
+struct Targets {
+    /// Each with its name and folder.
+    flights: Vec<trajectory::Target>,
+}
+
+impl Targets {
+    fn of(project: &Project, scope: Option<usize>) -> Self {
+        let flights = project
+            .flights
+            .iter()
+            .enumerate()
+            .filter(|(i, f)| match scope {
+                Some(s) => s == *i,
+                None => !f.trajectory.as_ref().is_some_and(|o| o.on),
+            })
+            .map(|(_, f)| trajectory::Target {
+                name: f.name.clone(),
+                folder: f.folder.clone(),
+            })
+            .collect();
+        Self { flights }
     }
 }
 

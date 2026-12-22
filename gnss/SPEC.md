@@ -14,6 +14,8 @@ Menyambung aliran GPS1_RAW menjadi UBX, mengubahnya ke RINEX dengan `convbin`, m
 - `summarize_window(&[PosEpoch], t0, t1) -> PosSummary`: seperti `summarize`, hanya epoch dengan `t0 <= t <= t1` (inklusif); dipakai untuk fix % per jalur terbang.
 - `obs_span(path) -> ObsSpan { first, last, epochs }`, `has_snr(path) -> bool`, `l1_snr_below(path, mask_dbhz) -> SnrCount { below, total }` (pengamatan satelit GPS, GLONASS, Galileo dengan SNR L1 di bawah mask; SNR kosong tidak dihitung; hanya RINEX 3): pembaca RINEX minimal.
 - `antenna_delta(path) -> Option<[E, N, H]>`: baris header `ANTENNA: DELTA H/E/N` (tiga F14.4; berkas memuat urutan H, E, N), urutan ENU sama dengan `PpkConfig::base_antenna_enu_m`. `None` bila baris tidak ada; baris rusak atau tidak hingga = `GnssError::Rinex` tanpa mengulang teksnya. RINEX 2 dan 3 sama.
+- `find_base_obs(dir) -> Vec<PathBuf>`: berkas `.yyo` atau `.obs` langsung di folder; pipeline memakainya hanya bila tepat satu (CLI dan GUI).
+- `obs_header(path) -> ObsHeader { antenna_enu_m, marker, approx_ecef_m }`: `ANTENNA: DELTA H/E/N`, `MARKER NAME`, dan `APPROX POSITION XYZ` (nol atau tidak terbaca = tidak ada). Tanpa `Debug`: memuat posisi.
 - `GnssError`: `NotFound`, `Spawn`, `Wait`, `Timeout`, `NoOutput`, `Io`, `Stream`, `Sbg`, `Rinex`, `Pos`, `BadConfig`.
 
 ## Format `.pos` yang dibaca

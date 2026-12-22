@@ -493,6 +493,94 @@ texts! {
     ViewerStopped => ("Pemuatan berhenti tak terduga.", "Loading stopped unexpectedly."),
     Timeline => ("Timeline jalur", "Line timeline"),
     ShowAll => ("Tampilkan semua", "Show all"),
+    HeightCleared => (
+        "Tinggi dikosongkan: posisi yang ditempel tidak memuat tinggi.",
+        "Height emptied: the pasted position has none."
+    ),
+    Back => ("Kembali", "Back"),
+    Next => ("Lanjut", "Next"),
+    PageOptions => ("Payload / opsi PPK", "Payload / PPK options"),
+    SourceFile => (
+        "Berkas SBET (trajektori yang sudah jadi)",
+        "SBET file (a finished trajectory)"
+    ),
+    NoteSbet => (
+        "Berkas SBET (.sbet atau .out) milik penerbangan ini, misalnya dari CloudStation atau POSPac. Berkas harus mencakup paling sedikit separuh penerbangan.",
+        "An SBET file (.sbet or .out) of this flight, for example from CloudStation or POSPac. It must cover at least half of the flight."
+    ),
+    NoteOwnOnly => (
+        "Halaman ini hanya berlaku untuk trajektori sendiri (halaman Sumber trajektori).",
+        "This page only applies to an own trajectory (Trajectory source page)."
+    ),
+    FilterSbet => ("Berkas SBET", "SBET file"),
+    UseThisFile => ("Pakai berkas ini", "Use this file"),
+    NoBaseHeader => (
+        "Berkas observasi base tidak bisa dibaca.",
+        "The base observation file cannot be read."
+    ),
+    NoAntennaHeader => (
+        "Header tidak memuat tinggi antena: pilih \"Ketik tinggi antena\".",
+        "The header holds no antenna height: choose \"Type the antenna height\"."
+    ),
+    AntennaUsed => ("dipakai pemrosesan", "used by processing"),
+    AntennaNotUsed => (
+        "tidak dipakai: tinggi antena diketik",
+        "not used: the antenna height is typed"
+    ),
+    SpanCovers => (
+        "Observasi base mencakup seluruh penerbangan.",
+        "The base observations cover the whole flight."
+    ),
+    SpanShort => (
+        "Peringatan: observasi base tidak mencakup seluruh penerbangan.",
+        "Warning: the base observations do not cover the whole flight."
+    ),
+    SpanUnknown => (
+        "Rentang waktu observasi base tidak diperiksa.",
+        "The time span of the base observations was not checked."
+    ),
+    HeaderNotChecked => (
+        "Posisi tidak dibandingkan dengan header RINEX (header tanpa posisi, atau lintang dan bujur belum diisi).",
+        "The position was not compared with the RINEX header (no position in the header, or latitude and longitude not typed yet)."
+    ),
+    HeaderSame => (
+        "Peringatan: posisi sama persis dengan posisi di header RINEX, yang biasanya hanya perkiraan. Pakai koordinat hasil pengukuran titik base.",
+        "Warning: the position is exactly the one in the RINEX header, which is usually only approximate. Use the surveyed coordinates of the base point."
+    ),
+    DatumNone => ("Tidak disebutkan", "Not stated"),
+    NoteDatum => (
+        "Hanya keterangan: koordinat dipakai seperti diketik, tanpa transformasi, dan point cloud mewarisi datum itu.",
+        "Information only: the coordinates are used as typed, nothing is transformed, and the point cloud inherits that datum."
+    ),
+    RtklibFound => ("Alat RTKLIB ditemukan.", "The RTKLIB tools were found."),
+    RtklibMissing => (
+        "Alat RTKLIB tidak ditemukan: isi folder RTKLIB di Pengaturan.",
+        "The RTKLIB tools were not found: set the RTKLIB folder under Settings."
+    ),
+    OpenTrajectoryReport => ("Buka laporan trajektori", "Open trajectory report"),
+    OpenError => ("Tidak bisa membuka berkas", "Cannot open the file"),
+    Export => ("Ekspor LAS/LAZ", "Export LAS/LAZ"),
+    NoteExport => (
+        "Hasil penerbangan yang selesai disalin ke folder pilihan sebagai LAS atau LAZ. Hasil asli tidak diubah. LAS beberapa kali lebih besar daripada LAZ.",
+        "The results of finished flights are written into the chosen folder as LAS or LAZ. The originals are not changed. LAS is several times larger than LAZ."
+    ),
+    ExportFlights => ("Penerbangan yang diekspor", "Flights to export"),
+    NothingToExport => (
+        "Belum ada hasil yang bisa diekspor.",
+        "There is no result to export yet."
+    ),
+    ExportFormat => ("Format", "Format"),
+    FormatLas => ("LAS (tanpa kompresi)", "LAS (not compressed)"),
+    FormatLaz => ("LAZ (terkompresi)", "LAZ (compressed)"),
+    TargetFolder => ("Folder tujuan (jalur lengkap)", "Target folder (full path)"),
+    Overwrite => ("Timpa berkas yang sudah ada", "Overwrite existing files"),
+    ExportStart => ("Ekspor", "Export"),
+    Exporting => ("Mengekspor", "Exporting"),
+    ConfirmCloseExport => (
+        "Ekspor masih berjalan. Hentikan dan tutup aplikasi?",
+        "The export is still running. Stop it and close the application?"
+    ),
+    KeepExporting => ("Lanjutkan ekspor", "Keep exporting"),
 }
 
 pub fn flight_count(lang: Lang, n: usize) -> String {
@@ -1170,6 +1258,8 @@ pub fn field_label(lang: Lang, field: Field) -> &'static str {
         ),
         Snr => ("SNR mask", "SNR mask"),
         SnrValue => ("SNR mask (dB-Hz)", "SNR mask (dB-Hz)"),
+        SbetFile => ("Berkas SBET (jalur lengkap)", "SBET file (full path)"),
+        Datum => ("Datum koordinat base", "Datum of the base position"),
         CalibFolder => (
             "Folder kalibrasi LiDAR sendiri (jalur lengkap, opsional)",
             "Own LiDAR calibration folder (full path, optional)",
@@ -1328,8 +1418,144 @@ pub fn problem(lang: Lang, problem: Problem) -> String {
             "penerbangan ini tidak punya folder calibration/Camera berisi satu berkas .camera; isi folder kalibrasi kamera di Pewarnaan",
             "this flight has no calibration/Camera folder with one .camera file; set a camera calibration folder under Colouring",
         ),
+        Problem::SbetUnreadable => (
+            "tidak bisa dibaca sebagai SBET",
+            "cannot be read as an SBET file",
+        ),
+        Problem::SbetNoCoverage => (
+            "tidak mencakup waktu penerbangan ini sama sekali (berkas penerbangan lain?)",
+            "covers none of this flight's time (the file of another flight?)",
+        ),
+        Problem::NoBaseObs => (
+            "tidak ada berkas observasi RINEX di folder penerbangan; pilih berkasnya",
+            "the flight folder has no RINEX observation file; choose one",
+        ),
+        Problem::ManyBaseObs => (
+            "folder penerbangan memuat lebih dari satu berkas observasi RINEX; pilih salah satu",
+            "the flight folder holds more than one RINEX observation file; choose one",
+        ),
+        Problem::LatSign(true) => (
+            "seharusnya negatif (selatan) menurut header RINEX",
+            "should be negative (south) according to the RINEX header",
+        ),
+        Problem::LatSign(false) => (
+            "seharusnya positif (utara) menurut header RINEX",
+            "should be positive (north) according to the RINEX header",
+        ),
+        Problem::LonSign(true) => (
+            "seharusnya negatif (barat) menurut header RINEX",
+            "should be negative (west) according to the RINEX header",
+        ),
+        Problem::LonSign(false) => (
+            "seharusnya positif (timur) menurut header RINEX",
+            "should be positive (east) according to the RINEX header",
+        ),
     };
     lang.pick(text.0, text.1).to_owned()
+}
+
+/// "Latitude should be negative ...": the label and the problem read as one sentence for the sign
+/// problems.
+fn sentence(problem: Problem) -> bool {
+    matches!(problem, Problem::LatSign(_) | Problem::LonSign(_))
+}
+
+/// A sign the header contradicts and the flight area does not confirm: not blocking.
+pub fn sign_doubt(lang: Lang, field: Field, why: Problem) -> String {
+    let what = field_problem(lang, field, why);
+    match lang {
+        Lang::Id => format!(
+            "Peringatan: {what}, tetapi area terbang tidak membuktikannya. Periksa tandanya."
+        ),
+        Lang::En => {
+            format!("Warning: {what}, but the flight area does not confirm it. Check the sign.")
+        }
+    }
+}
+
+pub fn far_from_header(lang: Lang, metres: f64) -> String {
+    let km = metres / 1000.0;
+    match lang {
+        Lang::Id => format!("Peringatan: {km:.1} km dari posisi di header RINEX."),
+        Lang::En => format!("Warning: {km:.1} km from the position in the RINEX header."),
+    }
+}
+
+pub fn baseline(lang: Lang, metres: f64, long: bool) -> String {
+    let km = metres / 1000.0;
+    let note = if long {
+        lang.pick(
+            ": terlalu jauh untuk PPK yang baik (di atas 30 km)",
+            ": too long for good PPK (above 30 km)",
+        )
+    } else {
+        ""
+    };
+    format!(
+        "{}: {km:.1} km{note}",
+        lang.pick("Baseline ke area terbang", "Baseline to the flight area")
+    )
+}
+
+pub fn coverage(lang: Lang, share: f64, low: bool) -> String {
+    let percent = (share * 100.0).floor();
+    let all = match lang {
+        Lang::Id => format!("SBET mencakup {percent}% waktu penerbangan."),
+        Lang::En => format!("The SBET covers {percent}% of the flight's time."),
+    };
+    if !low {
+        return all;
+    }
+    let hint = lang.pick(
+        "Periksa berkasnya: titik di luar waktu itu tidak ditulis.",
+        "Check the file: points outside that time are not written.",
+    );
+    format!("{all} {hint}")
+}
+
+pub fn auto_base(lang: Lang, path: &str) -> String {
+    format!(
+        "{}: {path}",
+        lang.pick("Akan dipakai otomatis", "Will be used automatically")
+    )
+}
+
+pub fn antenna_header(lang: Lang, metres: f64, used: Text) -> String {
+    format!(
+        "{}: {metres:.4} m ({})",
+        lang.pick("Tinggi antena di header", "Antenna height in the header"),
+        used.get(lang)
+    )
+}
+
+pub fn marker(lang: Lang, name: &str) -> String {
+    format!(
+        "{}: {name}",
+        lang.pick("Nama stasiun (marker)", "Station name (marker)")
+    )
+}
+
+pub fn export_done(lang: Lang, name: &str, bytes: u64) -> String {
+    format!("{name}: {} ({})", lang.pick("selesai", "done"), size(bytes))
+}
+
+pub fn export_failed(lang: Lang, name: &str, why: &str) -> String {
+    format!("{name}: {}: {why}", lang.pick("gagal", "failed"))
+}
+
+pub fn export_same(lang: Lang, name: &str) -> String {
+    export_failed(
+        lang,
+        name,
+        lang.pick(
+            "folder tujuan adalah folder hasil itu sendiri; berkas sumber tidak ditimpa",
+            "the target is the result itself; the source file is not overwritten",
+        ),
+    )
+}
+
+pub fn export_cancelled(lang: Lang, name: &str) -> String {
+    format!("{name}: {}", Text::StateCancelled.get(lang))
 }
 
 /// "label: problem".
@@ -1337,7 +1563,8 @@ pub fn field_problem(lang: Lang, field: Field, why: Problem) -> String {
     // without the "(full path, optional)" kind of hint
     let label = field_label(lang, field);
     let label = label.split_once(" (").map_or(label, |(name, _)| name);
-    format!("{label}: {}", problem(lang, why))
+    let join = if sentence(why) { " " } else { ": " };
+    format!("{label}{join}{}", problem(lang, why))
 }
 
 /// The application's own reasons translated; those of the system stay in English.
@@ -1492,6 +1719,20 @@ mod tests {
                 calibration_of(lang, "p"),
                 camera_number(lang, 0),
                 calibration_error(lang, "p"),
+                far_from_header(lang, 2000.0),
+                baseline(lang, 40_000.0, true),
+                coverage(lang, 0.4, true),
+                auto_base(lang, "p"),
+                antenna_header(lang, 1.0, Text::AntennaUsed),
+                marker(lang, "p"),
+                export_done(lang, "p", 1),
+                export_failed(lang, "p", "q"),
+                export_same(lang, "p"),
+                export_cancelled(lang, "p"),
+                sign_doubt(lang, Field::Lat, Problem::LatSign(true)),
+                problem(lang, Problem::LatSign(true)),
+                problem(lang, Problem::LonSign(false)),
+                problem(lang, Problem::ManyBaseObs),
             ]
             .into_iter()
             .chain(Field::ALL.iter().map(|&f| field_label(lang, f).to_owned()))
@@ -1507,6 +1748,14 @@ mod tests {
         assert_eq!(
             field_problem(Lang::En, Field::PhotoFolder, Problem::NoJpg),
             "Aerial photo folder: the folder holds no .jpg file"
+        );
+    }
+
+    #[test]
+    fn a_sign_problem_reads_as_one_sentence() {
+        assert_eq!(
+            field_problem(Lang::En, Field::Lat, Problem::LatSign(true)),
+            "Base latitude should be negative (south) according to the RINEX header"
         );
     }
 

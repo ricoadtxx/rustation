@@ -4,6 +4,7 @@
 use crate::job::Wake;
 use crate::options::{self, Field, Problem, Values};
 use crate::project::{FILE_NAME, Project, leftovers, summary};
+use crate::station::{self, Looks};
 use crate::yaml::FileError;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -29,10 +30,13 @@ pub struct Found {
     pub leftovers: Vec<String>,
     /// Number of files in the result folder, by flight folder.
     pub results: BTreeMap<PathBuf, usize>,
+    pub looks: Looks,
 }
 
-/// Looks at every path of the project's and the flights' settings, and at the output folder.
-pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
+/// Looks at every path of the project's and the flights' settings, at the output folder, and at
+/// what the trajectory settings are checked against ([`station::look`], which reuses `previous`
+/// for files that did not change).
+pub fn spawn(project: &Project, rtklib: &str, previous: &Looks, wake: Wake) -> Receiver<Found> {
     let own = project.flights.iter().flat_map(|f| {
         [&f.trajectory, &f.calib, &f.color]
             .into_iter()
@@ -63,6 +67,16 @@ pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
             Some((f.folder.clone(), file.parent()?.to_owned()))
         })
         .collect();
+    let flights: Vec<(PathBuf, Values)> = project
+        .flights
+        .iter()
+        .zip(&effective)
+        .map(|(f, v)| (f.folder.clone(), v.clone()))
+        .collect();
+    let outputs: Vec<Option<PathBuf>> = (0..project.flights.len())
+        .map(|i| project.result_file(i))
+        .collect();
+    let (rtklib, previous) = (rtklib.to_owned(), previous.clone());
     let (send, receive) = channel();
     std::thread::spawn(move || {
         let mut files = Files::new();
@@ -83,6 +97,7 @@ pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
         let _ = send.send(Found {
             files,
             leftovers: leftovers(&output),
+            looks: station::look(&flights, &outputs, &rtklib, &previous),
             results,
         });
         wake();
@@ -159,7 +174,7 @@ pub fn shared_photos(project: &Project, i: usize) -> bool {
         } else {
             typed.to_owned()
         };
-        // canonical values hold the field only when photos are the source
+        // canonical values hold the field only when it has an effect
         (!typed.is_empty()).then(|| PathBuf::from(typed))
     };
     folder(i).is_some_and(|mine| {
@@ -213,7 +228,7 @@ mod tests {
         p.options.insert(Field::ColorSource, "photos".into());
         let v = p.effective(0);
         let look = |p: &Project| {
-            spawn(p, Arc::new(|| {}))
+            spawn(p, "", &Looks::default(), Arc::new(|| {}))
                 .recv_timeout(Duration::from_secs(30))
                 .unwrap()
                 .files
@@ -283,7 +298,7 @@ mod tests {
             .insert(Field::CalibFolder, root.join("none").display().to_string());
         assert_eq!(problems(&p.options, &Files::new()), None);
 
-        let found = spawn(&p, Arc::new(|| {}))
+        let found = spawn(&p, "", &Looks::default(), Arc::new(|| {}))
             .recv_timeout(Duration::from_secs(30))
             .unwrap();
         assert_eq!(found.leftovers, ["_unfinished_x"]);

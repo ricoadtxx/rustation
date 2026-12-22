@@ -16,6 +16,9 @@ pub use convbin::{Rinex, convbin};
 pub use error::GnssError;
 pub use pos::{PosEpoch, PosSummary, Quality, read_pos, summarize, summarize_window};
 pub use ppk::rnx2rtkp;
-pub use rinex::{ObsSpan, SnrCount, antenna_delta, has_snr, l1_snr_below, obs_span};
+pub use rinex::{
+    ObsHeader, ObsSpan, SnrCount, antenna_delta, find_base_obs, has_snr, l1_snr_below, obs_header,
+    obs_span,
+};
 pub use rtklib::{DIR_ENV, Rtklib, Tool};
 pub use ubx::{UbxStats, extract_ubx};

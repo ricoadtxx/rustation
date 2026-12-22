@@ -16,7 +16,7 @@ Dokumen ini berisi nilai desain saja. Kode prototipe tidak disalin. Semua nilai 
 └────┴──────────────┴──────────────────────────────────────┘
 ```
 
-- **Rel ikon** (lebar 56, selalu tampil): Beranda, Impor, Trajektori, Strip adjustment, Pewarnaan; di bawah: Pengaturan. Tombol 40 × 40, ikon 22. Setiap ikon punya tooltip dan nama untuk pembaca layar, dan bisa dicapai dengan keyboard.
+- **Rel ikon** (lebar 56, selalu tampil): Beranda, Impor, Trajektori, Strip adjustment, Pewarnaan; di bawah: Ekspor LAS/LAZ, lalu Pengaturan. Tombol 40 × 40, ikon 22. Setiap ikon punya tooltip dan nama untuk pembaca layar, dan bisa dicapai dengan keyboard.
 - **Beranda**: di kiri judul "Proyek" dengan jumlah proyek tersimpan; di kanan kotak cari, "Buka proyek", "Proyek baru" (utama). Di bawahnya grid kartu 280 × 132: ikon folder, nama, jumlah penerbangan, garis, waktu perubahan (UTC), folder. Seluruh kartu bisa diklik; menu di klik kanan atau tombol "...". Keadaan kosong: ikon di tengah, "Belum ada proyek", petunjuk, tombol "Proyek baru".
 - **Tab beranda**: "Proyek" dan "Penerbangan lama" di bawah judul. Tab kedua: tombol folder data dan daftarnya, lalu tabel (centang, nama, waktu UTC, ukuran, SBET, LAS, proyek) dengan "Tambah ke proyek" di atasnya.
 - **Ruang kerja**: panel proyek di kiri berisi pohon penerbangan dan jalurnya (folder keluaran dan tempel jalur di bagian tertutup), tombol "Proses" besar di bawah panel; penampil 3D di kanan; timeline di bawahnya; bilah status tipis di dasar jendela.
@@ -25,7 +25,7 @@ Dokumen ini berisi nilai desain saja. Kode prototipe tidak disalin. Semua nilai 
 - **Rentang jalur** (timeline dengan jalur survei aktif): bilah diperbesar ke jalur, gagang 8 px `accent_text` di kedua ujung, garis dimensi berpanah dengan label "J05 · 92.0 s", judul dengan waktu GPS dan "Reset jalur". Path folder proyek satu baris, dipotong di tengah, lengkap di tooltip.
 - **Strip adjustment** (dialog 560 px): judul, nama penerbangan, kotak "Pakai strip adjustment", kartu koreksi, kartu jalur (kotak centang dalam sampai 4 kolom), kartu GCP, kartu sudut pindai, keterangan metode; di bawah "Jalankan" (utama), "Simpan", "Tutup", dengan alasan bila "Jalankan" nonaktif.
 - **Hasil strip adjustment** (dialog 820 x 720): peringatan usang, kartu angka 200 px (sebelum, sesudah, persen, kata "lebih baik/lebih buruk/tetap" berwarna), tabel; tombol "Buka laporan", "Simpan laporan", "Buka folder hasil", "Tutup".
-- **Wizard dan pengaturan** (dialog 1000 × 620 dan 1080 × 640, mengecil bila jendela lebih kecil): navigasi halaman di kiri selebar 230, isi di kanan, tombol di kanan bawah. Halaman trajektori: Base, Payload, Ringkasan. Halaman pengaturan: Umum, Kalibrasi, LiDAR, Kamera. LiDAR dan Kamera menampilkan isi berkas kalibrasi (tabel per beam digulir).
+- **Wizard dan pengaturan** (dialog 1000 × 620 dan 1080 × 640, mengecil bila jendela lebih kecil): navigasi halaman di kiri selebar 230, isi di kanan, tombol di kanan bawah. Halaman trajektori: Sumber, Base station, Payload/opsi PPK, Ringkasan, dengan "Kembali" dan "Lanjut" di kanan bawah. Dialog ekspor tanpa navigasi halaman, dengan "Ekspor" di samping "Tutup". Halaman pengaturan: Umum, Kalibrasi, LiDAR, Kamera. LiDAR dan Kamera menampilkan isi berkas kalibrasi (tabel per beam digulir).
 - **Progres**: kartu 420 di tengah, bagian belakang diredupkan dan dikunci, tombol Batal.
 - Ukuran jendela awal 1400 × 850; semua layar tetap bisa dipakai pada 900 × 700.
 

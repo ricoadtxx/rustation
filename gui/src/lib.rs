@@ -10,6 +10,7 @@ pub mod options;
 pub mod probe;
 pub mod project;
 pub mod settings;
+pub mod station;
 pub mod strip_report;
 pub mod style;
 pub mod text;

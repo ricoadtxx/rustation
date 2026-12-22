@@ -43,6 +43,12 @@ impl App {
             if response.clicked() {
                 self.open_dialog(Kind::Settings, response.id);
             }
+            // above Settings
+            let active = dialog == Some(Kind::Export);
+            let response = button(ui, open, Icon::Export, Text::Export, active);
+            if response.clicked() {
+                self.open_dialog(Kind::Export, response.id);
+            }
         });
     }
 
@@ -116,7 +122,7 @@ impl App {
 
     pub(crate) fn progress_card(&mut self, ctx: &egui::Context) {
         let lang = self.settings.lang;
-        if self.batch.is_none() {
+        if !self.busy() {
             return;
         }
         let margin = style::PROGRESS_CARD_MARGIN;
@@ -129,6 +135,10 @@ impl App {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = style::PROGRESS_CARD_GAP;
                 self.notice(ui);
+                if self.export.running() {
+                    self.export_progress(ui);
+                    return;
+                }
                 let Some(batch) = &mut self.batch else {
                     return;
                 };

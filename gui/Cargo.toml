@@ -20,6 +20,10 @@ rustation-lasio = { path = "../lasio" }
 rustation-time = { path = "../time" }
 # `.sbg` date of past flights and the calibration view.
 rustation-parse = { path = "../parse" }
+# What the trajectory settings are checked against: the base RINEX header, the RTKLIB search rule,
+# and an SBET file with the pipeline's own time handling.
+rustation-gnss = { path = "../gnss" }
+rustation-ins = { path = "../ins" }
 
 # wgpu backends differ per platform (ADR-005).
 [target.'cfg(windows)'.dependencies]
