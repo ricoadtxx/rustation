@@ -432,7 +432,8 @@ mod tests {
         assert!(matches(new, &[], " NEW "));
         assert!(matches(new, &in_one, "block a"));
         assert!(matches(new, &[], "flights-scan"));
-        assert!(!matches(new, &in_one, "old"));
+        // not "old": the temporary folder of macOS is in /var/folders
+        assert!(!matches(new, &in_one, "block b"));
         let names = || ["A", "B", "A"].into_iter();
         assert_eq!(target_label("A", "D:/x", names()), "A (D:/x)");
         assert_eq!(target_label("B", "D:/y", names()), "B");
