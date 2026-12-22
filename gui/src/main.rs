@@ -448,6 +448,18 @@ impl eframe::App for App {
         // the panel above may have closed or changed what is shown
         self.show_result(&ctx);
         if self.project.is_some() {
+            if let Some(viewer) = &mut self.viewer
+                && viewer.has_timeline()
+            {
+                let max = ui.available_height() * style::TIMELINE_MAX_SHARE;
+                egui::Panel::bottom("timeline")
+                    .resizable(true)
+                    .default_size(style::TIMELINE_HEIGHT)
+                    .min_size(style::TIMELINE_MIN_HEIGHT)
+                    .max_size(max)
+                    .frame(frame(style::SURFACE, style::PANEL_MARGIN))
+                    .show(ui, |ui| viewer.timeline(ui, self.settings.lang));
+            }
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {

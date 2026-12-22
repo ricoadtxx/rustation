@@ -53,6 +53,13 @@ struct App(Viewer);
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.0.has_timeline() {
+            egui::Panel::bottom("timeline")
+                .resizable(true)
+                .default_size(style::TIMELINE_HEIGHT)
+                .min_size(style::TIMELINE_MIN_HEIGHT)
+                .show(ui, |ui| self.0.timeline(ui, Lang::default()));
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.0.ui(ui, Lang::default()));

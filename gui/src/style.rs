@@ -59,6 +59,19 @@ pub const PANEL_WIDTH: f32 = 230.0;
 pub const PANEL_MARGIN: Margin = Margin::same(12);
 pub const PANEL_GAP: f32 = 8.0;
 pub const TIMELINE_HEIGHT: f32 = 150.0;
+pub const TIMELINE_MIN_HEIGHT: f32 = 112.0;
+/// Largest share of the workspace the timeline can take from the 3D view.
+pub const TIMELINE_MAX_SHARE: f32 = 0.5;
+pub const TIMELINE_BAR_MIN: f32 = 22.0;
+/// Narrowest segment, so a short one can be clicked.
+pub const TIMELINE_SEGMENT_MIN: f32 = 8.0;
+/// Height of a turn and a transit as a share of the bar; survey lines have all of it.
+pub const TIMELINE_TURN_HEIGHT: f32 = 0.6;
+pub const TIMELINE_TRANSIT_HEIGHT: f32 = 0.35;
+/// Room per time label of the axis.
+pub const TIMELINE_TICK_SPACE: f32 = 64.0;
+pub const TURN: Color32 = rgb(0xd5, 0xda, 0xe3);
+pub const TRANSIT: Color32 = rgb(0x7c, 0x85, 0x99);
 pub const HOME_MARGIN: Margin = Margin::symmetric(40, 32);
 pub const HOME_GAP: f32 = 16.0;
 pub const DIALOG_MARGIN: Margin = Margin::symmetric(36, 28);
@@ -90,7 +103,18 @@ pub const SWATCH: Vec2 = vec2(10.0, 10.0);
 /// Dims what is behind a dialog or the progress card.
 pub const BACKDROP: Color32 = Color32::from_black_alpha(150);
 
-fn focus_stroke() -> Stroke {
+/// Black or white, whichever reads better on `fill`.
+pub fn text_on(fill: Color32) -> Color32 {
+    let [r, g, b, _] = egui::Rgba::from(fill).to_array();
+    // Relative luminance; above this black has the higher WCAG contrast.
+    if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
+}
+
+pub fn focus_stroke() -> Stroke {
     Stroke::new(FOCUS_WIDTH, ACCENT_TEXT)
 }
 
@@ -342,6 +366,22 @@ mod tests {
         }
         assert!(contrast(ON_ACCENT, ACCENT) >= 4.5);
         assert!((contrast(Color32::WHITE, Color32::BLACK) - 21.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn text_on_any_fill_is_readable() {
+        for v in 0..=255u8 {
+            for c in [
+                Color32::from_gray(v),
+                rgb(v, 0, 0),
+                rgb(0, v, 0),
+                rgb(0, 0, v),
+            ] {
+                assert!(contrast(text_on(c), c) >= 4.5, "{c:?}");
+            }
+        }
+        // turns and transits stand out from the panel
+        assert!(contrast(TURN, SURFACE) >= 3.0 && contrast(TRANSIT, SURFACE) >= 3.0);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Every user-visible string, in both languages (ADR-013).
 
 use crate::options::{Field, Problem};
+use crate::viewer::SegmentKind;
 use crate::yaml::{FileError, Reason};
 use rustation_geo::GcpError;
 
@@ -258,11 +259,60 @@ texts! {
     ViewerLoading => ("Memuat point cloud", "Loading point cloud"),
     ViewerError => ("Point cloud tidak bisa dibuka", "Cannot open the point cloud"),
     ViewerStopped => ("Pemuatan berhenti tak terduga.", "Loading stopped unexpectedly."),
+    Timeline => ("Timeline jalur", "Line timeline"),
+    ShowAll => ("Tampilkan semua", "Show all"),
 }
 
 pub fn flight_count(lang: Lang, n: usize) -> String {
     let en = if n == 1 { "flight" } else { "flights" };
     format!("{n} {}", lang.pick("penerbangan", en))
+}
+
+pub fn segment_counts(lang: Lang, lines: usize, turns: usize, transits: usize) -> String {
+    let count = |n: usize, id: &str, one: &str, many: &str| {
+        format!("{n} {}", lang.pick(id, if n == 1 { one } else { many }))
+    };
+    [
+        count(lines, "jalur", "survey line", "survey lines"),
+        count(turns, "belokan", "turn", "turns"),
+        count(transits, "transit", "transit", "transits"),
+    ]
+    .join(", ")
+}
+
+pub fn segment_name(lang: Lang, kind: SegmentKind, line: Option<u16>) -> String {
+    let name = match kind {
+        SegmentKind::Survey => lang.pick("Jalur", "Survey line"),
+        SegmentKind::Turn => lang.pick("Belokan", "Turn"),
+        SegmentKind::Transit => "Transit",
+    };
+    match line {
+        Some(line) => format!("{name} {line}"),
+        None => name.to_owned(),
+    }
+}
+
+/// Minutes and seconds.
+pub fn clock(seconds: f64) -> String {
+    let s = seconds.max(0.0).round() as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// Tooltip and screen reader name of a segment; `start` counts from the first point.
+pub fn segment_detail(lang: Lang, name: &str, start: f64, duration: f64, points: usize) -> String {
+    let en = if points == 1 { "point" } else { "points" };
+    format!(
+        "{name}, {} {}, {} {}, {points} {}",
+        lang.pick("mulai", "start"),
+        clock(start),
+        lang.pick("durasi", "duration"),
+        clock(duration),
+        lang.pick("titik", en)
+    )
+}
+
+pub fn showing(lang: Lang, detail: &str) -> String {
+    format!("{}: {detail}", lang.pick("Ditampilkan", "Showing"))
 }
 
 pub fn open_named(lang: Lang, name: &str) -> String {
@@ -635,6 +685,10 @@ mod tests {
                 flight_count(lang, 1),
                 open_named(lang, "p"),
                 remove_recent(lang, "p"),
+                segment_counts(lang, 1, 2, 0),
+                segment_name(lang, SegmentKind::Turn, None),
+                segment_detail(lang, "p", 1.0, 2.0, 3),
+                showing(lang, "p"),
                 problem(lang, Problem::AllSix),
                 problem(lang, Problem::Gcp(GcpError::BadColumns { line: 2 })),
                 problem(lang, Problem::Range(0.0, 1.0)),
@@ -646,5 +700,27 @@ mod tests {
             }
         }
         assert!(elapsed(Lang::En, 3725).ends_with("01:02:05"));
+    }
+
+    #[test]
+    fn segment_texts() {
+        assert_eq!(
+            segment_counts(Lang::Id, 14, 13, 2),
+            "14 jalur, 13 belokan, 2 transit"
+        );
+        assert_eq!(
+            segment_counts(Lang::En, 14, 13, 2),
+            "14 survey lines, 13 turns, 2 transits"
+        );
+        assert_eq!(
+            segment_counts(Lang::En, 1, 1, 1),
+            "1 survey line, 1 turn, 1 transit"
+        );
+        let name = segment_name(Lang::En, SegmentKind::Survey, Some(3));
+        assert_eq!(
+            segment_detail(Lang::En, &name, 130.0, 45.4, 1),
+            "Survey line 3, start 2:10, duration 0:45, 1 point"
+        );
+        assert_eq!(clock(4500.0), "75:00");
     }
 }

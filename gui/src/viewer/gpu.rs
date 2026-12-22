@@ -11,6 +11,9 @@ use super::cloud::{CLASS_COLORS, HEIGHT_RAMP, INTENSITY_GREY, Vertex};
 /// Points per vertex buffer: 40 MB, far below the default 256 MB buffer limit.
 const CHUNK: usize = 2_000_000;
 
+/// [`Uniforms::only`] when nothing is isolated.
+pub const ALL_SEGMENTS: u32 = u32::MAX;
+
 pub type Chunks = Vec<(wgpu::Buffer, u32)>;
 
 #[repr(C)]
@@ -23,6 +26,10 @@ pub struct Uniforms {
     lo: f32,
     span: f32,
     grey: [f32; 2],
+    /// The one segment to draw, or [`ALL_SEGMENTS`].
+    only: u32,
+    /// WGSL starts an array of `vec4` at a multiple of 16 bytes.
+    pad: [u32; 3],
     ramp: [[f32; 4]; 10],
     classes: [[f32; 4]; 8],
 }
@@ -39,6 +46,7 @@ impl Uniforms {
         size: f32,
         mode: u32,
         range: (f32, f32),
+        only: u32,
     ) -> Self {
         Self {
             mvp,
@@ -49,6 +57,8 @@ impl Uniforms {
             // A constant value must not divide by zero.
             span: (range.1 - range.0).max(1e-6),
             grey: INTENSITY_GREY.map(|v| f32::from(v) / 255.0),
+            only,
+            pad: [0; 3],
             ramp: HEIGHT_RAMP.map(unit),
             classes: CLASS_COLORS.map(unit),
         }
@@ -216,5 +226,19 @@ impl egui_wgpu::CallbackTrait for Draw {
                 pass.draw(0..4, 0..*len);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The layout of `U` in `shader.wgsl`.
+    #[test]
+    fn uniforms_match_the_shader_layout() {
+        assert_eq!(std::mem::offset_of!(Uniforms, only), 96);
+        assert_eq!(std::mem::offset_of!(Uniforms, ramp), 112);
+        assert_eq!(std::mem::offset_of!(Uniforms, classes), 272);
+        assert_eq!(size_of::<Uniforms>(), 400);
     }
 }
