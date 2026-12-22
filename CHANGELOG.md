@@ -12,6 +12,8 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 - The scanner model is the YellowScan Qube 640 (was written Qube 240). `geo::QUBE240_AXIS_MAP` is renamed `QUBE640_AXIS_MAP`; its value, measured from flight data, is unchanged.
 
 ### Added
+- Desktop application: a "Past flights" tab on the home screen that searches your data folders for flight folders, lists them with date, size and existing results, and adds the checked ones to a new or recent project.
+- Desktop application: the LiDAR and Camera pages of the settings show what the calibration files hold (read only; serial numbers in file names are masked) and which file processing uses.
 - Desktop application: "Browse..." buttons with native file and folder dialogs beside every path field; "Import" on the rail and "Open project" open the folder dialog directly; a new project is made from a name and a location (default `Documents/RUSTATION`); dropping a `.sbg`, `.hesai` or `.ys` file imports its folder; the home screen shows project cards with the date of the last change and a menu to open a project or remove it from the list.
 - `rustation ppk` and `sbet` report the SNR mask and how many rover L1 observations lie below it (low satellites included); `sbet` also reports the base height type and antenna height used.
 - Windows release package: a zip with `rustation`, the desktop application, the RTKLIB-EX tools and the licence notices, with a `.sha256` file; no Visual C++ Redistributable needed. User guide in English and Indonesian (`docs/user/`).

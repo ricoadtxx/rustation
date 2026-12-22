@@ -100,6 +100,16 @@ pub const SEARCH_WIDTH: f32 = 220.0;
 pub const EMPTY_ICON: f32 = 48.0;
 pub const EMPTY_TOP: f32 = 80.0;
 pub const BROWSE_WIDTH: f32 = 66.0;
+/// Columns of the past flights table; name and projects share what is left.
+pub const PAST_CHECK_WIDTH: f32 = 24.0;
+pub const PAST_DATE_WIDTH: f32 = 130.0;
+pub const PAST_SIZE_WIDTH: f32 = 64.0;
+pub const PAST_FLAG_WIDTH: f32 = 40.0;
+pub const PAST_NAME_SHARE: f32 = 0.6;
+/// Least height of the rows of the past flights table.
+pub const PAST_LIST_MIN_HEIGHT: f32 = 200.0;
+/// The per-beam table of a LiDAR calibration.
+pub const BEAM_TABLE_HEIGHT: f32 = 260.0;
 /// Widest text field of the home screen.
 pub const HOME_FIELD_WIDTH: f32 = 420.0;
 /// Least room between a dialog or the progress card and the window edge.

@@ -3,6 +3,7 @@
 pub mod calibration;
 pub mod dialog;
 pub mod home;
+pub mod past;
 pub mod pick;
 pub mod processing;
 pub mod shell;

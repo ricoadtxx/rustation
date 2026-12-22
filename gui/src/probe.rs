@@ -63,7 +63,8 @@ pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
 /// What the card of a readable recent project shows.
 pub struct Summary {
     pub name: String,
-    pub flights: usize,
+    /// The folder of each flight.
+    pub flights: Vec<PathBuf>,
     /// When the project file was last written.
     pub changed: Option<SystemTime>,
 }
@@ -153,7 +154,10 @@ mod tests {
         let dirs = [root.join("a"), root.join("none")].map(|d| d.display().to_string());
         let cards: BTreeMap<String, Card> = recent(&dirs, Arc::new(|| {})).iter().collect();
         let card = cards[&dirs[0]].as_ref().unwrap();
-        assert_eq!((card.name.as_str(), card.flights), ("Block A", 1));
+        assert_eq!(
+            (card.name.as_str(), &card.flights),
+            ("Block A", &vec![root.join("flight")])
+        );
         assert!(card.changed.is_some());
         assert!(cards[&dirs[1]].is_err());
 

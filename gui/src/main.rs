@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 use view::dialog::Dialog;
+use view::past::Past;
 use view::pick::Pick;
 
 fn main() -> eframe::Result {
@@ -91,6 +92,8 @@ struct App {
     search: String,
     /// Whether the "new project" form of the home screen is open.
     new_form: bool,
+    /// The past flights tab of the home screen.
+    past: Past,
     /// The file or folder dialog to open next.
     pick: Option<Pick>,
     /// What was read of each recent project; absent while it is being read.
@@ -230,6 +233,7 @@ impl App {
                     ..Default::default()
                 };
                 self.project = Some(p);
+                self.past.leave();
                 self.forget();
                 self.stale = true;
             }
@@ -290,6 +294,7 @@ impl App {
                     self.fields.location = parent.to_owned();
                 }
                 self.new_form = true;
+                self.past.add_after_create.clear();
             }
         }
     }

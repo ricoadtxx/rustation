@@ -18,6 +18,8 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 bytemuck = { version = "1", features = ["derive"] }
 rustation-lasio = { path = "../lasio" }
 rustation-time = { path = "../time" }
+# `.sbg` date of past flights and the calibration view.
+rustation-parse = { path = "../parse" }
 
 # wgpu backends differ per platform (ADR-005).
 [target.'cfg(windows)'.dependencies]
@@ -32,9 +34,6 @@ wgpu = { version = "30", default-features = false, features = ["std", "parking_l
 eframe = { version = "0.38.1", default-features = false, features = ["x11"] }
 winit = { version = "0.30", default-features = false, features = ["wayland-dlopen", "wayland-csd-adwaita"] }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }
-
-[dev-dependencies]
-rustation-parse = { path = "../parse" }
 
 # Not a data-path crate: the workspace no-panic lints are not inherited (ADR-001).
 [lints]

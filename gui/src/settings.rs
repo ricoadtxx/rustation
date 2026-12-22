@@ -14,6 +14,8 @@ pub struct Settings {
     pub rtklib: String,
     /// Project folders, newest first.
     pub recent: Vec<String>,
+    /// Folders searched for past flights.
+    pub data_folders: Vec<String>,
 }
 
 impl Settings {
@@ -53,6 +55,8 @@ impl Settings {
             rtklib: text("rtklib").unwrap_or_default().to_owned(),
             recent: yaml::string_list(&h, "recent")
                 .ok_or_else(|| yaml::error(path, "recent: expected a list of strings"))?,
+            data_folders: yaml::string_list(&h, "data_folders")
+                .ok_or_else(|| yaml::error(path, "data_folders: expected a list of strings"))?,
         })
     }
 
@@ -61,6 +65,7 @@ impl Settings {
         yaml::put(&mut h, "language", yaml::string(self.lang.code()));
         yaml::put(&mut h, "rtklib", yaml::string(&self.rtklib));
         yaml::put(&mut h, "recent", yaml::strings(&self.recent));
+        yaml::put(&mut h, "data_folders", yaml::strings(&self.data_folders));
         yaml::write(path, h)
     }
 
@@ -85,6 +90,7 @@ mod tests {
             lang: Lang::En,
             rtklib: r"C:\Alat Bantu\rtklib é".into(),
             recent: vec![],
+            data_folders: vec![r"D:\data é: #1".into()],
         };
         for i in 0..12 {
             s.remember(&format!(r"D:\proyek {i}: #1"));
@@ -94,6 +100,14 @@ mod tests {
         assert_eq!(s.recent[0], r"D:\proyek 5: #1");
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), s);
+        // a file from before data folders existed
+        std::fs::write(&path, "language: \"en\"\nrecent: []\n").unwrap();
+        assert_eq!(
+            Settings::load(&path).unwrap().data_folders,
+            Vec::<String>::new()
+        );
+        std::fs::write(&path, "data_folders: 3\n").unwrap();
+        assert!(Settings::load(&path).is_err());
         std::fs::write(&path, "recent: 3\n").unwrap();
         assert!(Settings::load(&path).is_err());
         assert!(path.with_extension("bad").exists());

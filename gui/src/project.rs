@@ -121,6 +121,17 @@ pub fn dropped_folders(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     folders
 }
 
+/// A path as compared between lists, without the file system: by components, and ignoring case
+/// on Windows.
+pub fn path_key(path: &Path) -> PathBuf {
+    let path: PathBuf = path.components().collect();
+    if cfg!(windows) {
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    } else {
+        path
+    }
+}
+
 /// A folder name made from a project name; empty if nothing is left of it.
 pub fn safe_name(name: &str) -> String {
     let replaced: String = name
@@ -250,9 +261,9 @@ fn is_unfinished(name: &str) -> bool {
         .is_some_and(|p| p.eq_ignore_ascii_case(UNFINISHED))
 }
 
-/// Name and number of flights of the project in `dir`, for its card. It reads only the project
-/// file, not the flight folders.
-pub fn summary(dir: &Path) -> Result<(String, usize), FileError> {
+/// Name and flight folders of the project in `dir`, for its card and the past flights. It reads
+/// only the project file, not the flight folders. A flight without a folder gives an empty path.
+pub fn summary(dir: &Path) -> Result<(String, Vec<PathBuf>), FileError> {
     let file = dir.join(FILE_NAME);
     let h = yaml::read(&file)?;
     let bad = |what: &str| yaml::fail(&file, Reason::BadKey(what.to_owned()));
@@ -262,7 +273,11 @@ pub fn summary(dir: &Path) -> Result<(String, usize), FileError> {
     let flights = yaml::get(&h, "flights")
         .and_then(Yaml::as_vec)
         .ok_or_else(|| bad("flights"))?;
-    Ok((name.to_owned(), flights.len()))
+    let folder = |f: &Yaml| {
+        let folder = f.as_hash().and_then(|f| yaml::get(f, "folder"));
+        PathBuf::from(folder.and_then(Yaml::as_str).unwrap_or_default())
+    };
+    Ok((name.to_owned(), flights.iter().map(folder).collect()))
 }
 
 /// Folders of runs that never finished, or could not be renamed, in the output folder. They are

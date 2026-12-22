@@ -5,7 +5,8 @@ use crate::App;
 use crate::view::pick::{Pick, path_field};
 use crate::view::{Form, calibration, processing, trajectory};
 use eframe::egui::{self, RichText};
-use rustation_gui::options::{Field, Group};
+use rustation_gui::calib_view;
+use rustation_gui::options::{Field, Group, get};
 use rustation_gui::project::{Flight, Own};
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
@@ -67,7 +68,8 @@ impl Kind {
             Self::Settings if project => {
                 &[Page::General, Page::Calibration, Page::Lidar, Page::Camera]
             }
-            Self::Settings => &[Page::General],
+            // calibration folders can be looked at without a project
+            Self::Settings => &[Page::General, Page::Lidar, Page::Camera],
         }
     }
 
@@ -95,6 +97,18 @@ pub struct Dialog {
     scope: Option<usize>,
     /// The page list still has to take the focus.
     fresh: bool,
+    lidar: calib_view::Page,
+    camera: calib_view::Page,
+}
+
+impl Dialog {
+    /// The calibration view of `kind`.
+    pub fn view(&mut self, kind: calib_view::Kind) -> &mut calib_view::Page {
+        match kind {
+            calib_view::Kind::Lidar => &mut self.lidar,
+            calib_view::Kind::Camera => &mut self.camera,
+        }
+    }
 }
 
 impl App {
@@ -105,6 +119,8 @@ impl App {
             page: 0,
             scope: None,
             fresh: true,
+            lidar: Default::default(),
+            camera: Default::default(),
         });
         self.return_focus = Some(from);
         // a run must not start with a half-typed value
@@ -189,7 +205,7 @@ impl App {
                     .auto_shrink(false)
                     .show(&mut ui_body, |ui| {
                         self.notice(ui);
-                        self.page(ui, pages[dialog.page], &mut dialog.scope);
+                        self.page(ui, pages[dialog.page], &mut dialog);
                     });
 
                 let mut ui_footer = part(ui, "footer", footer - style::DIALOG_BAR_MARGIN);
@@ -207,7 +223,41 @@ impl App {
         }
     }
 
-    fn page(&mut self, ui: &mut egui::Ui, page: Page, scope: &mut Option<usize>) {
+    fn page(&mut self, ui: &mut egui::Ui, page: Page, dialog: &mut Dialog) {
+        self.settings_page(ui, page, &mut dialog.scope);
+        match page {
+            Page::Lidar => self.calibration_view(ui, calib_view::Kind::Lidar, dialog),
+            Page::Camera => self.calibration_view(ui, calib_view::Kind::Camera, dialog),
+            _ => {}
+        }
+    }
+
+    /// What the calibration files of the folder in effect, or of a browsed one, hold.
+    fn calibration_view(&mut self, ui: &mut egui::Ui, kind: calib_view::Kind, dialog: &mut Dialog) {
+        let lang = self.settings.lang;
+        let flight = dialog.scope.or(self.selected);
+        let in_effect = self
+            .project
+            .as_ref()
+            .and_then(|p| calib_view::project_folder(p, flight, kind));
+        let overridden = self.project.as_ref().is_some_and(|p| {
+            let values = match flight {
+                Some(i) => p.effective(i),
+                None => p.options.clone(),
+            };
+            !get(&values, Field::Override).is_empty()
+        });
+        ui.separator();
+        if overridden {
+            ui.label(RichText::new(Text::NoteViewOverride.get(lang)).color(style::WARN));
+        }
+        if calibration::files(ui, lang, kind, dialog.view(kind), in_effect) {
+            self.pick = Some(Pick::ViewCalibration(kind));
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn settings_page(&mut self, ui: &mut egui::Ui, page: Page, scope: &mut Option<usize>) {
         let lang = self.settings.lang;
         if page == Page::General {
             self.general(ui);

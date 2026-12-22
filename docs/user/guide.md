@@ -69,6 +69,14 @@ Calibration settings are under **Settings** (gear icon) > **Calibration**, shown
 
 The settings apply to the whole project. In a dialog, **Settings for** lets you give one flight its own trajectory, calibration or colouring. After a change, **Process again: <name>** appears; the old result is kept.
 
+### Past flights
+
+The home screen has a second tab, **Past flights**. Press **Add data folder** and choose a folder that holds old flights. RUSTATION looks for flight folders up to 3 levels below it (at most 5000 folders per scan; it says so when that limit is reached) and lists them newest first, with the date and time in UTC, the size, whether an SBET or LAS/LAZ file lies in the flight folder, and the recent projects that already contain it. The search field filters the list. Check the flights you want and press **Add to project**, then choose a recent project or **New project**. Removing a data folder from the list, or anything else on this tab, never changes files on disk.
+
+### Looking at a calibration
+
+In **Settings**, the pages **LiDAR** and **Camera** show what the calibration files hold: the file processing will use (or that the folder is ambiguous), the boresight and lever arm, the per-beam table, and the camera intrinsics. Nothing can be edited there. **Browse...** looks at another folder without saving it. Digits in file names are hidden because they hold serial numbers. Calibration values are sensitive: take care with screenshots.
+
 ## 6. Base station coordinates
 
 A wrong value here shifts the whole result. Check each field.

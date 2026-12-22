@@ -1,6 +1,8 @@
 //! Desktop application: logic independent of egui, plus the theme (`style`) and the 3D viewer
 //! (`viewer`). The screens are in `main.rs`. See `SPEC.md`.
 
+pub mod calib_view;
+pub mod flights;
 pub mod job;
 pub mod options;
 pub mod probe;

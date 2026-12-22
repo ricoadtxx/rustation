@@ -1,9 +1,16 @@
-//! Pages of the calibration settings: general, LiDAR, camera.
+//! Pages of the calibration settings: general, LiDAR, camera, and the view of the files.
 
 use super::Form;
-use eframe::egui;
+use super::home::fitted;
+use super::pick::browse_button;
+use eframe::egui::{self, RichText};
+use rustation_gui::calib_view::{Content, File, Kind, Page, Use, degrees, metres, used};
 use rustation_gui::options::{Field, INTRINSICS, VECTORS};
-use rustation_gui::text::Text;
+use rustation_gui::style;
+use rustation_gui::text::{self, Lang, Text};
+use rustation_parse::calib::{CameraCalibration, LidarCalibration, LidarSet};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 pub fn general(ui: &mut egui::Ui, form: &mut Form) {
     ui.strong(Text::PageGeneral.get(form.lang));
@@ -51,5 +58,158 @@ pub fn camera(ui: &mut egui::Ui, form: &mut Form) {
     let mounting = VECTORS[2..].iter().flat_map(|(fields, _)| fields);
     for &f in mounting.chain(&INTRINSICS) {
         form.input(ui, f);
+    }
+}
+
+/// The read-only view of the calibration files; `true` when "Browse..." was pressed.
+pub fn files(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    kind: Kind,
+    page: &mut Page,
+    in_effect: Option<(PathBuf, Option<&str>)>,
+) -> bool {
+    ui.label(Text::NoteView.get(lang));
+    let folder = page.browsed.clone().or_else(|| {
+        let (folder, flight) = in_effect?;
+        if let Some(flight) = flight {
+            ui.label(text::calibration_of(lang, flight));
+        }
+        Some(folder)
+    });
+    let mut browse = false;
+    ui.horizontal(|ui| {
+        browse = browse_button(ui, lang, Text::ViewFolder.get(lang));
+        if page.browsed.is_some() && ui.button(Text::ViewProjectFolder.get(lang)).clicked() {
+            page.browsed = None;
+        }
+    });
+    let Some(folder) = folder else {
+        ui.label(Text::NoViewFolder.get(lang));
+        return browse;
+    };
+    let shown = folder.display().to_string();
+    let elided = fitted(ui, &shown, ui.available_width());
+    ui.label(RichText::new(elided).color(style::MUTED))
+        .on_hover_text(shown);
+    let ctx = ui.ctx().clone();
+    let wake = move || {
+        let wake: rustation_gui::job::Wake = Arc::new(move || ctx.request_repaint());
+        wake
+    };
+    match page.files(kind, &folder, wake) {
+        None => {
+            ui.label(Text::ReadingCalibration.get(lang));
+        }
+        Some((Err(e), _)) => {
+            ui.label(RichText::new(text::calibration_error(lang, e)).color(style::ERROR));
+        }
+        Some((Ok(list), selected)) => listing(ui, lang, kind, list, selected),
+    }
+    browse
+}
+
+fn listing(ui: &mut egui::Ui, lang: Lang, kind: Kind, list: &[File], selected: &mut usize) {
+    let state = used(list.len());
+    let (none, ambiguous) = match kind {
+        Kind::Lidar => (Text::NoProfile, Text::AmbiguousProfile),
+        Kind::Camera => (Text::NoCamera, Text::AmbiguousCamera),
+    };
+    match state {
+        Use::None => {
+            ui.label(RichText::new(none.get(lang)).color(style::WARN));
+        }
+        Use::Ambiguous => {
+            ui.label(RichText::new(ambiguous.get(lang)).color(style::WARN));
+        }
+        Use::One => {}
+    }
+    for (i, file) in list.iter().enumerate() {
+        let name = if state == Use::One {
+            format!("{} ({})", file.name, Text::UsedByPipeline.get(lang))
+        } else {
+            file.name.clone()
+        };
+        if ui.selectable_label(*selected == i, name).clicked() {
+            *selected = i;
+        }
+    }
+    let Some(file) = list.get(*selected) else {
+        return;
+    };
+    ui.separator();
+    match &file.content {
+        Err(e) => {
+            ui.label(RichText::new(text::calibration_error(lang, e)).color(style::ERROR));
+        }
+        Ok(Content::Lidar(lidar)) => lidar_values(ui, lang, lidar),
+        Ok(Content::Camera(cameras)) => camera_values(ui, lang, cameras),
+    }
+}
+
+fn row(ui: &mut egui::Ui, lang: Lang, name: Text, values: &[String]) {
+    ui.label(name.get(lang));
+    ui.label(values.join(", "));
+    ui.end_row();
+}
+
+fn lidar_values(ui: &mut egui::Ui, lang: Lang, lidar: &LidarCalibration) {
+    let set = match lidar.selected {
+        LidarSet::Global => Text::SetGlobal,
+        LidarSet::PerBeam => Text::SetPerBeam,
+    };
+    ui.strong(set.get(lang));
+    ui.label(Text::GlobalMounting.get(lang));
+    egui::Grid::new("global").striped(true).show(ui, |ui| {
+        let m = &lidar.global;
+        row(ui, lang, Text::Boresight, &m.boresight_rad.map(degrees));
+        row(ui, lang, Text::LeverArm, &m.lever_arm_m.map(metres));
+    });
+    ui.label(Text::PerBeamMounting.get(lang));
+    egui::ScrollArea::both()
+        .id_salt("beams")
+        .max_height(style::BEAM_TABLE_HEIGHT)
+        .show(ui, |ui| {
+            egui::Grid::new("beam table").striped(true).show(ui, |ui| {
+                use Text::*;
+                for head in [
+                    Beam, RollDeg, PitchDeg, HeadingDeg, XMetres, YMetres, ZMetres,
+                ] {
+                    ui.strong(head.get(lang));
+                }
+                ui.end_row();
+                for (beam, m) in lidar.per_beam.iter().enumerate() {
+                    ui.label(beam.to_string());
+                    let angles = m.boresight_rad.map(degrees);
+                    for value in angles.into_iter().chain(m.lever_arm_m.map(metres)) {
+                        ui.label(value);
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+}
+
+fn camera_values(ui: &mut egui::Ui, lang: Lang, cameras: &[CameraCalibration]) {
+    if cameras.len() != 1 {
+        ui.label(RichText::new(Text::ManyCameras.get(lang)).color(style::WARN));
+    }
+    for (i, c) in cameras.iter().enumerate() {
+        ui.strong(text::camera_number(lang, i));
+        egui::Grid::new(("camera", i)).striped(true).show(ui, |ui| {
+            let k = &c.intrinsics;
+            let shown = |v: &[f64]| v.iter().map(f64::to_string).collect::<Vec<_>>();
+            let size = [format!("{} x {}", c.width, c.height)];
+            row(ui, lang, Text::ImageSize, &size);
+            let m = &c.mounting;
+            row(ui, lang, Text::Boresight, &m.boresight_rad.map(degrees));
+            row(ui, lang, Text::LeverArm, &m.lever_arm_m.map(metres));
+            row(ui, lang, Text::FocalLength, &shown(&[k.f]));
+            row(ui, lang, Text::PrincipalPoint, &shown(&[k.px, k.py]));
+            row(ui, lang, Text::SkewAffinity, &shown(&[k.s, k.a]));
+            row(ui, lang, Text::Radial, &shown(&[k.k1, k.k2, k.k3]));
+            row(ui, lang, Text::Tangential, &shown(&[k.t1, k.t2]));
+            row(ui, lang, Text::TimeOffset, &shown(&[c.time_offset]));
+        });
     }
 }

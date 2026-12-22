@@ -69,6 +69,14 @@ Pengaturan kalibrasi ada di **Pengaturan** (ikon roda gigi) > **Kalibrasi**, tam
 
 Pengaturan berlaku untuk seluruh proyek. Di dalam dialog, **Pengaturan untuk** memberi satu penerbangan pengaturan trajektori, kalibrasi, atau pewarnaan sendiri. Setelah ada perubahan, muncul **Proses lagi: <nama>**; hasil lama tetap disimpan.
 
+### Penerbangan lama
+
+Beranda punya tab kedua, **Penerbangan lama**. Tekan **Tambah folder data** dan pilih folder yang berisi penerbangan lama. RUSTATION mencari folder penerbangan sampai 3 tingkat di bawahnya (paling banyak 5000 folder per pemindaian; bila batas itu tercapai, layar mengatakannya) dan menampilkannya dari yang terbaru, dengan tanggal dan jam UTC, ukuran, ada tidaknya berkas SBET atau LAS/LAZ di folder penerbangan, dan proyek terakhir yang sudah memuatnya. Kolom cari menyaring daftar. Centang penerbangan yang diinginkan, tekan **Tambah ke proyek**, lalu pilih proyek terakhir atau **Proyek baru**. Menghapus folder data dari daftar, atau apa pun di tab ini, tidak pernah mengubah berkas di disk.
+
+### Melihat isi kalibrasi
+
+Di **Pengaturan**, halaman **LiDAR** dan **Kamera** menampilkan isi berkas kalibrasi: berkas yang akan dipakai pemrosesan (atau bahwa foldernya ambigu), boresight dan lever arm, tabel per beam, dan intrinsik kamera. Di situ tidak ada yang bisa diubah. **Pilih...** melihat folder lain tanpa menyimpannya. Angka di nama berkas disembunyikan karena memuat nomor seri. Nilai kalibrasi bersifat sensitif: berhati-hatilah dengan tangkapan layar.
+
 ## 6. Koordinat base station
 
 Nilai yang salah di sini menggeser seluruh hasil. Periksa setiap kolom.

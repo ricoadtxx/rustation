@@ -1,7 +1,7 @@
 # SPEC: rustation-gui
 
 ## Tujuan
-Aplikasi desktop `rustation-gui` (egui/eframe, ADR-005). Langkah 7a: pengaturan, beranda proyek, impor banyak penerbangan, pemrosesan berurutan yang bisa dilanjutkan, overlay progres, dan tampilan hasil. Langkah 7b: wizard trajektori, pengaturan kalibrasi, GCP, strip adjustment, dan batas sudut pindai. Penampil point cloud 3D (7c). Desain visual (`docs/design/gui.md`) dipasang: rel ikon, beranda, ruang kerja dengan penampil, dialog, dan kartu progres. Timeline jalur di bawah penampil membagi penerbangan menjadi jalur, belokan, dan transit, dan bisa menampilkan satu segmen saja. Dialog pewarnaan (7d) memilih sumber warna: tanpa warna, foto udara, atau ortomosaik.
+Aplikasi desktop `rustation-gui` (egui/eframe, ADR-005). Langkah 7a: pengaturan, beranda proyek, impor banyak penerbangan, pemrosesan berurutan yang bisa dilanjutkan, overlay progres, dan tampilan hasil. Langkah 7b: wizard trajektori, pengaturan kalibrasi, GCP, strip adjustment, dan batas sudut pindai. Penampil point cloud 3D (7c). Desain visual (`docs/design/gui.md`) dipasang: rel ikon, beranda, ruang kerja dengan penampil, dialog, dan kartu progres. Timeline jalur di bawah penampil membagi penerbangan menjadi jalur, belokan, dan transit, dan bisa menampilkan satu segmen saja. Dialog pewarnaan (7d) memilih sumber warna: tanpa warna, foto udara, atau ortomosaik. Langkah 8g: isi berkas kalibrasi tampil di Pengaturan. Langkah 8h: tab penerbangan lama di beranda.
 
 ## API publik
 Biner `rustation-gui` (tanpa argumen; build release memakai subsistem `windows`). Ia membutuhkan biner `rustation` di folder yang sama. Jendela mulai 1400 x 850, paling kecil 900 x 700.
@@ -12,10 +12,12 @@ Modul yang bergantung pada egui:
 
 Pustaka (tidak bergantung pada egui):
 - `text`: `Lang { Id, En }` (bawaan `Id`), `Text` dengan `get(lang)`, dan fungsi bertipe untuk teks bernilai (ADR-013). Tidak ada string UI di luar modul ini.
-- `settings`: `Settings { lang, rtklib, recent }` dengan `default_path`, `load`, `save`, `remember`.
+- `flights`: `Scan` (`start`, `poll`; membuang `Scan` membatalkan), `Entry`, `Stamp`, `sbg_date`, `projects_of`, `matches`, `checked_folders`, `MAX_DEPTH`, `MAX_VISITED`.
+- `calib_view`: `Kind`, `read`, `used`, `Use`, `mask`, `project_folder`, `Page`, `File`, `Content`, `degrees`, `metres`. Tidak ada tipenya yang mengimplementasikan `Debug`.
+- `settings`: `Settings { lang, rtklib, recent, data_folders }` dengan `default_path`, `load`, `save`, `remember`.
 - `options`: `Field`, `Group`, `Values`, `relevant`, `canonical`, `check` (`Problem`, tanpa sistem berkas), `paths`, `check_path`, `parse_coordinate`, `override_yaml`, `default_paths`, `sbet_args`, `process_args`.
 - `probe`: `spawn` (thread yang memeriksa jalur dan folder `_unfinished_`), `Found`, `Files`, `problems`, `flight_problems`, `shared_photos`; `recent` (satu thread per proyek terakhir), `Card`, dan `Summary`.
-- `project`: `Project` (`create`, `open`, `save`, `add_flight`, `effective`, `outdated`), `Flight` (`earlier_result`), `Project::result_file`, `summary`, `safe_name`, `default_location`, `dropped_folders`, `Own`, `State`, `Issue`, `AddError`, `check_flight`, `leftovers`, `CUT`, `OUTPUT`.
+- `project`: `Project` (`create`, `open`, `save`, `add_flight`, `effective`, `outdated`), `Flight` (`earlier_result`), `Project::result_file`, `summary`, `safe_name`, `path_key`, `default_location`, `dropped_folders`, `Own`, `State`, `Issue`, `AddError`, `check_flight`, `leftovers`, `CUT`, `OUTPUT`.
 - `yaml`: `FileError` dan `Reason` (alasan milik aplikasi bertipe, supaya bisa diterjemahkan).
 - `job`: `Job` (langkah perintah, folder sementara dan akhir), `command`, `cli_beside_exe`, `Batch` (antrean: `new`, `again`, `waiting`, `tick`, `cancel`, `cancelling`, `position`, `step`, `flight`, `progress`, `elapsed`, `is_finished`), `KEPT`, `NOT_DELETED`, `Spawner`, `Wake`.
 
@@ -27,9 +29,22 @@ Pustaka (tidak bergantung pada egui):
 - **Seret-lepas**: berkas `.sbg`, `.hesai`, atau `.ys` berarti folder yang memuatnya; folder yang sama dihitung sekali. Tanpa proyek terbuka, folder proyek dibuka; folder lain mengisi formulir proyek baru sehingga hasilnya folder itu; akar drive atau nama yang akan diubah `safe_name` hanya membuka formulirnya.
 - **Ruang kerja**: panel proyek (nama, folder keluaran, penerbangan, impor, catatan sisa `_unfinished_`) yang bisa digulir dengan "Proses semua" tetap di bawah; penampil 3D di kanan, timeline di bawah penampil (tinggi awal 150, bisa diubah sampai setengah ruang kerja; hanya bila cloud punya segmen).
 - **Hasil di penampil**: memilih penerbangan memuat `<made_in, atau output>/<folder dari baris report "output: ">/<name>.laz`. Berkas dimuat saat pilihan atau jalur itu berubah dan saat proses penerbangan terpilih berakhir, tidak setiap frame; mengeklik penerbangan lagi mengulang pemuatan yang gagal. Nama folder dari laporan yang memuat pemisah jalur atau diawali `_unfinished_` diabaikan. Berkas yang sudah tidak ada disebut di area penampil.
-- **Dialog** (modal, daftar halaman di kiri, isi digulir, "Tutup" selalu tampak): Trajektori (Sumber, Base, Ringkasan), Strip adjustment (adjustment, GCP, sudut pindai), Pewarnaan (Sumber warna), Pengaturan (Umum, Kalibrasi, LiDAR, Kamera). Halaman trajektori, pewarnaan, dan kalibrasi memilih "Seluruh proyek" atau satu penerbangan. Tanpa proyek hanya Pengaturan Umum. Escape atau "Tutup" menutup; proyek dan pengaturan disimpan saat itu, juga bila kursor masih di kolom. Fokus masuk ke daftar halaman saat dibuka dan kembali ke tombol asal saat ditutup.
+- **Dialog** (modal, daftar halaman di kiri, isi digulir, "Tutup" selalu tampak): Trajektori (Sumber, Base, Ringkasan), Strip adjustment (adjustment, GCP, sudut pindai), Pewarnaan (Sumber warna), Pengaturan (Umum, Kalibrasi, LiDAR, Kamera; tanpa proyek Umum, LiDAR, Kamera). Halaman trajektori, pewarnaan, dan kalibrasi memilih "Seluruh proyek" atau satu penerbangan. Tanpa proyek hanya Pengaturan (Umum, LiDAR, Kamera). Escape atau "Tutup" menutup; proyek dan pengaturan disimpan saat itu, juga bila kursor masih di kolom. Fokus masuk ke daftar halaman saat dibuka dan kembali ke tombol asal saat ditutup.
 - **Kartu progres**: di tengah, latar diredupkan dan dikunci dari mouse dan keyboard; fokus di "Batalkan" (atau "Lanjutkan pemrosesan" pada konfirmasi tutup).
 - **Pesan** (galat, pengaturan belum lengkap): di atas layar yang terbuka, atau di dalam dialog dan kartu progres, dengan judul berupa kata dan tombol tutup.
+
+## Penerbangan lama
+- Beranda punya dua tab di bawah judul: "Proyek" dan "Penerbangan lama" (peran aksesibel tab, dengan status terpilih). Kolom cari di judul melayani keduanya; di tab kedua ia menyaring menurut nama, jalur, atau nama proyek.
+- Folder data disimpan di `data_folders`. "Tambah folder data" memakai dialog folder; tiap folder bisa dihapus dari daftar (tidak ada yang disentuh di disk); "Pindai ulang" memindai lagi.
+- Pemindaian berjalan di thread sendiri dan hasilnya muncul bertahap. Penerbangan adalah folder yang lolos `check_flight`. Folder data diperiksa sampai 3 tingkat di bawahnya, melebar lebih dulu; folder penerbangan tidak dimasuki; symlink dan junction tidak diikuti; folder yang tidak bisa dibaca dilewati. Paling banyak 5000 folder per pemindaian; bila tercapai, layar mengatakannya. Meninggalkan tab, membuka proyek, atau memindai ulang membuang pemindaian lama (dibatalkan secara kooperatif).
+- Baris, terbaru dulu (tanpa tanggal di akhir): kotak centang, nama folder (jalur lengkap di tooltip), waktu UTC, ukuran `.sbg` + `.hesai` + `.ys`, ada tidaknya `.sbet`/`sbet_*.out` dan `.las`/`.laz` di folder itu, dan proyek terakhir yang sudah memuatnya. Waktu diambil dari log UTC pertama di `.sbg` yang layak menjadi acuan jam, dalam 8 MiB pertama; bila tidak ada, "-". Koordinat dan nama tempat tidak ditampilkan. Hanya baris yang terlihat yang digambar.
+- "Tambah ke proyek": pilih proyek terakhir yang terbaca, atau proyek baru (formulir yang sudah ada; penerbangan diimpor setelah proyek dibuat). Memakai jalur impor biasa, lalu proyek terbuka.
+
+## Isi kalibrasi
+- Halaman LiDAR dan Kamera di Pengaturan menampilkan, hanya untuk dilihat, berkas `.profile` atau `.camera` di folder yang berlaku: folder yang diketik (proyek, atau penerbangan yang punya pengaturan sendiri), atau folder bawaan penerbangan. Penerbangannya adalah yang dipilih di "Pengaturan untuk", atau yang dipilih di ruang kerja; tanpa keduanya, pengaturan proyek dengan folder bawaan penerbangan pertama. "Pilih..." melihat folder lain dan tidak disimpan. Di atasnya tetap ada kolom nilai ketikan, bila dipilih.
+- Berkas ditandai "dipakai pemrosesan" bila ia satu-satunya (aturan `find_one` di CLI); lebih dari satu disebut ambigu; berkas kamera yang tidak memuat tepat satu kamera disebut akan ditolak. Bila penimpaan kalibrasi aktif, halaman mengatakannya.
+- LiDAR: set yang dipakai, boresight dan lever arm global, dan tabel 32 beam. Kamera: ukuran citra, pemasangan, intrinsik, dan time offset. Nama, pemindai, dan tanggal tidak diekspos parser, jadi hanya nama berkas yang tampil, dengan setiap deret angka disamarkan kecuali 2 terakhir.
+- Berkas dibaca dan diurai di thread latar (paling banyak 50 per folder, 1 MiB per berkas). Nilai hanya tampil di layar: tidak masuk log, pesan galat, pengaturan, atau berkas proyek. Galat hanya memuat jalur kunci atau alasan I/O, tanpa nama berkas.
 
 ## Penampil 3D
 - Jendela harus memakai renderer wgpu dengan `NativeOptions::depth_buffer = 32`.
@@ -49,7 +64,7 @@ Pustaka (tidak bergantung pada egui):
 - Contoh: `cargo run -p rustation-gui --example viewer -- [berkas.las|.laz]`; tanpa argumen membuat cloud sintetis di folder sementara.
 
 ## Berkas
-Pengaturan: `%APPDATA%\RUSTATION\settings.yaml`; di OS lain `$XDG_CONFIG_HOME/RUSTATION/settings.yaml` atau `~/.config/RUSTATION/settings.yaml`. Kunci: `language` (`id`/`en`), `rtklib` (folder, boleh kosong; diteruskan sebagai `RUSTATION_RTKLIB`), `recent` (paling banyak 10 folder proyek). Berkas rusak: galat, bawaan dipakai, salinan disimpan sebagai `settings.bad`.
+Pengaturan: `%APPDATA%\RUSTATION\settings.yaml`; di OS lain `$XDG_CONFIG_HOME/RUSTATION/settings.yaml` atau `~/.config/RUSTATION/settings.yaml`. Kunci: `language` (`id`/`en`), `rtklib` (folder, boleh kosong; diteruskan sebagai `RUSTATION_RTKLIB`), `recent` (paling banyak 10 folder proyek), `data_folders` (folder data penerbangan lama; boleh tidak ada). Berkas rusak: galat, bawaan dipakai, salinan disimpan sebagai `settings.bad`.
 
 Proyek: folder berisi `rustation-project.yaml`:
 

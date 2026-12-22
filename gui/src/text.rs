@@ -1,5 +1,6 @@
 //! Every user-visible string, in both languages (ADR-013).
 
+use crate::flights::Stamp;
 use crate::options::{Field, Problem};
 use crate::viewer::SegmentKind;
 use crate::yaml::{FileError, Reason};
@@ -109,6 +110,92 @@ texts! {
     ),
     SearchProjects => ("Cari proyek", "Search projects"),
     NoMatch => ("Tidak ada proyek yang cocok.", "No project matches."),
+    PastFlights => ("Penerbangan lama", "Past flights"),
+    AddDataFolder => ("Tambah folder data", "Add data folder"),
+    RemoveFromList => ("Hapus dari daftar", "Remove from the list"),
+    Rescan => ("Pindai ulang", "Rescan"),
+    NoDataFolder => ("Belum ada folder data", "No data folder yet"),
+    NoDataFolderHint => (
+        "Tambahkan folder yang berisi penerbangan lama. Isinya hanya dibaca, tidak diubah.",
+        "Add a folder that holds past flights. It is only read, never changed."
+    ),
+    Scanning => ("Memindai...", "Scanning..."),
+    NoFlightFound => (
+        "Tidak ditemukan penerbangan (folder dengan tepat satu .sbg, .hesai, dan .ys, paling dalam 3 tingkat).",
+        "No flight found (a folder with exactly one .sbg, .hesai and .ys, at most 3 levels down)."
+    ),
+    NoFlightMatch => ("Tidak ada penerbangan yang cocok.", "No flight matches."),
+    SearchFlights => ("Cari penerbangan", "Search flights"),
+    ColumnFlight => ("Penerbangan", "Flight"),
+    ColumnDate => ("Waktu (UTC)", "Time (UTC)"),
+    ColumnSize => ("Ukuran", "Size"),
+    ColumnSbet => ("SBET", "SBET"),
+    ColumnLas => ("LAS", "LAS"),
+    ColumnProjects => ("Proyek", "Projects"),
+    Yes => ("ada", "yes"),
+    AddToProject => ("Tambah ke proyek", "Add to project"),
+    ViewFolder => ("Folder kalibrasi yang dilihat", "Calibration folder to view"),
+    ViewProjectFolder => ("Kembali ke folder proyek", "Back to the project's folder"),
+    NoteView => (
+        "Hanya untuk dilihat: nilai dibaca dari berkas, tidak disimpan dan tidak diubah.",
+        "For viewing only: the values are read from the files, not stored and not changed."
+    ),
+    NoteViewOverride => (
+        "Penimpaan kalibrasi sedang aktif: pemrosesan memakai nilai yang ditimpa, bukan hanya isi berkas ini.",
+        "A calibration override is active: processing uses the overridden values, not this file alone."
+    ),
+    NoViewFolder => (
+        "Belum ada folder. Pilih folder untuk melihat isinya.",
+        "No folder yet. Browse to a folder to view it."
+    ),
+    ReadingCalibration => ("Membaca kalibrasi...", "Reading the calibration..."),
+    NoProfile => (
+        "Tidak ada berkas .profile di folder ini.",
+        "There is no .profile file in this folder."
+    ),
+    NoCamera => (
+        "Tidak ada berkas .camera di folder ini.",
+        "There is no .camera file in this folder."
+    ),
+    AmbiguousProfile => (
+        "Ambigu: ada lebih dari satu .profile, pemrosesan akan menolak folder ini.",
+        "Ambiguous: there is more than one .profile, processing refuses this folder."
+    ),
+    AmbiguousCamera => (
+        "Ambigu: ada lebih dari satu .camera, pemrosesan akan menolak folder ini.",
+        "Ambiguous: there is more than one .camera, processing refuses this folder."
+    ),
+    ManyCameras => (
+        "Berkas ini memuat bukan tepat satu kamera: pemrosesan akan menolaknya.",
+        "This file does not hold exactly one camera: processing refuses it."
+    ),
+    UsedByPipeline => ("dipakai pemrosesan", "used by processing"),
+    SetGlobal => (
+        "Set yang dipakai: global (satu pemasangan untuk semua beam)",
+        "Set in use: global (one mounting for all beams)"
+    ),
+    SetPerBeam => ("Set yang dipakai: per beam", "Set in use: per beam"),
+    GlobalMounting => ("Pemasangan global", "Global mounting"),
+    PerBeamMounting => ("Pemasangan per beam", "Per-beam mounting"),
+    Beam => ("Beam", "Beam"),
+    Boresight => ("Boresight roll, pitch, heading (derajat)", "Boresight roll, pitch, heading (degrees)"),
+    LeverArm => ("Lever arm x, y, z (m)", "Lever arm x, y, z (m)"),
+    RollDeg => ("Roll (°)", "Roll (°)"),
+    PitchDeg => ("Pitch (°)", "Pitch (°)"),
+    HeadingDeg => ("Heading (°)", "Heading (°)"),
+    XMetres => ("X (m)", "X (m)"),
+    YMetres => ("Y (m)", "Y (m)"),
+    ZMetres => ("Z (m)", "Z (m)"),
+    ImageSize => ("Ukuran citra (piksel)", "Image size (pixels)"),
+    FocalLength => ("Panjang fokus f", "Focal length f"),
+    PrincipalPoint => ("Titik utama px, py", "Principal point px, py"),
+    SkewAffinity => ("Skew s, afinitas a", "Skew s, affinity a"),
+    Radial => ("Distorsi radial k1, k2, k3", "Radial distortion k1, k2, k3"),
+    Tangential => ("Distorsi tangensial t1, t2", "Tangential distortion t1, t2"),
+    TimeOffset => (
+        "Time offset (seperti di berkas, tidak dipakai pemrosesan)",
+        "Time offset (as in the file, not used by processing)"
+    ),
     ReadingProject => ("Membaca proyek...", "Reading the project..."),
     ProjectUnreadable => ("Proyek tidak bisa dibaca.", "The project cannot be read."),
     Close => ("Tutup", "Close"),
@@ -396,6 +483,70 @@ fn utc(at: SystemTime) -> String {
         "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
         rest / 3600,
         rest / 60 % 60
+    )
+}
+
+/// "2026-12-22 08:15", or "-" when unknown.
+pub fn flight_time(date: Option<Stamp>) -> String {
+    date.map_or_else(
+        || "-".to_owned(),
+        |d| {
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}",
+                d.year, d.month, d.day, d.hour, d.minute
+            )
+        },
+    )
+}
+
+pub fn size(bytes: u64) -> String {
+    let (unit, name) = if bytes >= 1_000_000_000 {
+        (1e9, "GB")
+    } else {
+        (1e6, "MB")
+    };
+    format!("{:.1} {name}", bytes as f64 / unit)
+}
+
+pub fn checked_flights(lang: Lang, n: usize) -> String {
+    match lang {
+        Lang::Id => format!("{n} penerbangan dicentang"),
+        Lang::En if n == 1 => "1 flight checked".to_owned(),
+        Lang::En => format!("{n} flights checked"),
+    }
+}
+
+pub fn scan_capped(lang: Lang, n: usize) -> String {
+    match lang {
+        Lang::Id => format!(
+            "Pemindaian berhenti setelah {n} folder: daftar mungkin tidak lengkap. Pilih folder data yang lebih sempit."
+        ),
+        Lang::En => format!(
+            "The scan stopped after {n} folders: the list may be incomplete. Choose narrower data folders."
+        ),
+    }
+}
+
+pub fn remove_data_folder(lang: Lang, path: &str) -> String {
+    format!("{}: {path}", Text::RemoveFromList.get(lang))
+}
+
+pub fn calibration_of(lang: Lang, flight: &str) -> String {
+    format!(
+        "{} {flight}",
+        lang.pick("Folder untuk penerbangan", "Folder for flight")
+    )
+}
+
+pub fn camera_number(lang: Lang, i: usize) -> String {
+    format!("{} {i}", Text::PageCamera.get(lang))
+}
+
+/// An error of reading a calibration; `detail` holds key paths, never values or file names.
+pub fn calibration_error(lang: Lang, detail: &str) -> String {
+    format!(
+        "{}: {detail}",
+        lang.pick("Tidak bisa dibaca", "Cannot be read")
     )
 }
 
@@ -846,6 +997,14 @@ mod tests {
                 problem(lang, Problem::AllSix),
                 problem(lang, Problem::Gcp(GcpError::BadColumns { line: 2 })),
                 problem(lang, Problem::Range(0.0, 1.0)),
+                flight_time(None),
+                size(0),
+                checked_flights(lang, 1),
+                scan_capped(lang, 2),
+                remove_data_folder(lang, "p"),
+                calibration_of(lang, "p"),
+                camera_number(lang, 0),
+                calibration_error(lang, "p"),
             ]
             .into_iter()
             .chain(Field::ALL.iter().map(|&f| field_label(lang, f).to_owned()))
@@ -872,6 +1031,8 @@ mod tests {
         assert_eq!(at(951_825_599), "Changed 2000-02-29 11:59 UTC");
         assert_eq!(at(1_798_761_599), "Changed 2026-12-31 23:59 UTC");
         assert_eq!(at(1_798_761_600), "Changed 2027-01-01 00:00 UTC");
+        assert_eq!(size(12_340_000), "12.3 MB");
+        assert_eq!(size(7_000_000_000), "7.0 GB");
         assert_eq!(elide_middle("abcdef", 6), "abcdef");
         assert_eq!(elide_middle("abcdefgh", 5), "ab\u{2026}fgh");
         assert_eq!(elide_middle("éééé", 2), "é\u{2026}é");

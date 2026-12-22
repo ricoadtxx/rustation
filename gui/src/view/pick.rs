@@ -4,6 +4,7 @@
 use crate::{App, typed};
 use eframe::egui::{self, Role, WidgetInfo};
 use rfd::FileDialog;
+use rustation_gui::calib_view::Kind;
 use rustation_gui::options::{Field, Group, Values};
 use rustation_gui::project::{Project, default_location};
 use rustation_gui::style;
@@ -18,6 +19,10 @@ pub enum Pick {
     Location,
     OpenProject,
     Rtklib,
+    /// A folder to search for past flights.
+    DataFolder,
+    /// A calibration folder to look at; stored nowhere.
+    ViewCalibration(Kind),
     /// A path option of the project, or of one flight's own settings.
     Option(Field, Option<usize>),
 }
@@ -133,6 +138,30 @@ impl App {
                 if let Some(dir) = self.folder(frame, &self.settings.rtklib.clone()) {
                     self.settings.rtklib = dir;
                     self.save_settings();
+                }
+            }
+            Pick::DataFolder => {
+                for dir in dialog(frame, "").pick_folders().unwrap_or_default() {
+                    if let Some(dir) = self.as_text(dir)
+                        && !self.settings.data_folders.contains(&dir)
+                    {
+                        self.settings.data_folders.push(dir);
+                        self.past.rescan();
+                        self.save_settings();
+                    }
+                }
+            }
+            Pick::ViewCalibration(kind) => {
+                if let Some(dialog_state) = &mut self.dialog {
+                    let page = dialog_state.view(kind);
+                    let current = page
+                        .browsed
+                        .as_deref()
+                        .and_then(Path::to_str)
+                        .unwrap_or_default();
+                    if let Some(dir) = dialog(frame, current).pick_folder() {
+                        page.browsed = Some(dir);
+                    }
                 }
             }
             Pick::Option(field, scope) => self.pick_option(frame, field, scope),
