@@ -1,7 +1,7 @@
 # SPEC: rustation-lasio
 
 ## Tujuan
-Menulis point cloud ke LAS 1.4 PDRF 6 (tanpa warna) dan PDRF 7 (RGB 16 bit) atau LAZ, secara streaming. Titik langsung diteruskan ke penulis `las`; tidak ada buffer seluruh cloud. Juga membaca `.las`/`.laz` dengan desimasi untuk ditampilkan.
+Menulis point cloud ke LAS 1.4 PDRF 6 (tanpa warna) dan PDRF 7 (RGB 16 bit) atau LAZ, secara streaming. Titik langsung diteruskan ke penulis `las`; tidak ada buffer seluruh cloud. Juga membaca `.las`/`.laz` dengan desimasi untuk ditampilkan, dan menulis ulang LAS/LAZ buatan RUSTATION dengan kompresi lain.
 
 ## API publik
 ```rust
@@ -39,8 +39,15 @@ pub enum LasioError {
     Options(&'static str),
     Io { path: PathBuf, source: io::Error },
     Backend { path: PathBuf, reason: &'static str },
-    Cancelled,                                    // hanya dari read_cloud
+    Cancelled,                                    // dari read_cloud dan convert
 }
+
+pub fn convert(
+    input: impl AsRef<Path>,
+    output: impl AsRef<Path>,                     // ekstensi memilih LAS atau LAZ
+    overwrite: bool,
+    progress: &mut dyn FnMut(u64, u64) -> bool,   // (selesai, total); false membatalkan
+) -> Result<u64, LasioError>;                     // jumlah titik
 
 pub fn read_cloud(
     path: impl AsRef<Path>,
@@ -79,6 +86,16 @@ pub struct CloudPoint {
 - Sebelum `las` membaca apa pun, header mentah diperiksa, karena `las` 0.11 mempercayai ukuran yang tertulis: tanda `LASF` versi 1.x; `header_size` minimal sesuai versi (227, 235, atau 375); offset data titik di dalam berkas dan paling banyak 16 MiB; semua VLR muat sebelum offset itu; untuk LAS 1.4 dengan EVLR, EVLR pertama (satu-satunya yang dibaca `las`) berada di dalam berkas dengan panjang paling banyak 64 MiB; untuk berkas tidak terkompresi, EVLR itu mulai paling jauh 16 MiB sesudah akhir titik (`las` menyimpan sela itu di memori; pada LAZ tidak). Akibatnya EVLR pertama di atas 64 MiB (misalnya waveform internal) ditolak.
 - Galat lain: koordinat tidak hingga, jumlah titik kurang dari header (berkas terpotong), dan berkas rusak lain. `las` dan `laz` bisa panic pada masukan rusak, jadi pembacaan dibungkus `catch_unwind` dan panic menjadi galat `Backend` (pesan panic tetap tercetak di stderr).
 
+## Konversi LAS dan LAZ
+- Hanya LAS 1.4 PDRF 6 atau 7; lainnya galat `Backend`. Juga ditolak, karena isinya akan hilang atau menjadi salah: lebih dari satu EVLR (`las` hanya membaca yang pertama), hitungan titik legacy yang bukan nol dan berbeda dari hitungan 64-bit, dan COPC (VLR `copc` menunjuk letak byte lama). Header mentah diperiksa seperti pada `read_cloud`, dan panic `las`/`laz` pada masukan rusak menjadi galat.
+- Titik disalin per batch (paling banyak 200000 titik atau 16 MiB) sebagai byte rekaman mentah (`read`/`write_points`), jadi semua field (RGB, waktu GPS, kanal pemindai, flag, extra bytes) sama dan memori konstan.
+- Skala, offset, VLR dan EVLR dibawa lewat `las::Builder`; VLR laszip lama dibuang dan yang baru ditambahkan bila keluaran LAZ. Sesudah writer ditutup, byte header berikut disalin dari masukan: 4..94 (file source id, global encoding, GUID, versi, system identifier, generating software, tanggal), 107..131 (hitungan legacy), 179..227 (batas), 247..375 (hitungan LAS 1.4). Tanpa ini `las` menghitung ulang batas dari titik yang sudah dibulatkan dan mengisi hitungan legacy.
+- Yang tidak dipertahankan `las`: byte `reserved` VLR, teks non-ASCII pada user id atau deskripsi VLR, dan paket waveform. Berkas RUSTATION tidak memakai satu pun.
+- Keluaran ditulis ke `<nama>.tmp-<pid>` di folder keluaran lalu di-rename, sehingga nama akhir tidak pernah berisi berkas setengah jadi dan berkas lama tidak rusak. Berkas sementara dihapus pada galat atau pembatalan; proses yang dimatikan paksa meninggalkannya.
+- Masukan dan keluaran yang sama menurut `std::fs::canonicalize` adalah galat `Options` (hard link tidak terdeteksi, tetapi rename tidak mengubah isi masukan). Keluaran yang sudah ada adalah galat tanpa `overwrite`.
+- LAZ tidak punya checksum: byte terkompresi yang rusak bisa terdekode menjadi nilai salah tanpa galat.
+- Diuji: LAS ke LAZ ke LAS identik byte per byte, dan LAZ hasil `convert` identik dengan LAZ yang ditulis langsung oleh `Writer` (`lasio/tests/convert.rs`).
+
 ## Konvensi
 - **Waktu:** Adjusted Standard GPS Time, yaitu GPST detik dikurangi 1e9, disimpan sebagai `f64` di kolom GPS time; global encoding bit 0 = 1. `t = (gps_time.as_ns() - 1_000_000_000_000_000_000) as f64 / 1e9`; pengurangan dalam integer nanodetik, jadi `f64` menyimpan sekitar 0,1 µs pada nilai saat ini. Di luar jangkauan `i64` galat.
 - **Skala dan offset:** skala 0,001 m pada ketiga sumbu; offset dari `Options`. Koordinat dibulatkan ke 1 mm terdekat (galat ≤ `QUANTIZATION_TOL_M`).
@@ -100,6 +117,7 @@ pub struct CloudPoint {
 
 ## Non-goals
 - Membaca LAS untuk pemrosesan (`read_cloud` hanya untuk tampilan).
+- Mengonversi berkas selain LAS 1.4 PDRF 6 dan 7.
 - Format titik selain 6 dan 7.
 - Klasifikasi, extra bytes, NIR, waveform, COPC.
 - Memilih offset atau CRS (tugas pemanggil).

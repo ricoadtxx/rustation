@@ -70,13 +70,24 @@ fn flight(sample: &str, sbg: &str, vendor: bool) {
         .arg("-o")
         .arg(&out)
         .arg("--base-llh")
-        .arg(llh);
+        .arg(&llh);
     if orthometric {
         cmd.args(["--base-height", "orthometric", "--geoid-n", "sbg"]);
     }
     let res = cmd.output().expect("run rustation");
     assert!(res.status.success(), "sbet exited with {:?}", res.status);
     let so = String::from_utf8(res.stdout).expect("utf-8 output");
+
+    let report = fs::read_to_string(tmp.join("traj_sbet_report.html")).expect("report");
+    assert!(report.contains("</html>") && report.contains("<polyline"));
+    // no digits of the base: latitude and longitude to 4 decimals (about 11 m), height to 2
+    for (k, (v, decimals)) in llh.split(',').zip([4, 4, 2]).enumerate() {
+        let v = v.trim().trim_start_matches('-');
+        let end = v
+            .find('.')
+            .map_or(v.len(), |dot| (dot + 1 + decimals).min(v.len()));
+        assert!(!report.contains(&v[..end]), "report holds base field {k}");
+    }
 
     let n = value(&so, "sbet_records") as usize;
     let size = fs::metadata(&out).expect("sbet file").len() as usize;

@@ -1,6 +1,6 @@
 //! `rustation sbet`: flight folder to an SBET trajectory (IMU rate, smoothed) and its smrmsg
 //! accuracy file. Chain: PPK (`ppk::solve`), IMU, SBG trajectory (start only), `.ys` lever arm,
-//! forward filter, RTS smoother, writers. The math lives in `rustation-ins`.
+//! forward filter, RTS smoother, writers, report (`sbet_report`). The math lives in `rustation-ins`.
 //!
 //! Sensitive data: nothing positional is printed (see `ppk`). The summary holds counts and
 //! statistics. The folder `<out_stem>_ppk/` holds the base position: treat it like the flight data.
@@ -17,7 +17,8 @@ use rustation_parse::ys::YsHeader;
 
 use crate::CliError;
 use crate::info::{fail, find_one, open, usage};
-use crate::ppk::{parse_args, solve};
+use crate::ppk::{flight_pct, line_stats, parse_args, solve};
+use crate::sbet_report::{SbetReport, write_report};
 
 /// The `.ys` header sits in the first bytes of the file (as `info` reads it).
 const YS_HEADER_BYTES: u64 = 65_536;
@@ -53,6 +54,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         .and_then(|s| s.to_str())
         .ok_or_else(|| usage("output file name must be valid Unicode"))?;
     let smrmsg_path = a.out.with_file_name(format!("{out_stem}_smrmsg.out"));
+    let report_path = a.out.with_file_name(format!("{out_stem}_sbet_report.html"));
     let lever = ys_lever_arm(a.flight)?;
 
     let solved = solve(&a, None)?;
@@ -73,6 +75,13 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         w.flush()
             .map_err(|e| fail(format!("cannot write the output file: {e}")))
     };
+    // an older report must not survive beside a new trajectory
+    match std::fs::remove_file(&report_path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(fail(format!("cannot remove the old report: {e}")));
+        }
+        _ => {}
+    }
     let mut w = create(a.out)?;
     let n_sbet = write_sbet(&mut w, &sm, &imu).map_err(|e| fail(e.to_string()))?;
     flush(w)?;
@@ -84,26 +93,56 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let e = &sm.epochs;
     let sep = &sm.separation;
     let roll_pitch = ((sep.att_rad[0].rms.powi(2) + sep.att_rad[1].rms.powi(2)) / 2.0).sqrt();
+    let separation = [
+        sep.horizontal_m.rms,
+        sep.vertical_m.rms,
+        deg(roll_pitch),
+        deg(sep.att_rad[2].rms),
+    ];
+    let sigma = [
+        mean(
+            e.iter()
+                .map(|x| x.sigma.pos_ned_m[0].hypot(x.sigma.pos_ned_m[1])),
+        ),
+        mean(e.iter().map(|x| x.sigma.pos_ned_m[2])),
+        deg(mean(e.iter().map(|x| x.sigma.att_rph_rad[0]))),
+        deg(mean(e.iter().map(|x| x.sigma.att_rph_rad[1]))),
+        deg(mean(e.iter().map(|x| x.sigma.att_rph_rad[2]))),
+    ];
+    let (traj_t0, _) = traj.span();
+    let series: Vec<[f64; 3]> = e
+        .iter()
+        .map(|x| {
+            [
+                (x.t.as_ns() - traj_t0.as_ns()) as f64 / 1e9,
+                x.sigma.pos_ned_m[0].hypot(x.sigma.pos_ned_m[1]),
+                x.sigma.pos_ned_m[2],
+            ]
+        })
+        .collect();
+    let report = write_report(&SbetReport {
+        inputs,
+        ppk_epochs: solved.epochs.len(),
+        ppk_pct: flight_pct(&solved.epochs),
+        lines: &line_stats(&solved.epochs, &traj),
+        updates: [fw.stats.used, fw.stats.rejected, fw.stats.forced],
+        mean_nis: fw.mean_nis(),
+        separation,
+        sigma,
+        series: &series,
+    });
+    std::fs::write(&report_path, report)
+        .map_err(|e| fail(format!("cannot write the report: {e}")))?;
+    let [sep_h, sep_v, sep_rp, sep_heading] = separation;
+    let [sig_h, sig_v, sig_roll, sig_pitch, sig_heading] = sigma;
     let out = format!(
-        "{inputs}ppk_epochs: {}\nppk_fix_pct: {:.2}\nupdates_used: {}\nupdates_rejected: {}\nupdates_forced: {}\nmean_nis: {:.2}\nsep_h_rms_m: {:.4}\nsep_v_rms_m: {:.4}\nsep_roll_pitch_rms_deg: {:.4}\nsep_heading_rms_deg: {:.4}\nsigma_h_mean_m: {:.4}\nsigma_v_mean_m: {:.4}\nsigma_roll_mean_deg: {:.4}\nsigma_pitch_mean_deg: {:.4}\nsigma_heading_mean_deg: {:.4}\nsbet_records: {n_sbet}\nsmrmsg_records: {n_smr}\nseconds: {:.1}\n",
+        "{inputs}ppk_epochs: {}\nppk_fix_pct: {:.2}\nupdates_used: {}\nupdates_rejected: {}\nupdates_forced: {}\nmean_nis: {:.2}\nsep_h_rms_m: {sep_h:.4}\nsep_v_rms_m: {sep_v:.4}\nsep_roll_pitch_rms_deg: {sep_rp:.4}\nsep_heading_rms_deg: {sep_heading:.4}\nsigma_h_mean_m: {sig_h:.4}\nsigma_v_mean_m: {sig_v:.4}\nsigma_roll_mean_deg: {sig_roll:.4}\nsigma_pitch_mean_deg: {sig_pitch:.4}\nsigma_heading_mean_deg: {sig_heading:.4}\nsbet_records: {n_sbet}\nsmrmsg_records: {n_smr}\nseconds: {:.1}\n",
         solved.epochs.len(),
         summarize(&solved.epochs).fix_pct,
         fw.stats.used,
         fw.stats.rejected,
         fw.stats.forced,
         fw.mean_nis(),
-        sep.horizontal_m.rms,
-        sep.vertical_m.rms,
-        deg(roll_pitch),
-        deg(sep.att_rad[2].rms),
-        mean(
-            e.iter()
-                .map(|x| x.sigma.pos_ned_m[0].hypot(x.sigma.pos_ned_m[1]))
-        ),
-        mean(e.iter().map(|x| x.sigma.pos_ned_m[2])),
-        deg(mean(e.iter().map(|x| x.sigma.att_rph_rad[0]))),
-        deg(mean(e.iter().map(|x| x.sigma.att_rph_rad[1]))),
-        deg(mean(e.iter().map(|x| x.sigma.att_rph_rad[2]))),
         start.elapsed().as_secs_f64()
     );
     std::io::stdout()

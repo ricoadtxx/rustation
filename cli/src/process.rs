@@ -28,7 +28,7 @@ use rustation_time::{GpsTime, UtcDateTime};
 
 use crate::info::{applied, fail, find_one, load_overrides, open, read_text, usage};
 use crate::report::write_report;
-use crate::{CliError, adjust_file};
+use crate::{CliError, adjust_file, lines_file};
 
 const NS_PER_S: f64 = 1e9;
 const NS_PER_DAY: i64 = 86_400_000_000_000;
@@ -68,6 +68,7 @@ struct Args<'a> {
     scan_angle_rad: Option<f64>,
     from_s: Option<f64>,
     to_s: Option<f64>,
+    lines: Option<&'a Path>,
     trajectory: Option<&'a Path>,
     gcp: Option<&'a Path>,
     strips: bool,
@@ -122,6 +123,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     let (mut color, mut progress) = (false, false);
     let (mut photos, mut camera_calib, mut latency) = (None, None, None);
     let mut ortho = None;
+    let mut lines = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if !a.starts_with('-') {
@@ -173,6 +175,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
             "--trajectory" => trajectory.replace(Path::new(v)).is_some(),
             "--gcp" => gcp.replace(Path::new(v)).is_some(),
             "--apply-adjust" => apply.replace(Path::new(v)).is_some(),
+            "--lines" => lines.replace(Path::new(v)).is_some(),
             "--ortho" => ortho.replace(Path::new(v)).is_some(),
             "--photos" => photos.replace(Path::new(v)).is_some(),
             "--camera-calib" => camera_calib.replace(Path::new(v)).is_some(),
@@ -193,6 +196,9 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     }
     if adjust && apply.is_some() {
         return Err(usage("--adjust and --apply-adjust cannot be combined"));
+    }
+    if lines.is_some() && (from_s.is_some() || to_s.is_some()) {
+        return Err(usage("--lines cannot be combined with --from or --to"));
     }
     if color && ortho.is_some() {
         return Err(usage("--ortho and --color cannot be combined"));
@@ -228,6 +234,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         scan_angle_rad: scan,
         from_s,
         to_s,
+        lines,
         trajectory,
         gcp,
         strips: strips || adjust,
@@ -271,8 +278,18 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     };
     let calibration = if a.calib.is_some() { "user" } else { "flight" };
     let overrides = applied(a.overrides.is_some());
+    let manual = a
+        .lines
+        .map(|p| {
+            lines_file::parse(&read_text(p, "lines")?).map_err(|e| fail(format!("lines file: {e}")))
+        })
+        .transpose()?;
+    let lines_source = if manual.is_some() { "file" } else { "auto" };
     // The corrections hold only on the inputs they were solved with.
-    let inputs = format!("{trajectory} {calibration} {overrides}");
+    let mut inputs = format!("{trajectory} {calibration} {overrides}");
+    if let Some(m) = &manual {
+        inputs.push_str(&format!(" manual-lines {}", m.len()));
+    }
     // Saved corrections are read first: a bad file fails before the long work.
     let saved = a
         .apply_adjust
@@ -299,7 +316,17 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         Some(p) => sbet_trajectory(p, sbg_traj.span().0)?,
         None => sbg_traj,
     };
-    let lines = survey_lines(&traj);
+    let lines = match &manual {
+        Some(m) => {
+            let (start, end) = traj.span();
+            if let Some(&(row, _)) = m.iter().find(|(_, l)| l.t1 < start || l.t0 > end) {
+                let e = lines_file::LinesError::OutsideTrajectory { row };
+                return Err(fail(format!("lines file: {e}")));
+            }
+            m.iter().map(|&(_, l)| l).collect()
+        }
+        None => survey_lines(&traj),
+    };
     // Line ids belong to one trajectory; an id past its lines means the file is for another one.
     if let Some(l) = saved.as_ref().and_then(|s| s.lines.last())
         && usize::from(l.line) > lines.len()
@@ -356,22 +383,27 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         None => photos.map(|p| ColorSource::Photos(Box::new(p))),
     };
 
-    // Window in GPST ns; unset ends are open. f64 -> i64 `as` saturates.
+    // Windows in GPST ns, sorted and disjoint: the manual lines, else one from --from/--to (unset
+    // ends are open). f64 -> i64 `as` saturates.
     let at = |s: f64| t0.as_ns().saturating_add((s * NS_PER_S) as i64);
-    let lo = a.from_s.map_or(i64::MIN, at);
-    let hi = a.to_s.map_or(i64::MAX, at);
+    let windows: Vec<(i64, i64)> = if manual.is_some() {
+        lines.iter().map(|l| (l.t0.as_ns(), l.t1.as_ns())).collect()
+    } else {
+        vec![(a.from_s.map_or(i64::MIN, at), a.to_s.map_or(i64::MAX, at))]
+    };
+    let lo = windows.first().map_or(i64::MIN, |w| w.0);
+    let hi = windows.last().map_or(i64::MAX, |w| w.1);
 
     let scan = Scan {
         a: &a,
         hesai: &hesai,
         leap,
-        lo,
-        hi,
+        windows: &windows,
         lines: &lines,
         utm,
         offset_m,
         wkt: &wkt,
-        // processed window: the trajectory cut by --from/--to
+        // processed window: the trajectory cut by --from/--to or by the manual lines
         span: [lo.max(t0.as_ns()), hi.min(t1.as_ns())],
     };
     let passes = if a.adjust { 2 } else { 1 };
@@ -445,7 +477,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         _ => "none",
     };
     let mut out = format!(
-        "trajectory: {}\ncalibration: {calibration}\noverrides: {overrides}\nadjust: {adjust}\nlines: {}\npackets: {}\npackets_bad_utc: {}\nreturns: {}\noutside_window: {}\nscan_angle_dropped: {}\noutside_trajectory: {}\npoints_written: {}\ncrs: EPSG:{}\nseconds: {:.1}\n",
+        "trajectory: {}\ncalibration: {calibration}\noverrides: {overrides}\nadjust: {adjust}\nlines: {}\nlines_source: {lines_source}\npackets: {}\npackets_bad_utc: {}\nreturns: {}\noutside_window: {}\nscan_angle_dropped: {}\noutside_trajectory: {}\npoints_written: {}\ncrs: EPSG:{}\nseconds: {:.1}\n",
         trajectory,
         lines.len(),
         n.packets,
@@ -517,6 +549,9 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
                     },
                 ),
             ];
+            if manual.is_some() {
+                run.push(("survey lines", lines_source));
+            }
             if a.color {
                 run.push(("camera calibration", camera_calibration));
             }
@@ -644,8 +679,7 @@ struct Scan<'a> {
     a: &'a Args<'a>,
     hesai: &'a Path,
     leap: i64,
-    lo: i64,
-    hi: i64,
+    windows: &'a [(i64, i64)],
     lines: &'a [SurveyLine],
     utm: Utm,
     offset_m: [f64; 3],
@@ -676,7 +710,10 @@ fn scan_pass(
     k: &mut Sinks,
     mut progress: Option<(&mut Progress, i64)>,
 ) -> Result<Counts, CliError> {
-    let (a, lo, hi, leap) = (c.a, c.lo, c.hi, c.leap);
+    let (a, leap) = (c.a, c.leap);
+    let hi = c.windows.last().map_or(i64::MIN, |w| w.1);
+    // the first window that does not end before `t`
+    let next = |t: i64| c.windows.get(c.windows.partition_point(|w| w.1 < t));
     let mut reader = HesaiReader::new(BufReader::with_capacity(1 << 20, open(c.hesai, "hesai")?))
         .map_err(|e| fail(format!("hesai: {e}")))?;
     let angles = reader.angles().clone();
@@ -691,12 +728,14 @@ fn scan_pass(
             n.packets_bad_utc += 1;
             continue;
         };
-        // Returns lie up to a few ms before their packet time: stop only once well past the window.
+        // Returns lie up to a few ms before their packet time: stop only once well past the last window.
         if t_pkt.as_ns() > hi.saturating_add(PACKET_MARGIN_NS) {
             break;
         }
-        // Packets well before the window cannot hold returns in it: skip them unparsed.
-        if t_pkt.as_ns() < lo.saturating_sub(PACKET_MARGIN_NS) {
+        // Packets well outside every window cannot hold returns in one: skip them unparsed.
+        if next(t_pkt.as_ns().saturating_sub(PACKET_MARGIN_NS))
+            .is_none_or(|w| t_pkt.as_ns() < w.0.saturating_sub(PACKET_MARGIN_NS))
+        {
             continue;
         }
         if let Some((progress, pass)) = &mut progress {
@@ -708,7 +747,7 @@ fn scan_pass(
         };
         for r in rets {
             n.returns += 1;
-            if r.time.as_ns() < lo || r.time.as_ns() > hi {
+            if next(r.time.as_ns()).is_none_or(|w| r.time.as_ns() < w.0) {
                 n.outside_window += 1;
                 continue;
             }

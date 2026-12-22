@@ -64,7 +64,9 @@ pub fn parse(text: &str, inputs: &str) -> Result<Adjustment, String> {
         }
     }
     if solved_with.ok_or("no inputs entry")? != inputs {
-        return Err("solved with another trajectory, calibration or overrides choice".into());
+        return Err(
+            "solved with another trajectory, calibration, overrides or survey line choice".into(),
+        );
     }
     if count.ok_or("no lines entry")? != lines.len() {
         return Err("line entries are missing".into());

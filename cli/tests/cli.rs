@@ -737,3 +737,57 @@ fn sbet_usage_errors_exit_2() {
         assert!(!e.contains("3456789"), "{args:?}");
     }
 }
+
+#[test]
+fn convert_usage_progress_and_errors() {
+    let dir = scratch("convert");
+    let (a, b) = (dir.join("a.las"), dir.join("b.laz"));
+    let mut w = rustation_lasio::Writer::create(
+        &a,
+        rustation_lasio::Options {
+            color: false,
+            offset_m: [0.0; 3],
+            wkt: "LOCAL_CS[\"synthetic\"]".into(),
+            creation_date: (2026, 1),
+        },
+    )
+    .expect("create");
+    w.write(&rustation_lasio::Point {
+        x: 1.0,
+        y: 2.0,
+        z: 3.0,
+        gps_time: rustation_time::GpsTime::from_ns(1_400_000_000_000_000_000),
+        intensity: 1,
+        return_number: 1,
+        number_of_returns: 1,
+        scan_angle_rad: 0.0,
+        point_source_id: 1,
+        rgb: None,
+    })
+    .expect("write");
+    w.finish().expect("finish");
+    let (a, b) = (path_arg(&a), path_arg(&b));
+    for args in [
+        &["convert"][..],
+        &["convert", a],
+        &["convert", a, "-o", "x.txt"],
+        &["convert", a, "-o", b, "--nope"],
+    ] {
+        assert_eq!(run(args).status.code(), Some(2), "{args:?}");
+    }
+    let out = run(&["convert", a, "-o", b, "--progress"]);
+    let (so, se) = text(&out);
+    assert!(out.status.success(), "{se}");
+    assert!(so.starts_with("points: 1\nseconds: "), "{so}");
+    assert!(
+        se.starts_with("progress: 0\n") && se.ends_with("progress: 100\n"),
+        "{se}"
+    );
+    assert_eq!(run(&["convert", a, "-o", b]).status.code(), Some(1));
+    assert!(
+        run(&["convert", a, "-o", b, "--overwrite"])
+            .status
+            .success()
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
