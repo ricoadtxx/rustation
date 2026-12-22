@@ -84,6 +84,8 @@ Tafsiran:
 3. sample2: SNR mask menaikkan fix dari 90,0% ke 97,2%. Namun 38 epoch (2,2%) berbeda lebih dari 10 cm antar-varian, hingga 2,7 m vertikal. Artinya setidaknya satu varian punya fix yang salah. Varian mana yang benar harus dinilai terhadap SBET CloudStation (ADR-006).
 4. Prototipe melaporkan fix 4,9% → 100% di jalur survei pada penerbangan hutan dengan base Stonex S850+ RINEX 3.04, sama dengan base sample2. Angka tanpa mask di sini jauh lebih tinggi (90%). Kemungkinan penyebabnya: metrik berbeda (semua epoch vs jalur survei), `gloarmode`, atau posisi base. Ini belum bisa dipastikan.
 
+Pembaruan: `rustation ppk` kini menerima `--base-height orthometric --geoid-n sbg`. N diambil dari median `undulation_m` EKF_NAV di `.sbg` penerbangan (model geoid SBG di rover; base hanya beberapa km, selisih geoid dalam orde cm). Tes data sample2 memakai `koordinat_base.txt` resmi (tinggi orthometric) dengan opsi ini. Ketelitian N dari model SBG belum dibandingkan dengan model geoid resmi.
+
 ## Belum
 
 - Persentase fix per jalur survei (butuh segmentasi, v0.1 langkah 3).

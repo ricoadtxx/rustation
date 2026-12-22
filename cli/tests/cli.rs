@@ -301,6 +301,17 @@ fn ppk_usage_errors_exit_2() {
             "2",
         ]),
         with(&["--base-height", "ellipsoid", "--base-height", "ellipsoid"]),
+        with(&["--geoid-n", "sbg"]),
+        with(&["--base-height", "ellipsoid", "--geoid-n", "sbg"]),
+        with(&["--base-height", "orthometric", "--geoid-n", "SBG"]),
+        with(&[
+            "--base-height",
+            "orthometric",
+            "--geoid-n",
+            "sbg",
+            "--geoid-n",
+            "1",
+        ]),
     ];
     for c in cases {
         let out = run(&c);
@@ -319,6 +330,12 @@ fn ppk_usage_errors_exit_2() {
         ]))
         .status
         .code(),
+        Some(1)
+    );
+    assert_eq!(
+        run(&with(&["--base-height", "orthometric", "--geoid-n", "sbg"]))
+            .status
+            .code(),
         Some(1)
     );
     assert_eq!(

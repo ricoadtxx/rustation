@@ -1,7 +1,7 @@
 //! `rustation ppk` on the sample flights. Needs `RUSTATION_DATA` (skipped without it, failure with
 //! `RUSTATION_REQUIRE_DATA=1`) and RTKLIB (`RUSTATION_RTKLIB`; `RUSTATION_REQUIRE_RTKLIB=1` makes a
-//! missing one a failure). The base position is read from `koordinat_base.txt` (sample1) or the base RINEX header (sample2), passed to the binary,
-//! and never printed. Only counts and percentages are printed.
+//! missing one a failure). The base position is read from the official `koordinat_base.txt` (the height label decides
+//! ellipsoid or orthometric; orthometric uses `--geoid-n sbg`), passed to the binary, and never printed. Only counts and percentages are printed.
 
 use std::fs;
 use std::path::PathBuf;
@@ -41,15 +41,18 @@ fn base_llh(obs: &std::path::Path) -> String {
 }
 
 /// `--base-llh` text from the official `koordinat_base.txt` (3 lines `<label>\t..<value>`: latitude,
-/// longitude, ellipsoid height; the ground marker). Never printed.
-fn official_base_llh(file: &std::path::Path) -> String {
+/// longitude, height; the ground marker) and whether the height is orthometric (by its label).
+/// Never printed.
+fn official_base_llh(file: &std::path::Path) -> (String, bool) {
     let text = fs::read_to_string(file).expect("read koordinat_base");
     let v: Vec<&str> = text
         .lines()
         .map(|l| l.rsplit('\t').next().expect("field").trim())
         .collect();
     assert_eq!(v.len(), 3, "koordinat_base has 3 lines");
-    v.join(",")
+    let label = text.lines().nth(2).expect("height line").to_lowercase();
+    assert!(label.starts_with("tinggi"), "third line is the height");
+    (v.join(","), label.contains("orthometric"))
 }
 
 fn value(stdout: &str, key: &str) -> f64 {
@@ -83,21 +86,24 @@ fn flight(sample: &str, sbg: &str, base_obs: &str, expect_ant_h: Option<f64>, of
     let tmp = scratch(sample);
     let out_pos = tmp.join("sol.pos");
 
-    let res = Command::new(env!("CARGO_BIN_EXE_rustation"))
-        .arg("ppk")
+    let (llh, orthometric) = if official {
+        official_base_llh(
+            &data_file(&format!("{sample}/koordinat_base.txt")).expect("koordinat_base.txt"),
+        )
+    } else {
+        (base_llh(&base), false)
+    };
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustation"));
+    cmd.arg("ppk")
         .arg(dir)
         .arg("-o")
         .arg(&out_pos)
         .arg("--base-llh")
-        .arg(if official {
-            official_base_llh(
-                &data_file(&format!("{sample}/koordinat_base.txt")).expect("koordinat_base.txt"),
-            )
-        } else {
-            base_llh(&base)
-        })
-        .output()
-        .expect("run rustation");
+        .arg(llh);
+    if orthometric {
+        cmd.args(["--base-height", "orthometric", "--geoid-n", "sbg"]);
+    }
+    let res = cmd.output().expect("run rustation");
     assert!(res.status.success(), "ppk exited with {:?}", res.status);
     let so = String::from_utf8(res.stdout).expect("utf-8 output");
 
@@ -114,6 +120,13 @@ fn flight(sample: &str, sbg: &str, base_obs: &str, expect_ant_h: Option<f64>, of
     assert!(out_pos.is_file());
     let rover_epochs = obs_span(&work.join("rover.obs")).expect("rover obs").epochs;
     assert_eq!(value(&so, "epochs") as usize, rover_epochs);
+    if orthometric {
+        assert!(so.contains("base_height_type: orthometric"));
+        assert!(so.contains("geoid_n_source: sbg"));
+        println!("{sample}: geoid_n_m={:.3}", value(&so, "geoid_n_m"));
+    } else {
+        assert!(so.contains("base_height_type: ellipsoid"));
+    }
     // antenna height comes from the base header (default `--base-ant-h header`)
     let ant_h = value(&so, "base_antenna_h_m");
     assert!(so.contains("base_antenna_source: header"));
@@ -143,6 +156,8 @@ fn flight(sample: &str, sbg: &str, base_obs: &str, expect_ant_h: Option<f64>, of
             [
                 "epochs",
                 "base_height_type",
+                "geoid_n_source",
+                "geoid_n_m",
                 "base_antenna_h_m",
                 "base_antenna_source",
                 "fix_pct",
@@ -190,6 +205,6 @@ fn sample2() {
         "YS-20261219-023708.sbg",
         "BM1_3531.26O",
         None,
-        false,
+        true,
     );
 }

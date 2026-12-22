@@ -81,6 +81,24 @@ impl SbgSummary {
     }
 }
 
+/// Median EKF_NAV `undulation_m` (SBG's own geoid model at the rover) over an sbgECom stream;
+/// `None` without EKF_NAV. Needs no clock. Frames of the wrong length are skipped.
+pub fn sbg_undulation_m<R: Read>(r: R) -> Result<Option<f64>, SbgError> {
+    let mut reader = FrameReader::new(r);
+    let mut n = Vec::new();
+    while let Some(frame) = reader.next_frame()? {
+        if let Ok(Message::EkfNav(m)) = decode(&frame) {
+            n.push(m.undulation_m);
+        }
+    }
+    n.sort_by(f64::total_cmp);
+    Ok(match n.len() {
+        0 => None,
+        l if l % 2 == 1 => Some(n[l / 2]),
+        l => Some((n[l / 2 - 1] + n[l / 2]) / 2.0),
+    })
+}
+
 /// Summary of a `.hesai` file. The header angle table is not exposed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HesaiSummary {
@@ -215,6 +233,34 @@ mod tests {
         let s = SbgSummary::scan(&[][..]).unwrap();
         assert_eq!(s.stats.valid_frames, 0);
         assert!(s.clock.is_err() && s.imu_span.is_none());
+    }
+
+    fn nav_frame(undulation: f32) -> Vec<u8> {
+        let mut p = vec![0u8; 52];
+        p.extend(undulation.to_le_bytes());
+        p.extend([0u8; 16]);
+        frame(sbg::MSG_EKF_NAV, 0, &p)
+    }
+
+    #[test]
+    fn undulation_is_the_median() {
+        assert_eq!(sbg_undulation_m(&[][..]).unwrap(), None);
+        assert_eq!(sbg_undulation_m(&imu_frame(1)[..]).unwrap(), None);
+        let mut d = Vec::new();
+        for u in [30.0, 26.0, 28.0] {
+            d.extend(nav_frame(u));
+        }
+        assert!(
+            sbg_undulation_m(&d[..])
+                .unwrap()
+                .is_some_and(|n| (n - 28.0).abs() < 1e-9)
+        );
+        d.extend(nav_frame(40.0));
+        assert!(
+            sbg_undulation_m(&d[..])
+                .unwrap()
+                .is_some_and(|n| (n - 29.0).abs() < 1e-9)
+        );
     }
 
     fn hesai_file() -> Vec<u8> {
