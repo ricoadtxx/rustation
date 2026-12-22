@@ -103,7 +103,7 @@ Dibaca 2026-12-22 atas izin pemilik. Serial dan boresight per beam (nilai kalibr
 | `koordinat_base.txt` | 92 | Koordinat base station |
 | `EmbeddedCameraPhotos/*.jpg` | 6390651935 total | 988 foto udara |
 
-Angka acuan CloudStation: tidak ada (tanpa SBET, GCP, dan laporan strip adjustment; keputusan pemilik 2026-12-22). Posisi base resmi = `APPROX POSITION` header RINEX base.
+Angka acuan CloudStation: tidak ada (tanpa SBET, GCP, dan laporan strip adjustment; keputusan pemilik 2026-12-22). Posisi base resmi: `koordinat_base.txt` (format sama dengan sample1, tetapi baris ketiga `Tinggi (orthometric):` = tinggi orthometrik, m). Tes mengubahnya ke tinggi ellipsoid dengan undulasi geoid median EKF_NAV dari `.sbg` (model geoid internal SBG).
 
 ## GCP
 

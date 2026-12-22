@@ -14,13 +14,15 @@ use nalgebra::{Matrix3, Vector3};
 use rustation_geo::wgs84::ecef_to_geodetic;
 use rustation_geo::{Body, Trajectory, Vec3, survey_lines, trajectory_from_sbg};
 use rustation_gnss::{
-    BasePosition, PosEpoch, PpkConfig, Rtklib, convbin, extract_ubx, read_pos, rnx2rtkp,
+    BasePosition, PosEpoch, PpkConfig, Rtklib, antenna_delta, convbin, extract_ubx, read_pos,
+    rnx2rtkp,
 };
 use rustation_ins::tolerance::{
     IMU_FRAME_DEG, IMU_GAP_NS, MAX_REJECT_FRACTION, MEAN_NIS_RANGE, OUTAGE_P95_M, QUIET_GYRO_RADPS,
     QUIET_WINDOW_S,
 };
 use rustation_ins::{ImuSample, InsConfig, forward, read_imu};
+use rustation_parse::sbg::{FrameReader, Message, decode};
 use rustation_parse::ys::YsHeader;
 use rustation_testdata::{data_file, data_file_with_ext};
 use rustation_time::GpsTime;
@@ -29,36 +31,78 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(600);
 const NS: f64 = 1e9;
 const OUTAGE_S: f64 = 10.0;
 
-/// Rover/base setup from the base RINEX header (never printed).
-fn base_from_header(obs: &std::path::Path) -> (BasePosition, [f64; 3]) {
+/// Median geoid undulation (m) of the EKF_NAV messages of a `.sbg`: the SBG internal geoid model at
+/// the rover, used to turn an orthometric base height into an ellipsoid height (the base is within a
+/// few km, where the geoid changes by centimetres).
+fn sbg_undulation(sbg: &std::path::Path) -> f64 {
+    let mut r = FrameReader::new(BufReader::new(File::open(sbg).expect("open sbg")));
+    let mut n = Vec::new();
+    while let Some(frame) = r.next_frame().expect("sbg frame") {
+        if let Ok(Message::EkfNav(m)) = decode(&frame) {
+            n.push(m.undulation_m);
+        }
+    }
+    pct(&mut n, 0.5)
+}
+
+/// Base marker position (never printed): the official `koordinat_base.txt` when the flight has one
+/// (3 lines `<label>\t..<value>`: latitude and longitude in degrees, then `Tinggi (geodetic):` =
+/// ellipsoid height or `Tinggi (orthometric):` = orthometric height, metres; an orthometric height
+/// gets the `.sbg` geoid undulation), else the base RINEX header `APPROX POSITION XYZ`. The antenna
+/// height comes from the header through `gnss::antenna_delta`.
+fn base_setup(
+    sample: &str,
+    obs: &std::path::Path,
+    sbg: &std::path::Path,
+) -> (BasePosition, [f64; 3]) {
+    let enu = antenna_delta(obs)
+        .expect("read base header")
+        .expect("antenna delta in header");
+    if let Some(file) = data_file(&format!("{sample}/koordinat_base.txt")) {
+        let text = fs::read_to_string(file).expect("read koordinat_base");
+        let v: Vec<f64> = text
+            .lines()
+            .filter_map(|l| l.split('\t').next_back()?.trim().parse().ok())
+            .collect();
+        assert_eq!(v.len(), 3, "koordinat_base has 3 values");
+        let orthometric = text.contains("orthometric");
+        let n = if orthometric {
+            sbg_undulation(sbg)
+        } else {
+            0.0
+        };
+        println!(
+            "{sample}: base_height={}",
+            if orthometric {
+                "orthometric+sbg_undulation"
+            } else {
+                "ellipsoid"
+            }
+        );
+        let base = BasePosition::Llh {
+            lat_rad: v[0].to_radians(),
+            lon_rad: v[1].to_radians(),
+            h_ellipsoid_m: v[2] + n,
+        };
+        return (base, enu);
+    }
     let text = fs::read_to_string(obs).expect("read base obs");
-    let head: Vec<&str> = text
+    let line = text
         .lines()
         .take_while(|l| !l.contains("END OF HEADER"))
+        .find(|l| l.contains("APPROX POSITION XYZ"))
+        .expect("APPROX POSITION XYZ");
+    let p: Vec<f64> = line[..60]
+        .split_whitespace()
+        .map(|s| s.parse().expect("number"))
         .collect();
-    let nums = |key: &str, n: usize| -> Vec<f64> {
-        let line = head.iter().find(|l| l.contains(key)).expect("header line");
-        line[..n]
-            .split_whitespace()
-            .map(|s| s.parse().expect("number"))
-            .collect()
-    };
-    let p = nums("APPROX POSITION XYZ", 60);
     let g = ecef_to_geodetic(&Vec3::new(p[0], p[1], p[2]));
-    let line = head
-        .iter()
-        .find(|l| l.contains("ANTENNA: DELTA H/E/N"))
-        .expect("antenna delta");
-    let f = |a: usize, b: usize| -> f64 { line[a..b].trim().parse().expect("number") };
-    let (h, e, n) = (f(0, 14), f(14, 28), f(28, 42));
-    (
-        BasePosition::Llh {
-            lat_rad: g.lat_rad,
-            lon_rad: g.lon_rad,
-            h_ellipsoid_m: g.h_m,
-        },
-        [e, n, h],
-    )
+    let base = BasePosition::Llh {
+        lat_rad: g.lat_rad,
+        lon_rad: g.lon_rad,
+        h_ellipsoid_m: g.h_m,
+    };
+    (base, enu)
 }
 
 fn pct(v: &mut [f64], q: f64) -> f64 {
@@ -144,7 +188,7 @@ fn flight(sample: &str, sbg: &str, base_obs: &str) {
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp).expect("scratch dir");
 
-    // PPK, same chain as `rustation ppk`, plus the base antenna height from the RINEX header
+    // PPK, same chain as `rustation ppk`: official base marker plus the header antenna height
     let ubx = tmp.join("rover.ubx");
     extract_ubx(
         BufReader::new(File::open(&sbg).expect("open sbg")),
@@ -152,7 +196,7 @@ fn flight(sample: &str, sbg: &str, base_obs: &str) {
     )
     .expect("extract ubx");
     let rinex = convbin(&rtklib, &ubx, &tmp, TOOL_TIMEOUT).expect("convbin");
-    let (base_pos, enu) = base_from_header(&base);
+    let (base_pos, enu) = base_setup(sample, &base, &sbg);
     let cfg_ppk = PpkConfig {
         base: base_pos,
         base_antenna_enu_m: enu,
