@@ -12,7 +12,7 @@ Langkah 2.2: tipe frame dan konvensi. Langkah 2.3: trajektori EKF real-time dan 
   - `Rot::<Body, Ned>::from_rpy(roll, pitch, yaw)` = `Rz(yaw)·Ry(pitch)·Rx(roll)`, radian.
   - `Rot::<Sensor, Body>::mounting([roll, pitch, heading], AxisMap)` = `R_boresight · R_nominal`.
   - `Rot::<Ned, Ecef>::at(lat, lon)` (`R_ne`).
-- `AxisMap`: `ALL` (24 pemetaan sumbu, det +1, urutan tetap), `from_matrix([[i8; 3]; 3]) -> Result<_, GeoError>`, `to_rot()`.
+- `AxisMap`: `ALL` (24 pemetaan sumbu, det +1, urutan tetap), `from_matrix([[i8; 3]; 3]) -> Result<_, GeoError>`, `to_rot()` (`Sensor` ke `Body`), `to_rot_from::<F>()` (permutasi yang sama untuk frame sensor lain, mis. kamera).
 - `GeoError`: `NotSignedPermutation`, `Mirror`, `BadUtmZone(u8)`.
 - `wgs84`: `A`, `F`, `B`, `E2`; `Geodetic { lat_rad, lon_rad, h_m }` dengan `to_ecef()`; `ecef_to_geodetic(&Vec3<Ecef>) -> Geodetic`; `ellipsoid_height(alt_msl_m, undulation_m)`.
 - `sensor::hesai_point(range_m, azimuth_rad, elevation_rad) -> Vec3<Sensor>`.

@@ -108,6 +108,76 @@ pub fn sbg_undulation_m<R: Read>(r: R) -> Result<Option<f64>, SbgError> {
     })
 }
 
+/// GPST of every EVENT_C event of an sbgECom stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SbgEvents {
+    /// One entry per event, in file order.
+    pub times: Vec<GpsTime>,
+    /// EVENT_C messages with the overflow bit: events were lost there, so `times` is incomplete.
+    pub overflows: u64,
+}
+
+/// Failure of [`sbg_event_times`].
+#[derive(Debug)]
+pub enum SbgEventError {
+    /// Reading the stream failed.
+    Io(SbgError),
+    /// The device clock could not be fitted to GPST.
+    Clock(TimeError),
+}
+
+impl std::fmt::Display for SbgEventError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "cannot read the sbg stream: {e}"),
+            Self::Clock(e) => write!(f, "cannot fit the device clock: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for SbgEventError {}
+
+/// Overflow bit of `EventC::status`.
+const EVENT_OVERFLOW: u16 = 1;
+
+/// Read `r` to the end and map every EVENT_C event to GPST. The device clock is unwrapped over the
+/// same messages as [`SbgSummary::scan`].
+pub fn sbg_event_times<R: Read>(r: R) -> Result<SbgEvents, SbgEventError> {
+    let mut reader = FrameReader::new(r);
+    let mut clock = DeviceClock::new();
+    let (mut ties, mut us, mut overflows) = (Vec::new(), Vec::new(), 0u64);
+    while let Some(frame) = reader.next_frame().map_err(SbgEventError::Io)? {
+        match decode(&frame) {
+            Ok(Message::UtcTime(m)) => {
+                let t = clock.unwrap(m.time);
+                if m.is_time_reference() {
+                    ties.push(m.tie_point(t));
+                }
+            }
+            Ok(Message::ImuShort(m)) => {
+                clock.unwrap(m.time);
+            }
+            Ok(Message::EkfNav(m)) => {
+                clock.unwrap(m.time);
+            }
+            Ok(Message::EkfEuler(m)) => {
+                clock.unwrap(m.time);
+            }
+            Ok(Message::EventC(m)) => {
+                let t = clock.unwrap(m.time);
+                overflows += u64::from(m.status & EVENT_OVERFLOW != 0);
+                us.extend(m.event_offsets_us().map(|o| t + u64::from(o)));
+            }
+            Ok(_) | Err(_) => {}
+        }
+    }
+    let model = ClockModel::fit(&ties).map_err(SbgEventError::Clock)?;
+    Ok(SbgEvents {
+        times: us.into_iter().map(|t| model.gps(t)).collect(),
+        overflows,
+    })
+}
+
 /// Summary of a `.hesai` file. The header angle table is not exposed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HesaiSummary {
@@ -242,6 +312,20 @@ mod tests {
         let s = SbgSummary::scan(&[][..]).unwrap();
         assert_eq!(s.stats.valid_frames, 0);
         assert!(s.clock.is_err() && s.imu_span.is_none());
+    }
+
+    #[test]
+    fn event_times_are_gpst_with_offsets_and_overflows() {
+        let mut d = stream();
+        d.extend(event_frame(5_000_000, 0b0001)); // overflow, no extra offsets
+        let e = sbg_event_times(&d[..]).unwrap();
+        assert_eq!(e.overflows, 1);
+        assert_eq!(e.times.len(), 4); // 3 from the stream's message, 1 from this one
+        assert_eq!(e.times[3].as_ns() - e.times[0].as_ns(), 900_000_000);
+        assert!(matches!(
+            sbg_event_times(&imu_frame(1)[..]),
+            Err(SbgEventError::Clock(TimeError::NoTiePoints))
+        ));
     }
 
     fn nav_frame(undulation: f32, mode: u32) -> Vec<u8> {
