@@ -131,7 +131,7 @@ Figures under **Result**:
 | Figure | Meaning |
 |---|---|
 | `points_written`, `crs` | number of points and EPSG code |
-| `rover_l1_obs_masked_pct` | share of the rover satellite observations dropped by the SNR mask |
+| `rover_l1_obs_masked_pct` | share of the rover L1 observations with an SNR below the mask, including low satellites that are not used anyway |
 | `ppk_fix_pct` | share of GNSS epochs with a fixed solution; a low value means a weak trajectory |
 | `sep_h_rms_m`, `sep_v_rms_m` | difference between the forward and the smoothed solution; smaller is better |
 | `sigma_h_mean_m`, `sigma_v_mean_m` | the filter's own estimate of position uncertainty, not a measured accuracy |

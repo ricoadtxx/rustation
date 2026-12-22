@@ -148,6 +148,8 @@ pub fn l1_snr_below(path: &Path, mask_dbhz: f64) -> Result<SnrCount, GnssError> 
     // (system, types seen, index of its S1x)
     let mut systems: Vec<(u8, usize, Option<usize>)> = Vec::new();
     let mut n = SnrCount::default();
+    // epoch flag 2-6: event, header or cycle slip records follow, not observations
+    let mut event = false;
     loop {
         line.clear();
         if r.read_until(b'\n', &mut line).map_err(io_err(path))? == 0 {
@@ -172,7 +174,10 @@ pub fn l1_snr_below(path: &Path, mask_dbhz: f64) -> Result<SnrCount, GnssError> 
             }
             continue;
         }
-        let Some(&s) = line.first().filter(|s| b"GRE".contains(s)) else {
+        if line.first() == Some(&b'>') {
+            event = matches!(line.get(31), Some(b'2'..=b'6'));
+        }
+        let Some(&s) = line.first().filter(|s| !event && b"GRE".contains(s)) else {
             continue;
         };
         let snr = systems
@@ -310,6 +315,8 @@ mod tests {
             "G04  20000000.000\n".to_owned(),
             sat("E05", 1, "20.000"),
             sat("C06", 1, "20.000"),
+            "> 2026 12 19 02 37 27.3930000  6  1\n".to_owned(),
+            sat("G01", 13, "20.000"),
         ]
         .concat();
         let p = write("snrmask", &(head + &body));

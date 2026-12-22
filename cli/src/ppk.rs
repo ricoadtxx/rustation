@@ -132,7 +132,8 @@ fn parse_snr(s: &str) -> Result<Option<f64>, CliError> {
     if s == "off" {
         return Ok(None);
     }
-    let v = parse_f64(s, "--snr-mask")?;
+    // one decimal, as in the RTKLIB configuration
+    let v = (parse_f64(s, "--snr-mask")? * 10.0).round() / 10.0;
     if v <= 0.0 || v >= SNR_MAX_DBHZ {
         return Err(usage("--snr-mask must be above 0 and below 100, or off"));
     }
@@ -384,6 +385,9 @@ pub(crate) fn solve(a: &Args<'_>, copy_to: Option<&Path>) -> Result<Solved, CliE
         TOOL_TIMEOUT,
     )
     .map_err(|e| fail(e.to_string()))?;
+    if let Some(out) = copy_to {
+        fs::copy(&solution, out).map_err(|e| fail(format!("cannot write the output file: {e}")))?;
+    }
     let height_type = if geoid_n.is_some() {
         "orthometric"
     } else {
@@ -411,9 +415,6 @@ pub(crate) fn solve(a: &Args<'_>, copy_to: Option<&Path>) -> Result<Solved, CliE
         "base_height_type: {height_type}\n{geoid_line}base_antenna_h_m: {:.3}\nbase_antenna_source: {ant_source}\n{mask}",
         ant_enu[2]
     );
-    if let Some(out) = copy_to {
-        fs::copy(&solution, out).map_err(|e| fail(format!("cannot write the output file: {e}")))?;
-    }
     let epochs =
         read_pos(BufReader::new(open(&solution, "pos")?)).map_err(|e| fail(e.to_string()))?;
     Ok(Solved {
