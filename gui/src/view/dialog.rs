@@ -1,4 +1,5 @@
-//! The dialogs: trajectory wizard, strip adjustment and settings, with a page list on the left.
+//! The dialogs: trajectory wizard, strip adjustment, colouring and settings, with a page list on
+//! the left.
 
 use crate::App;
 use crate::view::{Form, calibration, field, processing, trajectory};
@@ -12,6 +13,7 @@ use rustation_gui::text::{self, Lang, Text};
 pub enum Kind {
     Trajectory,
     Strips,
+    Colour,
     Settings,
 }
 
@@ -21,6 +23,7 @@ enum Page {
     Base,
     Summary,
     Adjust,
+    Colour,
     General,
     Calibration,
     Lidar,
@@ -34,6 +37,7 @@ impl Page {
             Self::Base => Text::PageBase,
             Self::Summary => Text::PageSummary,
             Self::Adjust => Text::Strips,
+            Self::Colour => Text::PageColour,
             Self::General => Text::PageGeneral,
             Self::Calibration => Text::Calibration,
             Self::Lidar => Text::PageLidar,
@@ -46,6 +50,7 @@ impl Page {
         match self {
             Self::Payload | Self::Base | Self::Summary => Some(Group::Trajectory),
             Self::Calibration | Self::Lidar | Self::Camera => Some(Group::Calibration),
+            Self::Colour => Some(Group::Color),
             Self::Adjust | Self::General => None,
         }
     }
@@ -57,6 +62,7 @@ impl Kind {
         match self {
             Self::Trajectory => &[Page::Payload, Page::Base, Page::Summary],
             Self::Strips => &[Page::Adjust],
+            Self::Colour => &[Page::Colour],
             Self::Settings if project => {
                 &[Page::General, Page::Calibration, Page::Lidar, Page::Camera]
             }
@@ -68,6 +74,7 @@ impl Kind {
         match self {
             Self::Trajectory => Text::Trajectory,
             Self::Strips => Text::Strips,
+            Self::Colour => Text::Colour,
             Self::Settings => Text::Settings,
         }
     }
@@ -75,7 +82,7 @@ impl Kind {
     fn size(self) -> egui::Vec2 {
         match self {
             Self::Trajectory => style::WIZARD_SIZE,
-            Self::Strips | Self::Settings => style::SETTINGS_SIZE,
+            Self::Strips | Self::Colour | Self::Settings => style::SETTINGS_SIZE,
         }
     }
 }
@@ -218,12 +225,11 @@ impl App {
         let mut save = false;
         let values = match (group, scope.and_then(|i| project.flights.get_mut(i))) {
             (Some(group), Some(flight)) => {
-                let (own, label) = if group == Group::Trajectory {
-                    let label = text::own_trajectory(lang, &flight.name);
-                    (&mut flight.trajectory, label)
-                } else {
-                    let label = text::own_calibration(lang, &flight.name);
-                    (&mut flight.calib, label)
+                let name = &flight.name;
+                let (own, label) = match group {
+                    Group::Trajectory => (&mut flight.trajectory, text::own_trajectory(lang, name)),
+                    Group::Color => (&mut flight.color, text::own_colour(lang, name)),
+                    _ => (&mut flight.calib, text::own_calibration(lang, name)),
                 };
                 let mut on = own.as_ref().is_some_and(|o| o.on);
                 if ui.checkbox(&mut on, label).changed() {
@@ -257,6 +263,7 @@ impl App {
                 Page::Lidar => calibration::lidar(ui, &mut form),
                 Page::Camera => calibration::camera(ui, &mut form),
                 Page::Adjust => processing::adjustment(ui, &mut form),
+                Page::Colour => processing::colour(ui, &mut form),
                 Page::General => {}
             });
             save |= form.save;

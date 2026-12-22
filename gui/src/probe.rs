@@ -5,7 +5,7 @@ use crate::job::Wake;
 use crate::options::{self, Field, Problem, Values};
 use crate::project::{Project, leftovers, summary};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
 /// What is wrong, if anything, with each path that was looked at.
@@ -20,7 +20,7 @@ pub struct Found {
 /// Looks at every path of the project's and the flights' settings, and at the output folder.
 pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
     let own = project.flights.iter().flat_map(|f| {
-        [&f.trajectory, &f.calib]
+        [&f.trajectory, &f.calib, &f.color]
             .into_iter()
             .flatten()
             .map(|o| &o.values)
@@ -28,10 +28,16 @@ pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
     let effective: Vec<Values> = (0..project.flights.len())
         .map(|i| project.effective(i))
         .collect();
+    let defaults = project
+        .flights
+        .iter()
+        .zip(&effective)
+        .flat_map(|(f, v)| options::default_paths(v, &f.folder));
     let paths: Vec<(Field, String)> = std::iter::once(&project.options)
         .chain(own)
         .chain(&effective)
         .flat_map(|v| options::paths(v).map(|(f, s)| (f, s.to_owned())))
+        .chain(defaults)
         .collect();
     let output = project.output.clone();
     let (send, receive) = channel();
@@ -78,6 +84,41 @@ pub fn problems(v: &Values, files: &Files) -> Option<Vec<(Field, Problem)>> {
         .map(|found| found.into_iter().flatten().collect())
 }
 
+/// [`problems`], and those of the flight's own folders that stand in for empty fields.
+pub fn flight_problems(v: &Values, flight: &Path, files: &Files) -> Option<Vec<(Field, Problem)>> {
+    let mut all = problems(v, files)?;
+    for (field, path) in options::default_paths(v, flight) {
+        if files.get(&(field, path))?.is_some() {
+            let why = if field == Field::PhotoFolder {
+                Problem::NoPhotos
+            } else {
+                Problem::NoCameraCalib
+            };
+            all.push((field, why));
+        }
+    }
+    Some(all)
+}
+
+/// Whether the typed photo folder of flight `i` is also another flight's: photos belong to one
+/// flight. Compares the typed paths only, without the file system.
+pub fn shared_photos(project: &Project, i: usize) -> bool {
+    let folder = |i| {
+        let v = project.effective(i);
+        let typed = options::get(&v, Field::PhotoFolder);
+        let typed = if cfg!(windows) {
+            typed.to_lowercase()
+        } else {
+            typed.to_owned()
+        };
+        // canonical values hold the field only when photos are the source
+        (!typed.is_empty()).then(|| PathBuf::from(typed))
+    };
+    folder(i).is_some_and(|mine| {
+        (0..project.flights.len()).any(|o| o != i && folder(o).as_ref() == Some(&mine))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +147,73 @@ mod tests {
             p.flights[0].report = vec![format!("output: {bad}")];
             assert_eq!(p.result_file(0), None, "{bad}");
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_flight_without_photos_or_camera_calibration_is_named() {
+        let root = temp("probe-colour");
+        let mut p = Project::create(&root, "p").unwrap();
+        let flight = root.join("flight é");
+        std::fs::create_dir_all(&flight).unwrap();
+        p.add_flight(&flight).unwrap();
+        p.options.insert(Field::ColorSource, "photos".into());
+        let v = p.effective(0);
+        let look = |p: &Project| {
+            spawn(p, Arc::new(|| {}))
+                .recv_timeout(Duration::from_secs(30))
+                .unwrap()
+                .files
+        };
+        assert_eq!(flight_problems(&v, &flight, &Files::new()), None);
+        assert_eq!(
+            flight_problems(&v, &flight, &look(&p)),
+            Some(vec![
+                (Field::PhotoFolder, Problem::NoPhotos),
+                (Field::CameraFolder, Problem::NoCameraCalib)
+            ])
+        );
+        std::fs::create_dir_all(flight.join("EmbeddedCameraPhotos")).unwrap();
+        // the folder alone holds no photos
+        assert_eq!(
+            flight_problems(&v, &flight, &look(&p)).map(|p| p.len()),
+            Some(2)
+        );
+        std::fs::write(flight.join("EmbeddedCameraPhotos").join("a.jpg"), "").unwrap();
+        let calib = flight.join("calibration").join("Camera");
+        std::fs::create_dir_all(&calib).unwrap();
+        std::fs::write(calib.join("a.camera"), "").unwrap();
+        assert_eq!(flight_problems(&v, &flight, &look(&p)), Some(vec![]));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn one_photo_folder_for_two_flights_is_refused() {
+        let root = temp("shared-photos");
+        let mut p = Project::create(&root, "p").unwrap();
+        for name in ["a", "b"] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            p.add_flight(&root.join(name)).unwrap();
+        }
+        // default folders are each flight's own
+        p.options.insert(Field::ColorSource, "photos".into());
+        assert!(!shared_photos(&p, 0));
+        p.options.insert(Field::PhotoFolder, "C:/foto".into());
+        assert!(shared_photos(&p, 0) && shared_photos(&p, 1));
+        let own = |list: &[(Field, &str)]| {
+            Some(crate::project::Own {
+                on: true,
+                values: list.iter().map(|&(f, s)| (f, s.to_owned())).collect(),
+            })
+        };
+        let photos = (Field::ColorSource, "photos");
+        p.flights[1].color = own(&[photos, (Field::PhotoFolder, " \"C:/foto/\" ")]);
+        assert!(shared_photos(&p, 0));
+        p.flights[1].color = own(&[photos, (Field::PhotoFolder, "C:/lain")]);
+        assert!(!shared_photos(&p, 0) && !shared_photos(&p, 1));
+        // the other flight does not use photos
+        p.flights[1].color = own(&[(Field::PhotoFolder, "C:/foto")]);
+        assert!(!shared_photos(&p, 0) && !shared_photos(&p, 1));
         std::fs::remove_dir_all(root).unwrap();
     }
 
