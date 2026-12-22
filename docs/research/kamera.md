@@ -16,7 +16,7 @@ Kedua penerbangan mendukung konvensi yang sama:
 | Distorsi | diterapkan; `t1` pada suku `r² + 2x²`, `t2` pada `r² + 2y²` | |
 | Latensi foto | 0,23 sampai 0,26 s | `DEFAULT_PHOTO_LATENCY_S` = 0,25 |
 
-Ini berbeda dari temuan prototipe (latensi 0,42 s, sudut kecil tidak diterapkan). Dengan sudut kecil diabaikan, data ini juga memuncak di 0,38 sampai 0,41 s, tetapi skornya lebih rendah. Lihat "Degenerasi" di bawah.
+Ini berbeda dari temuan prototipe (latensi 0,42 s, sudut kecil tidak diterapkan). Dengan sudut kecil diabaikan, data ini memuncak pada latensi lain yang mendekati nilai prototipe, tetapi skornya lebih rendah. Lihat "Degenerasi" di bawah.
 
 ## Metode
 
@@ -27,28 +27,30 @@ Ini berbeda dari temuan prototipe (latensi 0,42 s, sudut kecil tidak diterapkan)
 - **A0**: korelasi peringkat tanpa pengurangan rerata. Tidak membawa informasi waktu (datar pada semua latensi), jadi tidak dipakai.
 - Dua foto berurutan pada satu jalur bergeser bersama bila latensi salah, sehingga tidak dapat mengukur latensi. Karena itu B memakai jalur berlawanan.
 - Tahap 1 (kasar: citra diperkecil 16x, blok 12 m, latensi −0,6 sampai 1,4 s langkah 0,05): semua 24 peta sumbu yang sumbu optiknya ke bawah, 4 cara memakai boresight, 2 tafsir `px`/`py` (32 hipotesis).
-- Tahap 2 (halus: citra 4x, blok 3 m, langkah 0,01 s): pemenang tahap 1 dengan beberapa tafsir sudut kecil.
+- Tahap 2 (halus: citra 4x, blok 3 m, langkah 0,01 s, jendela 0 sampai 0,8 s yang sama untuk semua): pemenang tahap 1 dengan beberapa tafsir sudut kecil.
 - Fit bebas: 3 sudut di frame body dan latensi (penurunan koordinat pada A + B), lalu dibandingkan dengan tiap tafsir `.camera`.
 
-## Tahap 1: hipotesis teratas (skor A, B pada latensi terbaik)
+Latensi puncak hipotesis yang kalah sengaja tidak ditulis: selisihnya terhadap pemenang bisa dipakai menghitung sudut kalibrasi.
+
+## Tahap 1: hipotesis teratas (skor A / B pada latensi terbaik tiap hipotesis)
 
 | Peta, `px`/`py`, boresight | sample1 | sample2 |
 |---|---|---|
-| 8, absolut, kecil dibalik | 0,066 / 0,752 @ 0,25 | 0,041 / 0,587 @ 0,25 |
-| 8, absolut, diabaikan | 0,063 / 0,596 @ 0,40 | 0,036 / 0,470 @ 0,40 |
-| 8, absolut, kecil apa adanya | 0,030 / 0,371 @ 0,60 | 0,029 / 0,287 @ 0,55 |
+| 8, absolut, kecil dibalik | 0,066 / 0,752 | 0,041 / 0,587 |
+| 8, absolut, diabaikan | 0,063 / 0,596 | 0,036 / 0,470 |
+| 8, absolut, kecil apa adanya | 0,030 / 0,371 | 0,029 / 0,287 |
 | terbaik di luar peta 8 absolut | B ≤ 0,09 | B ≤ 0,11 |
 
-## Tahap 2: tafsir sudut kecil (puncak, latensi s)
+## Tahap 2: tafsir sudut kecil (skor puncak)
 
 | Tafsir | A sample1 | B sample1 | A sample2 | B sample2 |
 |---|---|---|---|---|
-| diabaikan | 0,032 @ 0,40 | 0,205 @ 0,41 | 0,016 @ 0,39 | 0,185 @ 0,38 |
-| body, tanda apa adanya | 0,011 @ 0,36 | 0,039 @ 0,41 | 0,008 @ 0,31 | 0,064 @ 0,41 |
-| **body, tanda dibalik** | **0,053 @ 0,23** | **0,377 @ 0,23** | **0,034 @ 0,25** | **0,264 @ 0,25** |
-| frame kamera, apa adanya | 0,002 @ 0,14 | 0,069 @ 0,39 | 0,006 @ 0,07 | 0,013 @ 0,12 |
-| frame kamera, dibalik | 0,003 @ 0,23 | 0,010 @ 0,44 | 0,008 @ 0,20 | 0,001 @ 0,42 |
-| sudut penuh di peta 8 | 0,004 @ 0,29 | 0,014 @ 0,39 | 0,004 @ 0,15 | 0,007 @ 0,28 |
+| diabaikan | 0,032 | 0,205 | 0,016 | 0,185 |
+| body, tanda apa adanya | 0,011 | 0,098 | 0,008 | 0,078 |
+| **body, tanda dibalik** | **0,053** | **0,377** | **0,034** | **0,264** |
+| frame kamera, apa adanya | 0,005 | 0,069 | 0,009 | 0,044 |
+| frame kamera, dibalik | 0,005 | 0,024 | 0,008 | 0,011 |
+| sudut penuh di peta 8 | 0,004 | 0,014 | 0,004 | 0,012 |
 
 ## Kurva latensi (body, tanda dibalik)
 
@@ -69,11 +71,11 @@ Sebaran per foto (A) dan per pasang (B):
 
 | | sample1 | sample2 |
 |---|---|---|
-| A, median / MAD (s) | 0,23 / 0,01 | 0,26 / 0,01 |
+| A, median / MAD (s) | 0,24 / 0,01 | 0,26 / 0,02 |
 | B, median / MAD (s) | 0,23 / 0,00 | 0,25 / 0,01 |
-| A, separuh foto lebih lambat / lebih cepat | 0,23 (16,1 m/s) / 0,24 (20,2 m/s) | 0,26 (17,5 m/s) / 0,26 (18,7 m/s) |
+| A, separuh foto lebih lambat / lebih cepat | 0,23 (16,1 m/s) / 0,25 (20,2 m/s) | 0,26 (17,5 m/s) / 0,26 (18,7 m/s) |
 
-Satu pasang di `sample1` dan dua foto di `sample2` tidak memberi puncak A (korelasi sekitar 0,01 atau kurang, latensi 0,07 sampai 0,17 s).
+Beberapa foto tidak memberi puncak A yang jelas (korelasi sekitar 0,01 atau kurang); median dan MAD meredam pengaruhnya.
 
 ## Fit bebas
 
@@ -90,11 +92,11 @@ Sudut `.camera` yang ditransposkan (sebagai rotasi body ke kamera, digabung satu
 
 ## Degenerasi pitch dan latensi
 
-Pada kecepatan tanah tetap, galat pitch kamera menggeser titik sepanjang arah terbang seperti galat latensi (1° kira-kira 0,09 s pada ketinggian dan kecepatan ini; perkiraan, bukan ukuran). Kecepatan kedua arah berbeda (15 sampai 22 m/s pada `sample1`, 17 sampai 19 m/s pada `sample2`), sehingga keduanya terpisah sebagian.
+Pada kecepatan tanah tetap, galat pitch kamera menggeser titik sepanjang arah terbang seperti galat latensi. Kecepatan kedua arah berbeda (15 sampai 22 m/s pada `sample1`, 17 sampai 19 m/s pada `sample2`), sehingga keduanya terpisah sebagian.
 
-Akibatnya ada optimum lokal kedua: fit yang dimulai dari "diabaikan" berhenti di 0,385 s (`sample1`) dan 0,340 s (`sample2`). Skornya lebih rendah: B 0,31 lawan 0,62 (`sample1`), dan A + B 0,31 lawan 0,37 (`sample2`; marginnya lebih kecil di sini).
+Akibatnya ada optimum lokal kedua: fit yang dimulai dari "diabaikan" berhenti di latensi lain. Skornya lebih rendah: B 0,31 lawan 0,62 (`sample1`), dan A + B 0,31 lawan 0,37 (`sample2`; marginnya lebih kecil di sini).
 
-Yang mendukung optimum 0,25 s: skor lebih tinggi pada kedua penerbangan, sudut hasil fit cocok dengan sudut `.camera` yang berdiri sendiri (termasuk roll dan yaw), dan dekat dengan `time-offset` `.camera` bila satuannya µs (nilainya tidak ditulis di sini; satuannya belum terkonfirmasi).
+Yang mendukung optimum 0,25 s: skor lebih tinggi pada kedua penerbangan, sudut hasil fit cocok dengan sudut `.camera` yang berdiri sendiri (termasuk roll dan yaw). Arti dan satuan `time-offset` di `.camera` belum terkonfirmasi.
 
 ## Ketelitian
 

@@ -589,8 +589,7 @@ fn main() -> Res<()> {
             sc.a, sc.b
         );
     }
-    let &(axis, principal, win_bore, (lat_coarse, _)) =
-        table.first().ok_or("no candidate looks down")?;
+    let &(axis, principal, win_bore, _) = table.first().ok_or("no candidate looks down")?;
     println!("  hypotheses tried: {}", table.len());
 
     // stage 2: fine latency for the winning axis and principal point, boresight variants
@@ -624,7 +623,8 @@ fn main() -> Res<()> {
     if (full.r_bc * Vec3::new(0.0, 0.0, 1.0)).z() > 0.7 {
         variants.push(("full angles on this axis", full));
     }
-    let fine = range(lat_coarse - 0.2, lat_coarse + 0.2, 0.01);
+    // one window for every variant, wide enough for the coarse peak of each of them
+    let fine = range(0.0, 0.8, 0.01);
     println!(
         "\nstage 2: axis {axis}, principal {principal:?} (stage 1 boresight {win_bore:?}); variant | A peak@lat (90% width) | B peak@lat (90% width)"
     );

@@ -5,6 +5,6 @@
 - Hasil: dua penerbangan setuju. Latensi 0,23 sampai 0,26 s, default 0,25. Axis map `ALL[8]`. Sudut kecil dipakai, tanda dibalik. `px`/`py` absolut.
 - Keputusan: beda dari prototipe (0,42 s, sudut diabaikan); skor optimum itu lebih rendah di kedua penerbangan.
 - Ragu: pitch dan latensi hampir degenerate; tanda terbalik terukur, belum dijelaskan; satu unit kamera saja.
-- Sensor: jarak fit ke "diabaikan" dan nilai `time-offset` dihapus dari dokumen (mendekati nilai kalibrasi).
+- Sensor: angka yang bisa dipakai menghitung nilai kalibrasi dihapus dari dokumen riset. Versi lama masih ada di riwayat git.
 - Coding: Sonnet. Review silang: Opus low (kuota Gemini habis).
-- Berikut: 6b, `process` mewarnai titik (setelah 5d merge). Urutkan foto secara numerik, bukan leksikal.
+- Berikut: 6b, `process` mewarnai titik (setelah 5d merge). Urutkan foto secara numerik (di kedua penerbangan sama dengan urutan leksikal).
