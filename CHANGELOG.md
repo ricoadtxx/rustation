@@ -12,7 +12,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 - The scanner model is the YellowScan Qube 640 (was written Qube 240). `geo::QUBE240_AXIS_MAP` is renamed `QUBE640_AXIS_MAP`; its value, measured from flight data, is unchanged.
 
 ### Added
-- Desktop application: the trajectory wizard has four pages with Back and Next, can use a finished SBET file (checked to cover at least half of the flight), shows which base observation file will be used and what its header says, stops on a latitude or longitude sign that contradicts the header, warns about distance and baseline, accepts a pasted "latitude, longitude, height", stores the datum of the base position as information, and opens the trajectory report.
+- Desktop application: the trajectory wizard has four pages with Back and Next, can use a finished SBET file (checked against the time of the flight), shows which base observation file will be used and what its header says, stops on a latitude or longitude sign that contradicts the header, warns about distance and baseline, accepts a pasted "latitude, longitude, height", stores the datum of the base position as information, and opens the trajectory report.
 - Desktop application: "Export LAS/LAZ" writes the results of finished flights as LAS or LAZ into a chosen folder.
 - Desktop application: a "Past flights" tab on the home screen that searches your data folders for flight folders, lists them with date, size and existing results, and adds the checked ones to a new or recent project.
 - Desktop application: the LiDAR and Camera pages of the settings show what the calibration files hold (read only; serial numbers in file names are masked) and which file processing uses.

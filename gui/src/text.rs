@@ -936,8 +936,8 @@ pub fn problem(lang: Lang, problem: Problem) -> String {
             "cannot be read as an SBET file",
         ),
         Problem::SbetNoCoverage => (
-            "mencakup kurang dari separuh waktu penerbangan (berkas penerbangan lain?)",
-            "covers less than half of the flight's time (the file of another flight?)",
+            "tidak mencakup waktu penerbangan ini sama sekali (berkas penerbangan lain?)",
+            "covers none of this flight's time (the file of another flight?)",
         ),
         Problem::NoBaseObs => (
             "tidak ada berkas observasi RINEX di folder penerbangan; pilih berkasnya",
@@ -997,12 +997,20 @@ pub fn baseline(lang: Lang, metres: f64, long: bool) -> String {
     )
 }
 
-pub fn coverage(lang: Lang, share: f64) -> String {
+pub fn coverage(lang: Lang, share: f64, low: bool) -> String {
     let percent = (share * 100.0).floor();
-    match lang {
+    let all = match lang {
         Lang::Id => format!("SBET mencakup {percent}% waktu penerbangan."),
         Lang::En => format!("The SBET covers {percent}% of the flight's time."),
+    };
+    if !low {
+        return all;
     }
+    let hint = lang.pick(
+        "Periksa berkasnya: titik di luar waktu itu tidak ditulis.",
+        "Check the file: points outside that time are not written.",
+    );
+    format!("{all} {hint}")
 }
 
 pub fn auto_base(lang: Lang, path: &str) -> String {
@@ -1213,7 +1221,7 @@ mod tests {
                 calibration_error(lang, "p"),
                 far_from_header(lang, 2000.0),
                 baseline(lang, 40_000.0, true),
-                coverage(lang, 0.4),
+                coverage(lang, 0.4, true),
                 auto_base(lang, "p"),
                 antenna_header(lang, 1.0, Text::AntennaUsed),
                 marker(lang, "p"),

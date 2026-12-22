@@ -3,7 +3,9 @@
 use super::Form;
 use eframe::egui::{self, RichText};
 use rustation_gui::options::{self, Axis, DATUMS, Field, Group, Problem};
-use rustation_gui::station::{self, AutoBase, BaseReport, LONG_BASELINE_M, Looks, Station};
+use rustation_gui::station::{
+    self, AutoBase, BaseReport, LONG_BASELINE_M, LOW_COVERAGE, Looks, Station,
+};
 use rustation_gui::style;
 use rustation_gui::text::{self, Text};
 use std::path::{Path, PathBuf};
@@ -81,7 +83,16 @@ pub fn source(ui: &mut egui::Ui, form: &mut Form, checks: &Checks) {
             return;
         };
         if let Some(share) = found.coverage {
-            ui.label(text::coverage(form.lang, share));
+            let color = if share < LOW_COVERAGE {
+                style::WARN
+            } else {
+                style::TEXT
+            };
+            warning(
+                ui,
+                text::coverage(form.lang, share, share < LOW_COVERAGE),
+                color,
+            );
         }
         for (field, why) in found.problems {
             problem_line(ui, form, field, why);

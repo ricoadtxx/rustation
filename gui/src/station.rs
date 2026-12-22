@@ -18,8 +18,9 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// Least share of the flight an SBET file must cover.
-const MIN_COVERAGE: f64 = 0.5;
+/// An SBET file that covers less of the flight than this gets a warning. It may be right: ground
+/// time counts as flight here.
+pub const LOW_COVERAGE: f64 = 0.5;
 /// Farther than this from the header position is worth a warning, metres. Also the distance
 /// below which an opposite sign is no typing mistake (a base beside the equator).
 const HEADER_FAR_M: f64 = 1000.0;
@@ -348,7 +349,7 @@ pub fn station(v: &Values, folder: &Path, looks: &Looks) -> Option<Station> {
             Some(span) => {
                 let covered = share(area.span, span);
                 found.coverage = Some(covered);
-                if covered < MIN_COVERAGE {
+                if covered <= 0.0 {
                     found
                         .problems
                         .push((Field::SbetFile, Problem::SbetNoCoverage));
@@ -492,7 +493,7 @@ pub(crate) mod tests {
     const SOW: f64 = 86_400.0 + 18.0;
 
     #[test]
-    fn an_sbet_file_must_cover_half_the_flight() {
+    fn an_sbet_file_must_cover_some_of_the_flight() {
         let root = temp("station-sbet");
         std::fs::write(root.join("a.sbg"), sbg()).unwrap();
         let file = root.join("t.sbet");
@@ -503,7 +504,7 @@ pub(crate) mod tests {
         for (from, seconds, want) in [
             (SOW - 10.0, 30, None),
             (SOW + 2.0, 30, None),
-            (SOW + 3.0, 30, Some(Problem::SbetNoCoverage)),
+            (SOW + 3.0, 30, None),
             (SOW + 3600.0, 30, Some(Problem::SbetNoCoverage)),
         ] {
             std::fs::write(&file, sbet(from, seconds)).unwrap();

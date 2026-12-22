@@ -59,7 +59,7 @@ Every path field has a **Browse...** button. You can also type or paste full pat
    - **Real-time EKF from the .sbg file**: the default, for a quick look only, not for survey work (about 1.7 m height RMSE on one test flight).
    - **Own trajectory (PPK with a base station, then INS)**: use this for survey work.
      With it, a constant height offset of about 0.2 m was measured on one test flight; the cause is not known yet. For survey heights you therefore need ground control points (strip adjustment plus GCP file, section 8) and independent check points.
-   - **SBET file (a finished trajectory)**: choose the `.sbet` or `.out` file of this flight, for example from CloudStation or POSPac. It must cover at least half of the flight. With several flights, set each file under **Settings for** that flight.
+   - **SBET file (a finished trajectory)**: choose the `.sbet` or `.out` file of this flight, for example from CloudStation or POSPac. The application warns when it covers less than half of the flight and refuses a file that covers none of it. With several flights, set each file under **Settings for** that flight.
 5. For an own trajectory fill in the page **Base station** (section 6). The page **Payload / PPK options** has the **SNR mask**: keep the default unless you know why to change it. It drops weak satellite signals, for example under trees. The page **Summary** shows what is still missing and whether the RTKLIB tools were found; after processing it has **Open trajectory report**. **Close**.
 6. Optional: **Strip adjustment** (section 8) and **Colouring** (section 9).
 7. Choose **Process all**. A progress window shows the step; **Cancel** stops the run. Flights already done are skipped next time.
