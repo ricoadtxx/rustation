@@ -271,6 +271,7 @@ pub enum Icon {
     Palette,
     Gear,
     Folder,
+    Export,
 }
 
 /// Draws `icon` to fill the square `area`.
@@ -338,6 +339,12 @@ fn icon_shapes(icon: Icon, area: egui::Rect, color: Color32) -> Vec<Shape> {
             ]),
             line(&[(11.0, 9.0), (11.0, 16.0)]),
             line(&[(8.0, 13.0), (11.0, 16.0), (14.0, 13.0)]),
+        ],
+        // an arrow leaving a tray
+        Icon::Export => vec![
+            line(&[(3.0, 13.0), (3.0, 19.0), (19.0, 19.0), (19.0, 13.0)]),
+            line(&[(11.0, 14.0), (11.0, 3.0)]),
+            line(&[(7.0, 7.0), (11.0, 3.0), (15.0, 7.0)]),
         ],
         Icon::Trajectory => vec![
             line(&[(5.0, 17.0), (9.0, 8.0), (13.0, 14.0), (17.0, 5.0)]),

@@ -13,11 +13,11 @@ use rustation_camera::{
     QUBE640_BORESIGHT, QUBE640_CAMERA_AXIS_MAP, photo_times, sort_photos,
 };
 use rustation_geo::tolerance::{GCP_RADIUS_M, STRIP_CELL_M};
-use rustation_geo::wgs84::{Geodetic, ecef_to_geodetic};
+use rustation_geo::wgs84::ecef_to_geodetic;
 use rustation_geo::{
-    Adjustment, Body, Ecef, GcpResidual, GcpTally, Georeferencer, Ned, QUBE640_AXIS_MAP, Rot,
-    Sample, StripReport, StripTally, SurveyLine, TieCollector, TiePoint, Trajectory, Utm, Vec3,
-    read_gcp, survey_lines, trajectory_from_sbg,
+    Adjustment, Ecef, GcpResidual, GcpTally, Georeferencer, QUBE640_AXIS_MAP, StripReport,
+    StripTally, SurveyLine, TieCollector, TiePoint, Trajectory, Utm, Vec3, read_gcp, survey_lines,
+    trajectory_from_sbg,
 };
 use rustation_ins::read_sbet;
 use rustation_lasio::{Options, Point, SCALE_M, Writer};
@@ -39,7 +39,6 @@ const INTENSITY_SCALE: u16 = 256;
 /// LAS coordinate offsets are rounded to whole kilometres of the flight's middle position.
 const OFFSET_STEP_M: f64 = 1000.0;
 const MAX_SCAN_ANGLE_DEG: f64 = 180.0;
-const SECONDS_PER_WEEK: i64 = 604_800;
 const MAX_PHOTO_LATENCY_S: f64 = 5.0;
 /// 8-bit photo value to 16-bit LAS colour (255 becomes 65535).
 const COLOR_SCALE: u16 = 257;
@@ -888,43 +887,11 @@ fn write_beside(out: &Path, suffix: &str, text: &str) -> Result<(), CliError> {
         .map_err(|e| fail(format!("cannot write {suffix}: {e}")))
 }
 
-/// Trajectory from an SBET file. SBET time is seconds of week: the week is the one that puts the
-/// first record closest to `sbg_start` (handles a start near a week boundary).
+/// Trajectory from an SBET file ([`rustation_ins::sbet_trajectory`] for its time).
 fn sbet_trajectory(path: &Path, sbg_start: GpsTime) -> Result<Trajectory, CliError> {
     let recs =
         read_sbet(BufReader::new(open(path, "sbet")?)).map_err(|e| fail(format!("sbet: {e}")))?;
-    let first = recs.first().ok_or_else(|| fail("sbet: no records"))?;
-    if !recs
-        .iter()
-        .all(|r| (0.0..SECONDS_PER_WEEK as f64).contains(&r.sow_s))
-    {
-        return Err(fail("sbet: time is not a second of week in [0, 604800)"));
-    }
-    let at = |week: i64, sow: f64| {
-        GpsTime::from_ns(
-            week.saturating_mul(SECONDS_PER_WEEK)
-                .saturating_mul(NS_PER_S as i64)
-                .saturating_add((sow * NS_PER_S).round() as i64),
-        )
-    };
-    let w0 = sbg_start.week_sow().0;
-    let week = (w0 - 1..=w0 + 1)
-        .min_by_key(|&w| (at(w, first.sow_s).as_ns() - sbg_start.as_ns()).abs())
-        .unwrap_or(w0);
-    let samples = recs
-        .iter()
-        .map(|r| Sample {
-            t: at(week, r.sow_s),
-            position: Geodetic {
-                lat_rad: r.lat_rad,
-                lon_rad: r.lon_rad,
-                h_m: r.h_m,
-            }
-            .to_ecef(),
-            attitude: Rot::<Body, Ned>::from_rpy(r.roll_rad, r.pitch_rad, r.heading_rad),
-        })
-        .collect();
-    Trajectory::from_samples(samples).map_err(|e| fail(format!("sbet: {e}")))
+    rustation_ins::sbet_trajectory(&recs, sbg_start).map_err(|e| fail(format!("sbet: {e}")))
 }
 
 /// 1-based index of the survey line holding `t`, 0 when none. `lines` is sorted by time.

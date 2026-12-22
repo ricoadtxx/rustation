@@ -9,6 +9,7 @@ use rustation_gui::options::{self, Field, Problem};
 use rustation_gui::probe::{self, Card, Files, Found};
 use rustation_gui::project::{AddError, FILE_NAME, Project, dropped_folders, safe_name};
 use rustation_gui::settings::Settings;
+use rustation_gui::station::{self, Looks};
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
 use rustation_gui::viewer::Viewer;
@@ -19,6 +20,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 use view::dialog::Dialog;
+use view::export::ExportForm;
 use view::past::Past;
 use view::pick::Pick;
 
@@ -83,6 +85,9 @@ struct App {
     /// What was last found on disk, and the look that is under way.
     files: Files,
     leftovers: Vec<String>,
+    looks: Looks,
+    /// The export dialog's choices and the running export.
+    export: ExportForm,
     looking: Option<Receiver<Found>>,
     /// Something changed that makes a new look due.
     stale: bool,
@@ -211,6 +216,8 @@ impl App {
     fn forget(&mut self) {
         self.files.clear();
         self.leftovers.clear();
+        self.looks = Looks::default();
+        self.export = ExportForm::default();
         self.looking = None;
         self.pending = None;
         self.confirm_remove = None;
@@ -273,7 +280,7 @@ impl App {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        if paths.is_empty() || self.batch.is_some() {
+        if paths.is_empty() || self.busy() {
             return;
         }
         paths = dropped_folders(paths);
@@ -299,6 +306,11 @@ impl App {
         }
     }
 
+    /// A child of the pipeline is running or queued: the progress card locks the window.
+    fn busy(&self) -> bool {
+        self.batch.is_some() || self.export.running()
+    }
+
     /// Processes every waiting flight, or `again` one finished flight.
     fn process(&mut self, ctx: &egui::Context, again: Option<usize>) {
         let lang = self.settings.lang;
@@ -317,12 +329,21 @@ impl App {
                 return;
             };
             let name = &flight.name;
+            let Some(station) = station::station(&values, &flight.folder, &self.looks) else {
+                self.pending = Some(again);
+                self.stale = true;
+                return;
+            };
             let shared = probe::shared_photos(project, i)
                 .then_some((Field::PhotoFolder, Problem::SharedPhotos));
+            let shared_sbet =
+                probe::shared_sbet(project, i).then_some((Field::SbetFile, Problem::SharedSbet));
             let problems = options::check(&values)
                 .into_iter()
                 .chain(files)
-                .chain(shared);
+                .chain(station.problems)
+                .chain(shared)
+                .chain(shared_sbet);
             incomplete.extend(
                 problems.map(|(f, p)| format!("{name}: {}", text::field_problem(lang, f, p))),
             );
@@ -399,6 +420,7 @@ impl eframe::App for App {
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
         }
+        self.tick_export(ctx);
         while let Some((dir, card)) = self.reading.as_ref().and_then(|r| r.try_recv().ok()) {
             self.cards.insert(dir, card);
         }
@@ -406,6 +428,7 @@ impl eframe::App for App {
             self.looking = None;
             self.files = found.files;
             self.leftovers = found.leftovers;
+            self.looks = found.looks;
             if !self.stale
                 && let Some(again) = self.pending.take()
             {
@@ -420,11 +443,13 @@ impl eframe::App for App {
             let ctx = ctx.clone();
             self.looking = Some(probe::spawn(
                 project,
+                typed(&self.settings.rtklib),
+                &self.looks,
                 Arc::new(move || ctx.request_repaint()),
             ));
         }
         let closing = ctx.input(|i| i.viewport().close_requested());
-        if closing && self.batch.is_none() && self.project.is_some() && !self.discarded {
+        if closing && !self.busy() && self.project.is_some() && !self.discarded {
             self.commit_output();
             if !self.save_project() {
                 self.leaving = Some(Leave::App);
@@ -435,7 +460,7 @@ impl eframe::App for App {
                 ctx.request_repaint();
             }
         }
-        if self.batch.is_some() && closing {
+        if self.busy() && closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -448,7 +473,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.dropped(&ctx);
         // Locks the keyboard out too; the modal alone blocks the pointer.
-        if self.batch.is_some() {
+        if self.busy() {
             ui.disable();
         }
         let frame = |fill, margin| egui::Frame::new().fill(fill).inner_margin(margin);
@@ -458,7 +483,7 @@ impl eframe::App for App {
             .frame(frame(style::SIDEBAR, style::RAIL_MARGIN))
             .show(ui, |ui| self.rail(ui));
         // a dialog shows the notice itself, the progress card too
-        if self.notice.is_some() && self.dialog.is_none() && self.batch.is_none() {
+        if self.notice.is_some() && self.dialog.is_none() && !self.busy() {
             egui::Panel::top("notice")
                 .frame(frame(style::SURFACE, style::PANEL_MARGIN))
                 .show(ui, |ui| self.notice(ui));
@@ -505,7 +530,7 @@ impl eframe::App for App {
         self.progress_card(&ctx);
         // Asked for after the screen is drawn, and a frame after the dialog, which still holds
         // the lower layers out of focus in the frame it closes.
-        if self.dialog.is_none() && self.batch.is_none() && self.pending.is_none() {
+        if self.dialog.is_none() && !self.busy() && self.pending.is_none() {
             if let Some(id) = self.return_focus.take() {
                 self.give_focus = Some(id);
                 ctx.request_repaint();

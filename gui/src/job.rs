@@ -2,6 +2,7 @@
 
 use crate::options::{self, Values};
 use crate::project::{CUT, Flight, OUTPUT, Project, State, UNFINISHED, check_flight, cut};
+use crate::station::same_file;
 use crate::yaml::FileError;
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -216,6 +217,8 @@ struct Runner {
     cancel: Arc<AtomicBool>,
     messages: Receiver<Message>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// Process id of the child; 0 without one.
+    id: u32,
 }
 
 impl Runner {
@@ -229,6 +232,7 @@ impl Runner {
             cmd.process_group(0);
         }
         let mut child = cmd.spawn()?;
+        let id = child.id();
         let cancel = Arc::new(AtomicBool::new(false));
         let (send, messages) = channel();
         let flag = cancel.clone();
@@ -311,6 +315,7 @@ impl Runner {
             cancel,
             messages,
             thread: Some(thread),
+            id,
         })
     }
 
@@ -330,6 +335,7 @@ impl Runner {
             cancel: Arc::default(),
             messages,
             thread: Some(thread),
+            id: 0,
         }
     }
 
@@ -605,6 +611,170 @@ fn end(
     project.save()
 }
 
+/// One result to write somewhere else.
+pub struct ExportItem {
+    /// The flight, for the list of outcomes.
+    pub name: String,
+    pub source: PathBuf,
+    pub target: PathBuf,
+}
+
+/// How one [`ExportItem`] ended.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    /// Size of the written file, bytes.
+    Done(u64),
+    Failed(String),
+    /// The target is the result itself.
+    SameFile,
+    Cancelled,
+}
+
+/// `rustation convert` for one item after another. It only reads the results: the project is not
+/// touched.
+pub struct Export {
+    spawn: Spawner,
+    wake: Wake,
+    overwrite: bool,
+    queue: VecDeque<ExportItem>,
+    active: Option<(ExportItem, Runner)>,
+    /// (flight, how it ended), in order.
+    pub results: Vec<(String, Outcome)>,
+    total: usize,
+    progress: Option<f32>,
+    cancelling: bool,
+}
+
+/// The file `convert` writes before it renames it; it names it after its own process.
+fn part_file(target: &Path, id: u32) -> PathBuf {
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".tmp-{id}"));
+    target.with_file_name(name)
+}
+
+/// Kills the child of a cancelled run and removes what it left behind.
+fn discard(target: &Path, runner: Runner) {
+    let id = runner.id;
+    runner.cancel();
+    drop(runner);
+    // shortcut: on the caller's thread; move it off if a network target ever stalls the window
+    let _ = std::fs::remove_file(part_file(target, id));
+}
+
+impl Export {
+    pub fn new(items: Vec<ExportItem>, overwrite: bool, spawn: Spawner, wake: Wake) -> Self {
+        Self {
+            spawn,
+            wake,
+            overwrite,
+            total: items.len(),
+            queue: items.into(),
+            active: None,
+            results: Vec::new(),
+            progress: None,
+            cancelling: false,
+        }
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.active.is_none() && self.queue.is_empty()
+    }
+
+    /// (number of the running item from 1, items).
+    pub fn position(&self) -> (usize, usize) {
+        (self.results.len() + 1, self.total)
+    }
+
+    pub fn name(&self) -> Option<&str> {
+        self.active.as_ref().map(|(i, _)| i.name.as_str())
+    }
+
+    pub fn progress(&self) -> Option<f32> {
+        self.progress
+    }
+
+    pub fn cancelling(&self) -> bool {
+        self.cancelling && self.active.is_some()
+    }
+
+    /// Kills the running child and drops the rest; [`Export::tick`] reports when it is gone.
+    pub fn cancel(&mut self) {
+        self.queue.clear();
+        self.cancelling = true;
+        if let Some((_, runner)) = &self.active {
+            runner.cancel();
+        }
+    }
+
+    /// Takes in what happened and starts the next item. Never waits for a running child.
+    pub fn tick(&mut self) {
+        let mut exit = None;
+        if let Some((_, runner)) = &self.active {
+            for message in runner.messages.try_iter() {
+                match message {
+                    Message::Progress(p) => self.progress = Some(p),
+                    Message::Exit(e) => exit = Some(e),
+                }
+            }
+        }
+        if let Some(e) = exit
+            && let Some((item, runner)) = self.active.take()
+        {
+            let outcome = if e.cancelled {
+                discard(&item.target, runner);
+                Outcome::Cancelled
+            } else if e.success {
+                Outcome::Done(std::fs::metadata(&item.target).map_or(0, |m| m.len()))
+            } else {
+                Outcome::Failed(e.error.join("\n"))
+            };
+            self.results.push((item.name, outcome));
+        }
+        while self.active.is_none()
+            && let Some(item) = self.queue.pop_front()
+        {
+            self.start(item);
+        }
+    }
+
+    fn start(&mut self, item: ExportItem) {
+        self.progress = None;
+        if same_file(&item.source, &item.target) {
+            self.results.push((item.name, Outcome::SameFile));
+            return;
+        }
+        let mut args: Vec<OsString> = vec![
+            "convert".into(),
+            item.source.clone().into(),
+            "-o".into(),
+            item.target.clone().into(),
+            "--progress".into(),
+        ];
+        if self.overwrite {
+            args.push("--overwrite".into());
+        }
+        let started = item
+            .target
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| Runner::start((self.spawn)(&args), self.wake.clone()));
+        match started {
+            Ok(runner) => self.active = Some((item, runner)),
+            Err(e) => self
+                .results
+                .push((item.name, Outcome::Failed(e.to_string()))),
+        }
+    }
+}
+
+impl Drop for Export {
+    fn drop(&mut self) {
+        if let Some((item, runner)) = self.active.take() {
+            discard(&item.target, runner);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -656,6 +826,13 @@ mod tests {
                     writeln!(e, "noise {i} {}", "y".repeat(100)).unwrap();
                 }
                 std::process::exit(1);
+            }
+            // `convert` cut short: it leaves the file it was writing
+            "part" => {
+                std::fs::remove_file(&out).unwrap();
+                std::fs::write(part_file(&out, std::process::id()), "half").unwrap();
+                writeln!(e, "progress: 10").unwrap();
+                std::thread::sleep(Duration::from_secs(60));
             }
             _ => {
                 writeln!(e, "progress: 12.5").unwrap();
@@ -1160,5 +1337,73 @@ mod tests {
         ] {
             assert_eq!(progress_of(line), want, "{line}");
         }
+    }
+
+    fn export(root: &Path, mode: &'static str, names: &[&str]) -> Export {
+        let items = names
+            .iter()
+            .map(|n| ExportItem {
+                name: (*n).to_owned(),
+                source: root.join(format!("{n}.laz")),
+                target: root.join("out").join(format!("{n}.las")),
+            })
+            .collect();
+        Export::new(items, false, spawner(mode), Arc::new(|| {}))
+    }
+
+    fn drive(export: &mut Export, done: impl Fn(&Export) -> bool) {
+        let t = Instant::now();
+        loop {
+            export.tick();
+            if done(export) {
+                return;
+            }
+            assert!(t.elapsed() < Duration::from_secs(60), "export hangs");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn export_reports_each_flight() {
+        let root = temp("export");
+        let mut e = export(&root, "ok", &["a", "b"]);
+        drive(&mut e, Export::is_finished);
+        assert_eq!(
+            e.results,
+            [
+                ("a".to_owned(), Outcome::Done(2)),
+                ("b".into(), Outcome::Done(2))
+            ]
+        );
+        let mut e = export(&root, "fail", &["a"]);
+        drive(&mut e, Export::is_finished);
+        assert!(matches!(&e.results[0].1, Outcome::Failed(t) if t.contains("broken input")));
+        // the result itself is never a target
+        let mut e = export(&root, "ok", &["a"]);
+        e.queue[0].target = e.queue[0].source.clone();
+        drive(&mut e, Export::is_finished);
+        assert_eq!(e.results[0].1, Outcome::SameFile);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_cancelled_export_removes_only_its_own_part_file() {
+        let root = temp("export-cancel");
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        let other = root.join("out").join("a.las.tmp-1");
+        std::fs::write(&other, "someone else's").unwrap();
+        for by_drop in [false, true] {
+            let mut e = export(&root, "part", &["a", "b"]);
+            drive(&mut e, |e| e.progress().is_some());
+            if by_drop {
+                drop(e);
+            } else {
+                e.cancel();
+                drive(&mut e, Export::is_finished);
+                assert_eq!(e.results, [("a".to_owned(), Outcome::Cancelled)]);
+            }
+            assert_eq!(files(&root.join("out")), ["a.las.tmp-1"]);
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

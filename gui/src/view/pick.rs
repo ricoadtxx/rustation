@@ -21,6 +21,8 @@ pub enum Pick {
     Rtklib,
     /// A folder to search for past flights.
     DataFolder,
+    /// Where exported clouds go.
+    ExportTarget,
     /// A calibration folder to look at; stored nowhere.
     ViewCalibration(Kind),
     /// A path option of the project, or of one flight's own settings.
@@ -88,6 +90,7 @@ fn filter(lang: Lang, field: Field) -> Option<(&'static str, Vec<String>)> {
             (Text::FilterRinex, all)
         }
         Field::Gcp => (Text::FilterGcp, list(&["txt", "csv"])),
+        Field::SbetFile => (Text::FilterSbet, list(&["sbet", "out"])),
         Field::OrthoFile => (Text::FilterTiff, list(&["tif", "tiff"])),
         Field::OverrideFile => (Text::FilterYaml, list(&["yaml", "yml"])),
         _ => return None,
@@ -138,6 +141,11 @@ impl App {
                 if let Some(dir) = self.folder(frame, &self.settings.rtklib.clone()) {
                     self.settings.rtklib = dir;
                     self.save_settings();
+                }
+            }
+            Pick::ExportTarget => {
+                if let Some(dir) = self.folder(frame, &self.export.target.clone()) {
+                    self.export.target = dir;
                 }
             }
             Pick::DataFolder => {

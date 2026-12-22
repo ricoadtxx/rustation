@@ -2,6 +2,7 @@
 
 pub mod calibration;
 pub mod dialog;
+pub mod export;
 pub mod home;
 pub mod past;
 pub mod pick;

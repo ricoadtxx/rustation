@@ -4,6 +4,7 @@
 use crate::job::Wake;
 use crate::options::{self, Field, Problem, Values};
 use crate::project::{FILE_NAME, Project, leftovers, summary};
+use crate::station::{self, Looks};
 use crate::yaml::FileError;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -17,10 +18,13 @@ pub struct Found {
     pub files: Files,
     /// [`leftovers`] of the output folder.
     pub leftovers: Vec<String>,
+    pub looks: Looks,
 }
 
-/// Looks at every path of the project's and the flights' settings, and at the output folder.
-pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
+/// Looks at every path of the project's and the flights' settings, at the output folder, and at
+/// what the trajectory settings are checked against ([`station::look`], which reuses `previous`
+/// for files that did not change).
+pub fn spawn(project: &Project, rtklib: &str, previous: &Looks, wake: Wake) -> Receiver<Found> {
     let own = project.flights.iter().flat_map(|f| {
         [&f.trajectory, &f.calib, &f.color]
             .into_iter()
@@ -42,6 +46,16 @@ pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
         .chain(defaults)
         .collect();
     let output = project.output.clone();
+    let flights: Vec<(PathBuf, Values)> = project
+        .flights
+        .iter()
+        .zip(&effective)
+        .map(|(f, v)| (f.folder.clone(), v.clone()))
+        .collect();
+    let results: Vec<Option<PathBuf>> = (0..project.flights.len())
+        .map(|i| project.result_file(i))
+        .collect();
+    let (rtklib, previous) = (rtklib.to_owned(), previous.clone());
     let (send, receive) = channel();
     std::thread::spawn(move || {
         let mut files = Files::new();
@@ -54,6 +68,7 @@ pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
         let _ = send.send(Found {
             files,
             leftovers: leftovers(&output),
+            looks: station::look(&flights, &results, &rtklib, &previous),
         });
         wake();
     });
@@ -121,15 +136,24 @@ pub fn flight_problems(v: &Values, flight: &Path, files: &Files) -> Option<Vec<(
 /// Whether the typed photo folder of flight `i` is also another flight's: photos belong to one
 /// flight. Compares the typed paths only, without the file system.
 pub fn shared_photos(project: &Project, i: usize) -> bool {
+    shared(project, i, Field::PhotoFolder)
+}
+
+/// The same for the typed SBET file: it is the trajectory of one flight.
+pub fn shared_sbet(project: &Project, i: usize) -> bool {
+    shared(project, i, Field::SbetFile)
+}
+
+fn shared(project: &Project, i: usize, field: Field) -> bool {
     let folder = |i| {
         let v = project.effective(i);
-        let typed = options::get(&v, Field::PhotoFolder);
+        let typed = options::get(&v, field);
         let typed = if cfg!(windows) {
             typed.to_lowercase()
         } else {
             typed.to_owned()
         };
-        // canonical values hold the field only when photos are the source
+        // canonical values hold the field only when it has an effect
         (!typed.is_empty()).then(|| PathBuf::from(typed))
     };
     folder(i).is_some_and(|mine| {
@@ -183,7 +207,7 @@ mod tests {
         p.options.insert(Field::ColorSource, "photos".into());
         let v = p.effective(0);
         let look = |p: &Project| {
-            spawn(p, Arc::new(|| {}))
+            spawn(p, "", &Looks::default(), Arc::new(|| {}))
                 .recv_timeout(Duration::from_secs(30))
                 .unwrap()
                 .files
@@ -241,6 +265,23 @@ mod tests {
     }
 
     #[test]
+    fn one_sbet_file_for_two_flights_is_refused() {
+        let root = temp("shared-sbet");
+        let mut p = Project::create(&root, "p").unwrap();
+        for name in ["a", "b"] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            p.add_flight(&root.join(name)).unwrap();
+        }
+        p.options.insert(Field::Source, "file".into());
+        p.options.insert(Field::SbetFile, "C:/t.sbet".into());
+        assert!(shared_sbet(&p, 0) && shared_sbet(&p, 1));
+        // without the source the path has no effect
+        p.options.insert(Field::Source, String::new());
+        assert!(!shared_sbet(&p, 0));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn paths_are_looked_at_off_the_caller() {
         let root = temp("probe");
         let mut p = Project::create(&root, "p").unwrap();
@@ -253,7 +294,7 @@ mod tests {
             .insert(Field::CalibFolder, root.join("none").display().to_string());
         assert_eq!(problems(&p.options, &Files::new()), None);
 
-        let found = spawn(&p, Arc::new(|| {}))
+        let found = spawn(&p, "", &Looks::default(), Arc::new(|| {}))
             .recv_timeout(Duration::from_secs(30))
             .unwrap();
         assert_eq!(found.leftovers, ["_unfinished_x"]);

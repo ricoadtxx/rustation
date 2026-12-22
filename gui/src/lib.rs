@@ -4,10 +4,12 @@
 pub mod calib_view;
 pub mod flights;
 pub mod job;
+pub mod open;
 pub mod options;
 pub mod probe;
 pub mod project;
 pub mod settings;
+pub mod station;
 pub mod style;
 pub mod text;
 pub mod viewer;
