@@ -11,6 +11,9 @@ publish.workspace = true
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "system_fonts", "wgpu_no_default_features"] }
 yaml-rust2 = { workspace = true }
+bytemuck = { version = "1", features = ["derive"] }
+rustation-lasio = { path = "../lasio" }
+rustation-time = { path = "../time" }
 
 # wgpu backends differ per platform (ADR-005).
 [target.'cfg(windows)'.dependencies]

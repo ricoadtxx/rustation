@@ -114,6 +114,22 @@ texts! {
         "There is no flight to process."
     ),
     Failure => ("Pemrosesan gagal. Rincian:", "Processing failed. Details:"),
+    View3d => ("Tampilan 3D", "3D view"),
+    ViewTop => ("Tampak atas", "Top view"),
+    ViewPerspective => ("Perspektif", "Perspective"),
+    ViewFit => ("Paskan", "Fit"),
+    ColorHeight => ("Tinggi", "Height"),
+    ColorIntensity => ("Intensitas", "Intensity"),
+    ColorLine => ("Jalur terbang", "Flight line"),
+    ColorReturn => ("Nomor return", "Return number"),
+    ColorRgb => ("RGB", "RGB"),
+    PointTwoPx => ("2 px", "2 px"),
+    PointOnePx => ("1 px", "1 px"),
+    PointsShown => ("Titik tampil / total", "Points shown / total"),
+    ViewerEmpty => ("Belum ada point cloud.", "No point cloud yet."),
+    ViewerNoPoints => ("Berkas tidak berisi titik.", "The file has no points."),
+    ViewerLoading => ("Memuat point cloud", "Loading point cloud"),
+    ViewerError => ("Point cloud tidak bisa dibuka", "Cannot open the point cloud"),
 }
 
 pub fn flight_of(lang: Lang, i: usize, n: usize) -> String {

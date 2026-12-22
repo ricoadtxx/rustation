@@ -2799,7 +2799,10 @@ dependencies = [
 name = "rustation-gui"
 version = "0.1.0-dev"
 dependencies = [
+ "bytemuck",
  "eframe",
+ "rustation-lasio",
+ "rustation-time",
  "wgpu",
  "winit",
  "yaml-rust2",

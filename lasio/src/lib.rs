@@ -1,4 +1,5 @@
-//! LAS 1.4 (PDRF 6/7) and LAZ streaming writer. See `SPEC.md`.
+//! LAS 1.4 (PDRF 6/7) and LAZ streaming writer, and a decimating reader for display.
+//! See `SPEC.md`.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 use std::fmt;
@@ -7,6 +8,9 @@ use std::io::{self, BufWriter, Seek, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
 use rustation_time::GpsTime;
+
+mod read;
+pub use read::{Cloud, CloudPoint, read_cloud};
 
 /// Coordinate scale of all three axes, in metres.
 pub const SCALE_M: f64 = 0.001;
@@ -68,7 +72,7 @@ pub struct Summary {
     pub max: [f64; 3],
 }
 
-/// Writer error. Never carries point values, only the index of the offending point.
+/// Read or write error. Never carries point values, only the index of the offending point.
 #[derive(Debug)]
 pub enum LasioError {
     /// Point number `index` (counting accepted points from 0) is invalid.
@@ -87,6 +91,8 @@ pub enum LasioError {
         path: PathBuf,
         reason: &'static str,
     },
+    /// The progress callback of [`read_cloud`] asked to stop.
+    Cancelled,
 }
 
 impl fmt::Display for LasioError {
@@ -96,6 +102,7 @@ impl fmt::Display for LasioError {
             Self::Options(reason) => write!(f, "{reason}"),
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
             Self::Backend { path, reason } => write!(f, "{}: {reason}", path.display()),
+            Self::Cancelled => write!(f, "cancelled"),
         }
     }
 }

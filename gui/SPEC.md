@@ -1,16 +1,29 @@
 # SPEC: rustation-gui
 
 ## Tujuan
-Aplikasi desktop `rustation-gui` (egui/eframe, ADR-005). Langkah 7a: pengaturan, beranda proyek, impor banyak penerbangan, pemrosesan berurutan yang bisa dilanjutkan, overlay progres, dan tampilan hasil. Penampil point cloud 3D menyusul (7c).
+Aplikasi desktop `rustation-gui` (egui/eframe, ADR-005). Langkah 7a: pengaturan, beranda proyek, impor banyak penerbangan, pemrosesan berurutan yang bisa dilanjutkan, overlay progres, dan tampilan hasil. Langkah 7c (bagian pertama): tema gelap dan penampil point cloud 3D sebagai modul pustaka; pemasangannya ke layar aplikasi menyusul.
 
 ## API publik
 Biner `rustation-gui` (tanpa argumen; build release memakai subsistem `windows`). Ia membutuhkan biner `rustation` di folder yang sama.
+
+Modul yang bergantung pada egui:
+- `style`: semua warna, ukuran huruf, jarak, dan sudut desain sebagai konstanta; `apply(ctx)` (hanya tema gelap); `primary_button`, `process_button`, `danger_button`, `rail_button` (`Icon`, nama wajib untuk tooltip dan pembaca layar), dan `card`.
+- `viewer`: `Viewer` (`new(render_state)`, `load(ctx, path)`, `clear`, `set_max_points`, `ui(ui, lang)`), `ColorMode`, `DEFAULT_MAX_POINTS` (5 juta), `MAX_POINTS_LIMIT` (20 juta).
 
 Pustaka (tidak bergantung pada egui):
 - `text`: `Lang { Id, En }` (bawaan `Id`), `Text` dengan `get(lang)`, dan fungsi bertipe untuk teks bernilai (ADR-013). Tidak ada string UI di luar modul ini.
 - `settings`: `Settings { lang, rtklib, recent }` dengan `default_path`, `load`, `save`, `remember`.
 - `project`: `Project` (`create`, `open`, `save`, `add_flight`), `Flight`, `State`, `Issue`, `AddError`, `check_flight`.
 - `job`: `Job` (langkah perintah dan berkas keluaran), `command`, `cli_beside_exe`, `Batch` (antrean: `new`, `tick`, `cancel`, `position`, `flight`, `progress`, `elapsed`, `is_finished`), `Spawner`, `Wake`.
+
+## Penampil 3D
+- Jendela harus memakai renderer wgpu dengan `NativeOptions::depth_buffer = 32`.
+- Berkas dibaca lewat `rustation_lasio::read_cloud` di thread latar; buffer GPU (paling banyak 2 juta titik per buffer, 20 byte per titik) juga dibuat di thread itu. Muatan baru, `clear`, atau membuang `Viewer` membatalkan yang sedang berjalan. Pipeline dibuat sekali; muatan baru hanya mengganti buffer, dan buffer lama dibuang saat muatan dimulai.
+- Mode warna diganti lewat uniform tanpa mengunggah ulang: tinggi (viridis, CC0), intensitas (abu-abu), jalur terbang dan nomor return (Okabe-Ito, abu-abu menggantikan hitam, berulang tiap 8), RGB (hanya bila berkas berwarna; bawaan bila ada, selain itu tinggi). Rentang tinggi dan intensitas memakai persentil 1 sampai 99 dari titik yang dimuat.
+- Titik berupa quad 2 piksel logis (bawaan), atau titik 1 piksel fisik.
+- Navigasi: seret kiri memutar, seret kanan atau tengah menggeser, roda memperbesar; tombol tampak atas (utara di atas, timur di kanan), perspektif, dan paskan. Bila penampil berfokus: panah memutar, Shift+panah menggeser, `+`/`-` memperbesar. Klik ganda untuk memilih pusat putar belum ada.
+- Koordinat kamera `f64` relatif terhadap origin cloud sampai matriks akhir.
+- Contoh: `cargo run -p rustation-gui --example viewer -- [berkas.las|.laz]`; tanpa argumen membuat cloud sintetis di folder sementara.
 
 ## Berkas
 Pengaturan: `%APPDATA%\RUSTATION\settings.yaml`; di OS lain `$XDG_CONFIG_HOME/RUSTATION/settings.yaml` atau `~/.config/RUSTATION/settings.yaml`. Kunci: `language` (`id`/`en`), `rtklib` (folder, boleh kosong; diteruskan sebagai `RUSTATION_RTKLIB`), `recent` (paling banyak 10 folder proyek). Berkas rusak: galat, bawaan dipakai, salinan disimpan sebagai `settings.bad`.
@@ -47,7 +60,7 @@ Berkas dibaca secara defensif: maksimal 4 MiB, kedalaman 8, tanpa alias, satu do
 - Dua jendela pada proyek yang sama tidak dicegah.
 
 ## Non-goals
-- Penampil 3D (7c), `sbet`, GCP, dan adjust (7b).
+- LOD, octree, picking, pengukuran, dan penanganan perangkat GPU hilang. `sbet`, GCP, dan adjust (7b).
 
 ## Rujukan
 ADR-005, ADR-013; `docs/research/spike-gui.md`
