@@ -4,11 +4,13 @@
 
 use rustation_geo::{Adjustment, LineCorrection};
 
-pub fn format(adj: &Adjustment) -> String {
+/// `inputs` names the trajectory, calibration and overrides the corrections were solved with.
+pub fn format(adj: &Adjustment, inputs: &str) -> String {
     let mut t = String::from(
         "# RUSTATION strip adjustment. Contains calibration values: do not share.\n# boresight correction in degrees (roll pitch yaw, body frame); per line a (m, offset) and b (m, drift over the line).\n",
     );
     let [r, p, y] = adj.delta_rad.map(f64::to_degrees);
+    t.push_str(&format!("inputs {inputs}\nlines {}\n", adj.lines.len()));
     t.push_str(&format!(
         "delta_deg {r:.6} {p:.6} {y:.6}\noffset_m {:.4}\n",
         adj.offset_m
@@ -23,10 +25,12 @@ pub fn format(adj: &Adjustment) -> String {
 }
 
 /// Parse the text written by `format`. Only the corrections are restored; the solver statistics
-/// of the returned value are zero.
-pub fn parse(text: &str) -> Result<Adjustment, String> {
+/// of the returned value are zero. `inputs` must equal the text given to `format`, and the line
+/// count must match (a cut file would leave steps between strips).
+pub fn parse(text: &str, inputs: &str) -> Result<Adjustment, String> {
     let num = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
     let (mut delta, mut offset, mut lines) = (None, None, Vec::<LineCorrection>::new());
+    let (mut solved_with, mut count) = (None, None);
     for (i, l) in text.lines().enumerate() {
         let bad = || format!("line {}: malformed or repeated entry", i + 1);
         let w: Vec<&str> = l.split_whitespace().collect();
@@ -37,6 +41,8 @@ pub fn parse(text: &str) -> Result<Adjustment, String> {
                 let deg = |s| num(s).map(f64::to_radians).ok_or_else(bad);
                 delta = Some([deg(r)?, deg(p)?, deg(y)?]);
             }
+            ["inputs", rest @ ..] if solved_with.is_none() => solved_with = Some(rest.join(" ")),
+            ["lines", n] if count.is_none() => count = Some(n.parse::<usize>().map_err(|_| bad())?),
             ["offset_m", x] if offset.is_none() => offset = Some(num(x).ok_or_else(bad)?),
             ["line", id, "a_m", a, "b_m", b] => {
                 let id = id.parse::<u16>().ok().filter(|&v| v > 0).ok_or_else(bad)?;
@@ -56,6 +62,12 @@ pub fn parse(text: &str) -> Result<Adjustment, String> {
             }
             _ => return Err(bad()),
         }
+    }
+    if solved_with.ok_or("no inputs entry")? != inputs {
+        return Err("solved with another trajectory, calibration or overrides choice".into());
+    }
+    if count.ok_or("no lines entry")? != lines.len() {
+        return Err("line entries are missing".into());
     }
     Ok(Adjustment {
         delta_rad: delta.ok_or("no delta_deg entry")?,
@@ -84,7 +96,7 @@ mod tests {
             robust_sigma_m: 0.03,
             iterations: 5,
         };
-        let back = parse(&format(&adj)).expect("parse");
+        let back = parse(&format(&adj, "sbet user none"), "sbet user none").expect("parse");
         for (a, b) in adj.delta_rad.iter().zip(back.delta_rad) {
             assert!((a - b).to_degrees().abs() <= 1e-6);
         }
@@ -98,7 +110,8 @@ mod tests {
 
     #[test]
     fn bad_input_names_the_line_and_never_the_value() {
-        let head = "# c\ndelta_deg 0 0 0\noffset_m 0\n";
+        let head = "inputs x\nlines 0\ndelta_deg 0 0 0\noffset_m 0\n";
+        let parse = |t: &str| super::parse(t, "x");
         for bad in [
             "delta_deg 0 0 0",
             "offset_m 9.875",
@@ -109,12 +122,21 @@ mod tests {
             "bogus 9.875",
         ] {
             let e = parse(&format!("{head}{bad}\n")).expect_err(bad);
-            assert!(e.starts_with("line 4:") && !e.contains("9.875"), "{e}");
+            assert!(e.starts_with("line 5:") && !e.contains("9.875"), "{e}");
         }
         let twice = format!("{head}line 1 a_m 0 b_m 0\nline 1 a_m 0 b_m 0\n");
-        assert!(parse(&twice).expect_err("twice").starts_with("line 5:"));
-        assert!(parse("offset_m 0\n").is_err());
-        assert!(parse("delta_deg 0 0 0\n").is_err());
-        assert!(parse("delta_deg 0 0\noffset_m 0\n").is_err());
+        assert!(parse(&twice).expect_err("twice").starts_with("line 6:"));
+        assert!(parse(head).is_ok());
+        for drop in [
+            "inputs x\n",
+            "lines 0\n",
+            "delta_deg 0 0 0\n",
+            "offset_m 0\n",
+        ] {
+            assert!(parse(&head.replace(drop, "")).is_err(), "{drop}");
+        }
+        assert!(parse(&head.replace("0 0 0", "0 0")).is_err());
+        assert!(parse(&head.replace("inputs x", "inputs y")).is_err());
+        assert!(parse(&head.replace("lines 0", "lines 1")).is_err());
     }
 }

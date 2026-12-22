@@ -5,7 +5,7 @@
 //! calibration values and file names are never printed.
 
 use std::io::{BufReader, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use rustation_geo::tolerance::{GCP_RADIUS_M, STRIP_CELL_M};
@@ -197,11 +197,20 @@ fn creation_date(utc: &UtcDateTime) -> Result<(u16, u16), CliError> {
 pub fn run(args: &[String]) -> Result<(), CliError> {
     let a = parse_args(args)?;
     let start = Instant::now();
+    let trajectory = if a.trajectory.is_some() {
+        "sbet"
+    } else {
+        "sbg"
+    };
+    let calibration = if a.calib.is_some() { "user" } else { "flight" };
+    let overrides = applied(a.overrides.is_some());
+    // The corrections hold only on the inputs they were solved with.
+    let inputs = format!("{trajectory} {calibration} {overrides}");
     // Saved corrections are read first: a bad file fails before the long work.
     let saved = a
         .apply_adjust
         .map(|p| {
-            adjust_file::parse(&read_text(p, "adjust")?)
+            adjust_file::parse(&read_text(p, "adjust")?, &inputs)
                 .map_err(|e| fail(format!("adjust file: {e}")))
         })
         .transpose()?;
@@ -294,12 +303,22 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         scan_pass(&scan, &g, None, &mut k)?;
         let ties = k.ties.take().ok_or_else(|| fail("no ties"))?;
         before = Some((k.strip.take(), k.gcp.take()));
-        adjustment = Some(ties.solve().map_err(|e| fail(e.to_string()))?);
+        let adj = ties.solve().map_err(|e| fail(e.to_string()))?;
+        // Written now: a failure in pass 2 must not lose the solution.
+        write_beside(a.out, "adjust.txt", &adjust_file::format(&adj, &inputs))?;
+        adjustment = Some(adj);
     }
     let g = match adjustment.as_ref().or(saved.as_ref()) {
         Some(adj) => g.with_boresight_delta(adj.delta_rad),
         None => g,
     };
+    // A report of an earlier run would describe the cloud that is about to be replaced.
+    match std::fs::remove_file(beside(a.out, "report.html")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(fail(format!("cannot replace the old report: {e}")));
+        }
+        _ => {}
+    }
     let mut sinks = new_sinks(true, false);
     let n = scan_pass(
         &scan,
@@ -318,15 +337,13 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         return Err(fail("point count differs from the writer's count"));
     }
 
-    let trajectory = if a.trajectory.is_some() {
-        "sbet"
-    } else {
-        "sbg"
+    let adjust = match (&adjustment, &saved) {
+        (Some(_), _) => "solved",
+        (None, Some(_)) => "applied",
+        _ => "none",
     };
-    let calibration = if a.calib.is_some() { "user" } else { "flight" };
-    let overrides = applied(a.overrides.is_some());
     let mut out = format!(
-        "trajectory: {}\ncalibration: {calibration}\noverrides: {overrides}\nlines: {}\npackets: {}\npackets_bad_utc: {}\nreturns: {}\noutside_window: {}\nscan_angle_dropped: {}\noutside_trajectory: {}\npoints_written: {}\ncrs: EPSG:{}\nseconds: {:.1}\n",
+        "trajectory: {}\ncalibration: {calibration}\noverrides: {overrides}\nadjust: {adjust}\nlines: {}\npackets: {}\npackets_bad_utc: {}\nreturns: {}\noutside_window: {}\nscan_angle_dropped: {}\noutside_trajectory: {}\npoints_written: {}\ncrs: EPSG:{}\nseconds: {:.1}\n",
         trajectory,
         lines.len(),
         n.packets,
@@ -348,8 +365,8 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
             adj.robust_sigma_m,
             adj.gcp_used
         ));
-        write_beside(a.out, "adjust.txt", &adjust_file::format(adj))?;
     }
+    let mut report = Ok(());
     if let Some((strip_before, gcp_before)) = before {
         let strip_before = strip_before.map(StripTally::finish);
         let gcp_before = gcp_before.map(GcpTally::finish);
@@ -372,7 +389,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
                 gcp_before.as_deref().zip(gcp.as_deref()),
                 adj,
             );
-            write_beside(a.out, "report.html", &html)?;
+            report = write_beside(a.out, "report.html", &html);
         }
     }
     if let Some(r) = &gcp {
@@ -383,7 +400,9 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     }
     std::io::stdout()
         .write_all(out.as_bytes())
-        .map_err(|e| fail(format!("cannot write output: {e}")))
+        .map_err(|e| fail(format!("cannot write output: {e}")))?;
+    // Last: the cloud and the summary are complete even when the report cannot be written.
+    report
 }
 
 /// Fixed inputs of one pass over the `.hesai` file.
@@ -529,10 +548,14 @@ fn scan_pass(
 }
 
 /// `<out_stem>_<suffix>` next to the output.
-fn write_beside(out: &Path, suffix: &str, text: &str) -> Result<(), CliError> {
+fn beside(out: &Path, suffix: &str) -> PathBuf {
     let stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
-    let path = out.with_file_name(format!("{stem}_{suffix}"));
-    std::fs::write(&path, text).map_err(|e| fail(format!("cannot write {suffix}: {e}")))
+    out.with_file_name(format!("{stem}_{suffix}"))
+}
+
+fn write_beside(out: &Path, suffix: &str, text: &str) -> Result<(), CliError> {
+    std::fs::write(beside(out, suffix), text)
+        .map_err(|e| fail(format!("cannot write {suffix}: {e}")))
 }
 
 /// Trajectory from an SBET file. SBET time is seconds of week: the week is the one that puts the
