@@ -37,6 +37,8 @@ pub struct StripReport {
 /// Collects heights per (cell, line) while a cloud is written.
 pub struct StripTally {
     cell_m: f64,
+    // shortcut: one entry per (1 m cell, line) of the whole flight, memory grows with the area flown
+    // (about 1.3 GB process peak on sample1); subsample cells or tile the area when flights get larger.
     cells: HashMap<(i64, i64, u16), Welford>,
 }
 
