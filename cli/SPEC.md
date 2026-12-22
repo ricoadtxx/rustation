@@ -1,7 +1,7 @@
 # SPEC: rustation-cli
 
 ## Tujuan
-Biner `rustation`: antarmuka baris perintah untuk seluruh alur, dari berkas mentah sampai LAS berwarna. Subcommand: `info` (v0.1 langkah 1), `process` (langkah 2.5), `ppk`, dan `sbet` (langkah 4c).
+Biner `rustation`: antarmuka baris perintah untuk seluruh alur, dari berkas mentah sampai LAS berwarna. Subcommand: `info` (v0.1 langkah 1), `process` (langkah 2.5), `ppk`, dan `sbet` (langkah 4c), `convert` (langkah 8e).
 
 ## API publik
 Biner `rustation`:
@@ -50,6 +50,8 @@ Biner `rustation`:
 - `sbet <folder_penerbangan> -o <out.sbet> --base-llh <lat,lon,h> [opsi base dan PPK yang sama dengan ppk]`: PPK (rantai `ppk`, berkas antara di `<out_stem>_ppk/`), `ins::read_imu`, `geo::trajectory_from_sbg` (hanya untuk awal filter), lever arm dari header `*.ys` (wajib ada), `ins::forward`, `ins::smooth`, lalu SBET (laju IMU) di `-o` dan smrmsg di `<out_stem>_smrmsg.out` (satu folder dengan `-o`). Format: `docs/research/sbet.md`. Ekstensi `-o` wajib `.sbet`.
   - Galat pemakaian seperti `ppk` (pesan menyebut `sbet`); tanpa `*.ys` atau lever arm: galat (kode 1). Penerbangan melewati batas minggu GPS: galat (kode 1).
   - Keluaran stdout setelah sukses, hitungan dan statistik saja: baris base dan SNR mask yang sama dengan `ppk`, `ppk_epochs`, `ppk_fix_pct`, `updates_used`, `updates_rejected`, `updates_forced`, `mean_nis`, `sep_h_rms_m`, `sep_v_rms_m`, `sep_roll_pitch_rms_deg`, `sep_heading_rms_deg` (maju vs terhaluskan), `sigma_h_mean_m`, `sigma_v_mean_m`, `sigma_roll_mean_deg`, `sigma_pitch_mean_deg`, `sigma_heading_mean_deg` (rata-rata atas record smoother), `sbet_records`, `smrmsg_records`, `seconds`. Tanpa posisi, lever arm, atau nilai kalibrasi.
+  - Laporan: juga menulis `<out_stem>_sbet_report.html` di folder `-o` (laporan lama dengan nama itu dihapus sebelum SBET ditulis), satu halaman mandiri tanpa JS, bisa dicetak ke PDF, teks Inggris: Inputs (sumber trajektori, jenis tinggi base, sumber geoid, tinggi antena dan sumbernya, SNR mask), PPK (epoch, persen fix/float/single penerbangan; per jalur seperti `ppk`), Filter (update dipakai/ditolak/dipaksa, rata-rata NIS), separasi maju/mundur, rata-rata simpangan baku taksiran, dan grafik SVG sigma horizontal dan vertikal terhadap detik sejak awal trajektori (paling banyak 1000 titik, nilai terbesar tiap kelompok). Nilai tidak hingga ditulis `-`. Tanpa posisi, koordinat base, lever arm, nama berkas, nomor seri, nilai kalibrasi, atau jam (deterministik).
+- `convert <in.las|in.laz> -o <out.las|out.laz> [--overwrite] [--progress]`: menulis ulang point cloud buatan RUSTATION (LAS 1.4 PDRF 6/7) dengan kompresi yang dipilih ekstensi `-o`; titik, header, dan VLR tetap (aturan di `lasio/SPEC.md`). Keluaran yang sudah ada adalah galat (kode 1) tanpa `--overwrite`. Stdout: `points: <n>`, `seconds: <x.x>`. `--progress`: baris `progress: <0..100>` di stderr seperti `process`.
 - Argumen lain: mencetak galat dan usage ke stderr, lalu keluar dengan kode 2.
 
 ## Invariant

@@ -1,4 +1,5 @@
-//! LAS 1.4 (PDRF 6/7) and LAZ streaming writer, and a decimating reader for display.
+//! LAS 1.4 (PDRF 6/7) and LAZ streaming writer, LAS/LAZ recompression, and a decimating reader for
+//! display.
 //! See `SPEC.md`.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
@@ -9,7 +10,9 @@ use std::path::{Path, PathBuf};
 
 use rustation_time::GpsTime;
 
+mod convert;
 mod read;
+pub use convert::convert;
 pub use read::{Cloud, CloudPoint, read_cloud};
 
 /// Coordinate scale of all three axes, in metres.
@@ -91,7 +94,7 @@ pub enum LasioError {
         path: PathBuf,
         reason: &'static str,
     },
-    /// The progress callback of [`read_cloud`] asked to stop.
+    /// The progress callback of [`read_cloud`] or [`convert`] asked to stop.
     Cancelled,
 }
 

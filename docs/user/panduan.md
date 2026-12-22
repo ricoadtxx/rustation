@@ -122,7 +122,7 @@ Batasan:
 
 ## 10. Membaca hasil
 
-Tiap proses membuat folder baru `<keluaran>\<nama penerbangan>\` (lalu `<nama>_2`, dan seterusnya); hasil lama tidak pernah ditimpa. Isinya `<nama>.laz`. Dengan trajektori sendiri juga `<nama>.sbet`, berkas akurasi `<nama>_smrmsg.out`, dan folder kerja `<nama>_ppk` (memuat posisi base). Dengan nilai kalibrasi yang diketik juga `<nama>_overrides.yaml` (nilai kalibrasi). Dengan strip adjustment juga `<nama>_adjust.txt` (koreksi, yang merupakan nilai kalibrasi) dan `<nama>_report.html` (buka di peramban; cetak ke PDF bila perlu). Jangan bagikan `<nama>_ppk`, `<nama>_overrides.yaml`, atau `<nama>_adjust.txt`.
+Tiap proses membuat folder baru `<keluaran>\<nama penerbangan>\` (lalu `<nama>_2`, dan seterusnya); hasil lama tidak pernah ditimpa. Isinya `<nama>.laz`. Dengan trajektori sendiri juga `<nama>.sbet`, laporannya `<nama>_sbet_report.html`, berkas akurasi `<nama>_smrmsg.out`, dan folder kerja `<nama>_ppk` (memuat posisi base). Dengan nilai kalibrasi yang diketik juga `<nama>_overrides.yaml` (nilai kalibrasi). Dengan strip adjustment juga `<nama>_adjust.txt` (koreksi, yang merupakan nilai kalibrasi) dan `<nama>_report.html` (buka di peramban; cetak ke PDF bila perlu). Jangan bagikan `<nama>_ppk`, `<nama>_overrides.yaml`, atau `<nama>_adjust.txt`.
 
 Sistem koordinat point cloud: **UTM WGS84**, zona dipilih dari penerbangan, tinggi adalah tinggi **elipsoid**. Bila proyek Anda memakai tinggi ortometrik atau datum lain, konversikan di perangkat lunak GIS atau CAD.
 
@@ -171,7 +171,12 @@ Di tampilan 3D: **Tampak atas**, **Perspektif**, **Paskan**; warna menurut tingg
 .\rustation.exe ppk <folder_penerbangan> -o out.pos --base-llh <lat,lon,h>
 .\rustation.exe sbet <folder_penerbangan> -o out.sbet --base-llh <lat,lon,h>
 .\rustation.exe process <folder_penerbangan> -o out.laz --trajectory out.sbet
+.\rustation.exe convert out.laz -o out.las
 ```
+
+`convert` menulis ulang point cloud buatan RUSTATION sebagai LAS atau LAZ (dipilih ekstensi `-o`) tanpa mengubah titik atau sistem koordinatnya. Berkas yang sudah ada tidak ditimpa kecuali dengan `--overwrite`; `--progress` menampilkan persentase. Berkas LAS beberapa kali lebih besar daripada LAZ, jadi periksa ruang disk.
+
+`sbet` juga menulis `out_sbet_report.html` di samping `out.sbet`: pengaturan proses, persentase fix PPK, angka filter, dan grafik ketidakpastian taksiran, tanpa posisi atau nama berkas (teks laporan berbahasa Inggris). Angkanya adalah perkiraan filter sendiri, bukan akurasi terukur.
 
 Opsi `process` yang berguna: `--gcp <berkas>`, `--adjust`, `--strips`, `--zone <misalnya 48S>`, `--scan-angle <derajat>`, `--calib <folder>`, `--overrides <yaml>`, `--color` (dengan `--photos`, `--camera-calib`, `--photo-latency`), `--ortho <berkas.tif>`, `--progress`. Opsi `ppk` dan `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` dengan `--geoid-n <meter>|sbg`, `--base-ant-h <meter>|header`, `--snr-mask <dB-Hz>|off`. Beri tanda kutip pada jalur yang memuat spasi.
 

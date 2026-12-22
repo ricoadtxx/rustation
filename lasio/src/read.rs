@@ -11,7 +11,7 @@ use crate::{ADJUSTED_GPS_OFFSET_NS, LasioError, NS_PER_S, backend};
 
 /// Points decoded per step; also the progress and cancel granularity. Large enough for the
 /// parallel LAZ decompressor to work on several 50000-point chunks at once.
-const BATCH_POINTS: usize = 200_000;
+pub(crate) const BATCH_POINTS: usize = 200_000;
 /// Bounds the decode buffer when a header declares very long records.
 const BATCH_BYTES: usize = 16 << 20;
 /// Largest `offset to point data`, and largest padding between the points and the first
@@ -210,7 +210,7 @@ fn bytes_at<const N: usize>(file: &mut File, at: u64) -> io::Result<[u8; N]> {
 /// Checks every size `las` 0.11 trusts while reading the header, before it reads anything:
 /// the VLRs, the bytes up to the point data, the padding after uncompressed points and the
 /// first extended record (the only one it reads). `Some` is the reason to reject the file.
-fn check_header(file: &mut File) -> io::Result<Option<&'static str>> {
+pub(crate) fn check_header(file: &mut File) -> io::Result<Option<&'static str>> {
     let len = file.metadata()?.len();
     // 227 bytes is the smallest header (LAS 1.0 to 1.2).
     if len < 227 {

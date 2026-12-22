@@ -12,6 +12,8 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 - The scanner model is the YellowScan Qube 640 (was written Qube 240). `geo::QUBE240_AXIS_MAP` is renamed `QUBE640_AXIS_MAP`; its value, measured from flight data, is unchanged.
 
 ### Added
+- `rustation convert <in.las|in.laz> -o <out.las|out.laz>` rewrites a RUSTATION point cloud as LAS or LAZ without changing its points or header; `--overwrite` and `--progress`.
+- `rustation sbet` writes `<out_stem>_sbet_report.html`: a self-contained page (printable to PDF) with the run settings, PPK fix percentages per survey line, filter figures, forward/backward separation and a plot of the estimated standard deviations. No positions or file names.
 - `rustation ppk` and `sbet` report the SNR mask and how many rover L1 observations lie below it (low satellites included); `sbet` also reports the base height type and antenna height used.
 - Windows release package: a zip with `rustation`, the desktop application, the RTKLIB-EX tools and the licence notices, with a `.sha256` file; no Visual C++ Redistributable needed. User guide in English and Indonesian (`docs/user/`).
 - Desktop application: a Colouring dialog that colours the point cloud from the flight's aerial photos or from a GeoTIFF orthomosaic, per project or per flight; typed camera calibration values now take effect with aerial photos, and the progress card shows a percentage.
