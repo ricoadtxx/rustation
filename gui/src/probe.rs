@@ -4,11 +4,22 @@
 use crate::job::Wake;
 use crate::options::{self, Field, Problem, Values};
 use crate::project::{FILE_NAME, Project, leftovers, summary};
+use crate::station::{self, Looks};
 use crate::yaml::FileError;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::SystemTime;
+
+/// Runs the wake-up when a worker ends, also by panic. Make it a local of the worker before the
+/// sender, so the channel is closed when the UI looks.
+pub(crate) struct WakeOnDrop(pub Wake);
+
+impl Drop for WakeOnDrop {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
 
 /// What is wrong, if anything, with each path that was looked at.
 pub type Files = BTreeMap<(Field, String), Option<Problem>>;
@@ -17,10 +28,15 @@ pub struct Found {
     pub files: Files,
     /// [`leftovers`] of the output folder.
     pub leftovers: Vec<String>,
+    /// Number of files in the result folder, by flight folder.
+    pub results: BTreeMap<PathBuf, usize>,
+    pub looks: Looks,
 }
 
-/// Looks at every path of the project's and the flights' settings, and at the output folder.
-pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
+/// Looks at every path of the project's and the flights' settings, at the output folder, and at
+/// what the trajectory settings are checked against ([`station::look`], which reuses `previous`
+/// for files that did not change).
+pub fn spawn(project: &Project, rtklib: &str, previous: &Looks, wake: Wake) -> Receiver<Found> {
     let own = project.flights.iter().flat_map(|f| {
         [&f.trajectory, &f.calib, &f.color]
             .into_iter()
@@ -42,6 +58,25 @@ pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
         .chain(defaults)
         .collect();
     let output = project.output.clone();
+    let result_folders: Vec<(PathBuf, PathBuf)> = project
+        .flights
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| {
+            let file = project.result_file(i)?;
+            Some((f.folder.clone(), file.parent()?.to_owned()))
+        })
+        .collect();
+    let flights: Vec<(PathBuf, Values)> = project
+        .flights
+        .iter()
+        .zip(&effective)
+        .map(|(f, v)| (f.folder.clone(), v.clone()))
+        .collect();
+    let outputs: Vec<Option<PathBuf>> = (0..project.flights.len())
+        .map(|i| project.result_file(i))
+        .collect();
+    let (rtklib, previous) = (rtklib.to_owned(), previous.clone());
     let (send, receive) = channel();
     std::thread::spawn(move || {
         let mut files = Files::new();
@@ -50,10 +85,20 @@ pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
                 .entry((field, path))
                 .or_insert_with_key(|(f, p)| options::check_path(*f, p));
         }
+        let results = result_folders
+            .into_iter()
+            .filter_map(|(flight, dir)| {
+                let entries = std::fs::read_dir(dir).ok()?;
+                let files = entries.flatten().filter(|e| e.path().is_file());
+                Some((flight, files.count()))
+            })
+            .collect();
         // the receiver is gone when a newer look replaced this one
         let _ = send.send(Found {
             files,
             leftovers: leftovers(&output),
+            looks: station::look(&flights, &outputs, &rtklib, &previous),
+            results,
         });
         wake();
     });
@@ -63,7 +108,8 @@ pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
 /// What the card of a readable recent project shows.
 pub struct Summary {
     pub name: String,
-    pub flights: usize,
+    /// The folder of each flight.
+    pub flights: Vec<PathBuf>,
     /// When the project file was last written.
     pub changed: Option<SystemTime>,
 }
@@ -128,7 +174,7 @@ pub fn shared_photos(project: &Project, i: usize) -> bool {
         } else {
             typed.to_owned()
         };
-        // canonical values hold the field only when photos are the source
+        // canonical values hold the field only when it has an effect
         (!typed.is_empty()).then(|| PathBuf::from(typed))
     };
     folder(i).is_some_and(|mine| {
@@ -153,7 +199,10 @@ mod tests {
         let dirs = [root.join("a"), root.join("none")].map(|d| d.display().to_string());
         let cards: BTreeMap<String, Card> = recent(&dirs, Arc::new(|| {})).iter().collect();
         let card = cards[&dirs[0]].as_ref().unwrap();
-        assert_eq!((card.name.as_str(), card.flights), ("Block A", 1));
+        assert_eq!(
+            (card.name.as_str(), &card.flights),
+            ("Block A", &vec![root.join("flight")])
+        );
         assert!(card.changed.is_some());
         assert!(cards[&dirs[1]].is_err());
 
@@ -179,7 +228,7 @@ mod tests {
         p.options.insert(Field::ColorSource, "photos".into());
         let v = p.effective(0);
         let look = |p: &Project| {
-            spawn(p, Arc::new(|| {}))
+            spawn(p, "", &Looks::default(), Arc::new(|| {}))
                 .recv_timeout(Duration::from_secs(30))
                 .unwrap()
                 .files
@@ -249,7 +298,7 @@ mod tests {
             .insert(Field::CalibFolder, root.join("none").display().to_string());
         assert_eq!(problems(&p.options, &Files::new()), None);
 
-        let found = spawn(&p, Arc::new(|| {}))
+        let found = spawn(&p, "", &Looks::default(), Arc::new(|| {}))
             .recv_timeout(Duration::from_secs(30))
             .unwrap();
         assert_eq!(found.leftovers, ["_unfinished_x"]);

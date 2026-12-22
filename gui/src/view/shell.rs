@@ -43,6 +43,47 @@ impl App {
             if response.clicked() {
                 self.open_dialog(Kind::Settings, response.id);
             }
+            // above Settings
+            let active = dialog == Some(Kind::Export);
+            let response = button(ui, open, Icon::Export, Text::Export, active);
+            if response.clicked() {
+                self.open_dialog(Kind::Export, response.id);
+            }
+        });
+    }
+
+    /// What is going on at the left, the selected flight's CRS and points at the right.
+    pub(crate) fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.lang;
+        let loading_cloud = self.viewer.as_ref().and_then(|v| v.cloud_progress());
+        let activity = if let Some(batch) = &self.batch {
+            let (i, n) = batch.position();
+            text::processing_of(lang, i, n, batch.progress())
+        } else if self.tracks.loading() {
+            Text::LoadingTrack.get(lang).to_owned()
+        } else if let Some(fraction) = loading_cloud {
+            text::loading_cloud(lang, fraction)
+        } else if let Some((title, _)) = &self.notice {
+            title.get(lang).to_owned()
+        } else {
+            Text::Ready.get(lang).to_owned()
+        };
+        let epsg = self
+            .project
+            .as_ref()
+            .zip(self.selected)
+            .and_then(|(p, i)| p.flights.get(i))
+            .and_then(|f| {
+                f.epsg()
+                    .or_else(|| Some(self.tracks.track(&f.folder)?.epsg))
+            });
+        let points = self.viewer.as_ref().and_then(|v| v.points());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(activity).small().color(style::MUTED));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let right = text::status_points(lang, epsg, points);
+                ui.label(RichText::new(right).small().color(style::MUTED));
+            });
         });
     }
 
@@ -81,7 +122,7 @@ impl App {
 
     pub(crate) fn progress_card(&mut self, ctx: &egui::Context) {
         let lang = self.settings.lang;
-        if self.batch.is_none() {
+        if !self.busy() {
             return;
         }
         let margin = style::PROGRESS_CARD_MARGIN;
@@ -94,6 +135,10 @@ impl App {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = style::PROGRESS_CARD_GAP;
                 self.notice(ui);
+                if self.export.running() {
+                    self.export_progress(ui);
+                    return;
+                }
                 let Some(batch) = &mut self.batch else {
                     return;
                 };

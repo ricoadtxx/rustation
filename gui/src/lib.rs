@@ -1,12 +1,19 @@
 //! Desktop application: logic independent of egui, plus the theme (`style`) and the 3D viewer
 //! (`viewer`). The screens are in `main.rs`. See `SPEC.md`.
 
+pub mod calib_view;
+pub mod edits;
+pub mod flights;
 pub mod job;
+pub mod open;
 pub mod options;
 pub mod probe;
 pub mod project;
 pub mod settings;
+pub mod station;
+pub mod strip_report;
 pub mod style;
 pub mod text;
+pub mod track;
 pub mod viewer;
 pub mod yaml;

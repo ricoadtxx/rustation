@@ -56,7 +56,7 @@ fn line(
 }
 
 /// The path, with its middle left out as far as needed to fit `width`.
-fn fitted(ui: &egui::Ui, path: &str, width: f32) -> String {
+pub(crate) fn fitted(ui: &egui::Ui, path: &str, width: f32) -> String {
     let fits = |s: &str| {
         let font = FontId::proportional(style::FONT_SMALL);
         let galley = ui
@@ -87,7 +87,7 @@ fn card(ui: &mut egui::Ui, lang: Lang, dir: &str, read: Option<&Card>) -> Option
     let (name, detail, changed) = match read {
         Some(Ok(s)) => (
             s.name.clone(),
-            text::flight_count(lang, s.flights),
+            text::flight_count(lang, s.flights.len()),
             s.changed.map(|at| text::changed(lang, at)),
         ),
         Some(Err(e)) => (
@@ -203,6 +203,7 @@ impl App {
     pub(crate) fn home(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = style::HOME_GAP;
         self.header(ui);
+        self.tabs(ui);
         if self.new_form {
             ui.scope(|ui| {
                 ui.set_max_width(style::HOME_FIELD_WIDTH);
@@ -211,7 +212,9 @@ impl App {
             });
         }
         ui.separator();
-        if self.settings.recent.is_empty() {
+        if self.past.shown {
+            self.past_flights(ui);
+        } else if self.settings.recent.is_empty() {
             self.no_projects(ui);
         } else {
             self.recent(ui);
@@ -241,7 +244,12 @@ impl App {
                     self.pick = Some(Pick::OpenProject);
                     ui.ctx().request_repaint();
                 }
-                let label = Text::SearchProjects.get(lang);
+                let label = if self.past.shown {
+                    Text::SearchFlights
+                } else {
+                    Text::SearchProjects
+                }
+                .get(lang);
                 let search = ui.add(
                     egui::TextEdit::singleline(&mut self.search)
                         .hint_text(label)
@@ -254,7 +262,25 @@ impl App {
         ui.label(RichText::new(Text::DropHint.get(lang)).color(style::MUTED));
     }
 
-    fn toggle_new_form(&mut self) {
+    fn tabs(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.lang;
+        ui.horizontal(|ui| {
+            for (past, name) in [(false, Text::Projects), (true, Text::PastFlights)] {
+                let on = self.past.shown == past;
+                let name = name.get(lang);
+                let response = ui.add(egui::Button::selectable(on, name));
+                let enabled = ui.is_enabled();
+                response.widget_info(|| WidgetInfo::selected(Role::Tab, enabled, on, name));
+                if response.clicked() && !on {
+                    self.past.leave();
+                    self.past.shown = past;
+                }
+            }
+        });
+    }
+
+    pub(crate) fn toggle_new_form(&mut self) {
+        self.past.add_checked = false;
         self.new_form = !self.new_form;
         if self.fields.location.is_empty() {
             self.fields.location = project::default_location();
@@ -276,12 +302,24 @@ impl App {
         if let Some(dir) = &dir {
             ui.label(RichText::new(dir.display().to_string()).color(style::MUTED));
         }
+        if self.past.add_checked {
+            ui.label(text::checked_flights(lang, self.past.chosen().len()));
+        }
         if ui
             .add_enabled(dir.is_some(), egui::Button::new(Text::Create.get(lang)))
             .clicked()
             && let Some(dir) = dir
         {
+            // taken before `show_project`, which drops the checks
+            let add = if self.past.add_checked {
+                self.past.chosen()
+            } else {
+                Vec::new()
+            };
             self.show_project(Project::create(&dir, self.fields.name.trim()));
+            if self.project.is_some() && !add.is_empty() {
+                self.import(add);
+            }
         }
     }
 

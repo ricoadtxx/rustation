@@ -18,6 +18,12 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 bytemuck = { version = "1", features = ["derive"] }
 rustation-lasio = { path = "../lasio" }
 rustation-time = { path = "../time" }
+# `.sbg` date of past flights and the calibration view.
+rustation-parse = { path = "../parse" }
+# What the trajectory settings are checked against: the base RINEX header, the RTKLIB search rule,
+# and an SBET file with the pipeline's own time handling.
+rustation-gnss = { path = "../gnss" }
+rustation-ins = { path = "../ins" }
 
 # wgpu backends differ per platform (ADR-005).
 [target.'cfg(windows)'.dependencies]
@@ -34,7 +40,8 @@ winit = { version = "0.30", default-features = false, features = ["wayland-dlope
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }
 
 [dev-dependencies]
-rustation-parse = { path = "../parse" }
+# Sample flights of `data/`, for one track test.
+rustation-testdata = { path = "../testdata" }
 
 # Not a data-path crate: the workspace no-panic lints are not inherited (ADR-001).
 [lints]

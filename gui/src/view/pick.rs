@@ -4,8 +4,10 @@
 use crate::{App, typed};
 use eframe::egui::{self, Role, WidgetInfo};
 use rfd::FileDialog;
+use rustation_gui::calib_view::Kind;
 use rustation_gui::options::{Field, Group, Values};
 use rustation_gui::project::{Project, default_location};
+use rustation_gui::strip_report;
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
 use std::path::{Path, PathBuf};
@@ -18,6 +20,14 @@ pub enum Pick {
     Location,
     OpenProject,
     Rtklib,
+    /// A folder to search for past flights.
+    DataFolder,
+    /// Where exported clouds go.
+    ExportTarget,
+    /// A calibration folder to look at; stored nowhere.
+    ViewCalibration(Kind),
+    /// Where to copy the report page of a flight's result.
+    SaveReport(usize),
     /// A path option of the project, or of one flight's own settings.
     Option(Field, Option<usize>),
 }
@@ -83,6 +93,7 @@ fn filter(lang: Lang, field: Field) -> Option<(&'static str, Vec<String>)> {
             (Text::FilterRinex, all)
         }
         Field::Gcp => (Text::FilterGcp, list(&["txt", "csv"])),
+        Field::SbetFile => (Text::FilterSbet, list(&["sbet", "out"])),
         Field::OrthoFile => (Text::FilterTiff, list(&["tif", "tiff"])),
         Field::OverrideFile => (Text::FilterYaml, list(&["yaml", "yml"])),
         _ => return None,
@@ -135,8 +146,62 @@ impl App {
                     self.save_settings();
                 }
             }
+            Pick::ExportTarget => {
+                if let Some(dir) = self.folder(frame, &self.export.target.clone()) {
+                    self.export.target = dir;
+                }
+            }
+            Pick::DataFolder => {
+                for dir in dialog(frame, "").pick_folders().unwrap_or_default() {
+                    if let Some(dir) = self.as_text(dir)
+                        && !self.settings.data_folders.contains(&dir)
+                    {
+                        self.settings.data_folders.push(dir);
+                        self.past.rescan();
+                        self.save_settings();
+                    }
+                }
+            }
+            Pick::ViewCalibration(kind) => {
+                if let Some(dialog_state) = &mut self.dialog {
+                    let page = dialog_state.view(kind);
+                    let current = page
+                        .browsed
+                        .as_deref()
+                        .and_then(Path::to_str)
+                        .unwrap_or_default();
+                    if let Some(dir) = dialog(frame, current).pick_folder() {
+                        page.browsed = Some(dir);
+                    }
+                }
+            }
             Pick::Option(field, scope) => self.pick_option(frame, field, scope),
+            Pick::SaveReport(i) => self.save_report(frame, i),
         }
+    }
+
+    /// The dialog asks before it replaces a file; the copy runs on its own thread.
+    fn save_report(&mut self, frame: &eframe::Frame, i: usize) {
+        let Some(from) = self.report_file(i) else {
+            return;
+        };
+        let name = from
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        let to = dialog(frame, "")
+            .set_file_name(name)
+            .add_filter("HTML", &["html"])
+            .save_file();
+        let Some(to) = to else {
+            return;
+        };
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let copied = strip_report::copy_report(&from, &to);
+            let _ = send.send(copied.map_err(|e| format!("{}: {e}", to.display())));
+        });
+        self.saving = Some(receive);
     }
 
     fn folder(&mut self, frame: &eframe::Frame, current: &str) -> Option<String> {
@@ -185,6 +250,11 @@ impl App {
             return;
         };
         values.insert(field, picked);
+        if field == Field::Gcp
+            && let Some(dialog) = &mut self.dialog
+        {
+            dialog.strips.gcp_picked();
+        }
         self.stale = true;
         self.save_project();
     }

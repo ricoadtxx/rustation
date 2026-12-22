@@ -60,6 +60,9 @@ fields! {
         BaseObs => "base_obs",
         Snr => "snr_mask",
         SnrValue => "snr_mask_value",
+        SbetFile => "sbet_file",
+        // information only: never a pipeline argument, never makes a result outdated
+        Datum => "base_datum",
     }
     Calibration {
         CalibFolder => "calib_folder",
@@ -102,6 +105,17 @@ fields! {
         OrthoFile => "ortho_file",
     }
 }
+
+/// Datums offered for the typed base position; the empty value is "not stated". Nothing is
+/// transformed.
+pub const DATUMS: [&str; 6] = [
+    "WGS84 (G2139)",
+    "ITRF2020",
+    "ITRF2014",
+    "ITRF2008",
+    "SRGI2013",
+    "DGN95",
+];
 
 /// Keys of the override file, in the order of [`INTRINSICS`].
 const INTRINSIC_KEYS: [&str; 10] = ["f", "px", "py", "s", "a", "k1", "k2", "k3", "t1", "t2"];
@@ -171,6 +185,18 @@ pub enum Problem {
     NoPhotos,
     /// The same for the camera calibration.
     NoCameraCalib,
+    /// The SBET file cannot be used by the pipeline.
+    SbetUnreadable,
+    /// The SBET file covers less than half of the flight.
+    SbetNoCoverage,
+    /// No base file is chosen and the flight folder has none, or more than one.
+    NoBaseObs,
+    ManyBaseObs,
+    /// The typed latitude is on the other side of the equator than the RINEX header says; `true`
+    /// when it should be south.
+    LatSign(bool),
+    /// The same for the longitude; `true` when it should be west.
+    LonSign(bool),
 }
 
 /// The value as used: trimmed, without the quotes of Explorer's "Copy as path".
@@ -188,7 +214,8 @@ pub fn relevant(v: &Values, f: Field) -> bool {
         OrthoFile => get(v, ColorSource) == "ortho",
         // no effect: the pipeline takes one camera, number 0; the key stays so old projects open
         CameraIndex => false,
-        Lat | Lon | Height | HeightType | Antenna | BaseObs | Snr => own,
+        Lat | Lon | Height | HeightType | Antenna | BaseObs | Snr | Datum => own,
+        SbetFile => get(v, Source) == "file",
         Geoid => own && get(v, HeightType) == "orthometric",
         GeoidN => relevant(v, Geoid) && get(v, Geoid) == "typed",
         AntennaH => own && get(v, Antenna) == "typed",
@@ -221,7 +248,7 @@ pub fn canonical(v: &Values) -> Values {
     };
     Field::ALL
         .iter()
-        .filter(|&&f| relevant(v, f) && !get(v, f).is_empty())
+        .filter(|&&f| relevant(v, f) && !get(v, f).is_empty() && f != Field::Datum)
         .filter(|&&f| !(unused_camera && is_camera(f)) && !default_latency(f))
         .filter(|&&f| !(f == Field::Override && camera_only && get(v, f) == "typed"))
         .map(|&f| (f, get(v, f).to_owned()))
@@ -229,8 +256,9 @@ pub fn canonical(v: &Values) -> Values {
 }
 
 /// The fields that hold a path.
-pub const PATHS: [Field; 7] = [
+pub const PATHS: [Field; 8] = [
     Field::BaseObs,
+    Field::SbetFile,
     Field::CalibFolder,
     Field::OverrideFile,
     Field::Gcp,
@@ -307,13 +335,20 @@ pub fn check_path(f: Field, path: &str) -> Option<Problem> {
     if f != Field::Gcp {
         return None;
     }
+    gcp_count(path).err()
+}
+
+/// The number of points of a GCP file.
+pub fn gcp_count(path: &Path) -> Result<usize, Problem> {
+    let meta = std::fs::metadata(path).map_err(|_| Problem::NotFile)?;
+    if !meta.is_file() {
+        return Err(Problem::NotFile);
+    }
     if meta.len() > GCP_MAX_BYTES {
-        return Some(Problem::Unreadable);
+        return Err(Problem::Unreadable);
     }
-    match std::fs::read_to_string(path) {
-        Ok(text) => read_gcp(&text).err().map(Problem::Gcp),
-        Err(_) => Some(Problem::Unreadable),
-    }
+    let text = std::fs::read_to_string(path).map_err(|_| Problem::Unreadable)?;
+    read_gcp(&text).map(|g| g.len()).map_err(Problem::Gcp)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -380,6 +415,41 @@ pub fn parse_coordinate(text: &str, axis: Axis) -> Result<f64, Problem> {
     Ok(sign.unwrap_or(1.0) * value)
 }
 
+/// `latitude, longitude` or `latitude, longitude, height` pasted as one text. `None` unless it can
+/// only be read that way: a decimal comma is never a separator, so latitude and longitude must
+/// each carry a decimal point, a hemisphere letter or a degree sign.
+pub fn split_pasted(text: &str) -> Option<(String, String, Option<String>)> {
+    let text = text.trim().trim_matches('"');
+    let parts: Vec<&str> = if text.contains([';', '\t']) {
+        text.split([';', '\t']).map(str::trim).collect()
+    } else {
+        text.split(',').map(str::trim).collect()
+    };
+    let marked = |s: &str| s.contains(['.', '°']) || s.chars().any(char::is_alphabetic);
+    let coordinate = |s: &str, axis| marked(s) && parse_coordinate(s, axis).is_ok();
+    let (lat, lon, height) = match parts[..] {
+        [lat, lon] => (lat, lon, None),
+        [lat, lon, height] => (lat, lon, Some(height)),
+        _ => return None,
+    };
+    (coordinate(lat, Axis::Latitude)
+        && coordinate(lon, Axis::Longitude)
+        && height.is_none_or(|h| number(h).is_ok()))
+    .then(|| (lat.to_owned(), lon.to_owned(), height.map(str::to_owned)))
+}
+
+/// Writes a pasted position ([`split_pasted`]) over the typed one, so that two stations are never
+/// mixed: a height that the paste does not give is emptied. `None`: not a position, nothing is
+/// changed. `Some(true)`: a filled height was emptied.
+pub fn paste_position(v: &mut Values, pasted: &str) -> Option<bool> {
+    let (lat, lon, height) = split_pasted(pasted)?;
+    let cleared = height.is_none() && !get(v, Field::Height).is_empty();
+    v.insert(Field::Lat, lat);
+    v.insert(Field::Lon, lon);
+    v.insert(Field::Height, height.unwrap_or_default());
+    Some(cleared)
+}
+
 fn number(s: &str) -> Result<f64, Problem> {
     s.parse()
         .ok()
@@ -414,52 +484,51 @@ pub fn check(v: &Values) -> Vec<(Field, Problem)> {
     for &f in Field::ALL.iter().filter(|&&f| relevant(v, f)) {
         let s = get(v, f);
         let vector = VECTORS.iter().find(|(fields, _)| fields.contains(&f));
-        let result =
-            if s.is_empty() {
-                match f {
-                    Lat | Lon | Height | GeoidN | AntennaH | SnrValue | OverrideFile
-                    | OrthoFile => Err(Problem::Required),
-                    _ if is_lidar(f) && lidar_typed => Err(Problem::AllSix),
-                    _ => match vector {
-                        Some((fields, _)) if fields.iter().any(|&o| !get(v, o).is_empty()) => {
-                            Err(Problem::AllThree)
-                        }
-                        _ => Ok(()),
-                    },
-                }
-            } else {
-                match f {
-                    Lat => parse_coordinate(s, Axis::Latitude).map(|_| ()),
-                    Lon => parse_coordinate(s, Axis::Longitude).map(|_| ()),
-                    Height => range(s, -1000.0, 10_000.0, false),
-                    GeoidN => range(s, -150.0, 150.0, true),
-                    AntennaH => range(s, -100.0, 100.0, true),
-                    SnrValue => range(s, 0.0, 100.0, true),
-                    ScanAngle => range(s, 0.0, 180.0, false).and_then(|()| match number(s)? {
-                        n if n > 0.0 => Ok(()),
-                        _ => Err(Problem::Range(0.0, 180.0)),
-                    }),
-                    PhotoLatency => range(s, -MAX_LATENCY_S, MAX_LATENCY_S, false),
-                    BaseObs | OverrideFile | Gcp | CalibFolder | PhotoFolder | CameraFolder
-                    | OrthoFile => {
-                        if Path::new(s).is_absolute() {
-                            Ok(())
-                        } else {
-                            Err(Problem::NotFullPath)
-                        }
+        let result = if s.is_empty() {
+            match f {
+                Lat | Lon | Height | GeoidN | AntennaH | SnrValue | OverrideFile | OrthoFile
+                | SbetFile => Err(Problem::Required),
+                _ if is_lidar(f) && lidar_typed => Err(Problem::AllSix),
+                _ => match vector {
+                    Some((fields, _)) if fields.iter().any(|&o| !get(v, o).is_empty()) => {
+                        Err(Problem::AllThree)
                     }
-                    // `CameraModel::new` wants both focal lengths positive; `from_calibration`
-                    // makes fy = f * (1 + a) for |a| < 0.5 and f * a otherwise
-                    CameraF => number(s).and_then(|n| above(n, 0.0)),
-                    CameraA => number(s).and_then(|n| above(n, -0.5)),
-                    Source | HeightType | Geoid | Antenna | Snr | Override | Adjust
-                    | ColorSource => Ok(()),
-                    _ => match vector {
-                        Some((_, max)) => range(s, -max, *max, false),
-                        None => number(s).map(|_| ()),
-                    },
+                    _ => Ok(()),
+                },
+            }
+        } else {
+            match f {
+                Lat => parse_coordinate(s, Axis::Latitude).map(|_| ()),
+                Lon => parse_coordinate(s, Axis::Longitude).map(|_| ()),
+                Height => range(s, -1000.0, 10_000.0, false),
+                GeoidN => range(s, -150.0, 150.0, true),
+                AntennaH => range(s, -100.0, 100.0, true),
+                SnrValue => range(s, 0.0, 100.0, true),
+                ScanAngle => range(s, 0.0, 180.0, false).and_then(|()| match number(s)? {
+                    n if n > 0.0 => Ok(()),
+                    _ => Err(Problem::Range(0.0, 180.0)),
+                }),
+                PhotoLatency => range(s, -MAX_LATENCY_S, MAX_LATENCY_S, false),
+                BaseObs | OverrideFile | Gcp | CalibFolder | PhotoFolder | CameraFolder
+                | OrthoFile | SbetFile => {
+                    if Path::new(s).is_absolute() {
+                        Ok(())
+                    } else {
+                        Err(Problem::NotFullPath)
+                    }
                 }
-            };
+                // `CameraModel::new` wants both focal lengths positive; `from_calibration`
+                // makes fy = f * (1 + a) for |a| < 0.5 and f * a otherwise
+                CameraF => number(s).and_then(|n| above(n, 0.0)),
+                CameraA => number(s).and_then(|n| above(n, -0.5)),
+                Source | HeightType | Geoid | Antenna | Snr | Override | Adjust | ColorSource
+                | Datum => Ok(()),
+                _ => match vector {
+                    Some((_, max)) => range(s, -max, *max, false),
+                    None => number(s).map(|_| ()),
+                },
+            }
+        };
         if let Err(p) = result {
             problems.push((f, p));
         }
@@ -556,6 +625,15 @@ pub fn sbet_args(v: &Values) -> Option<Vec<OsString>> {
     Some(args)
 }
 
+/// Stores whether the strip adjustment is used.
+pub fn set_adjust(v: &mut Values, on: bool) {
+    if on {
+        v.insert(Field::Adjust, "yes".into());
+    } else {
+        v.remove(&Field::Adjust);
+    }
+}
+
 /// Arguments of `rustation process` after the flight and `-o`, without the trajectory and the
 /// typed override file (the job owns those paths).
 pub fn process_args(v: &Values) -> Vec<OsString> {
@@ -573,6 +651,8 @@ pub fn process_args(v: &Values) -> Vec<OsString> {
         (CameraFolder, "--camera-calib"),
         (PhotoLatency, "--photo-latency"),
         (OrthoFile, "--ortho"),
+        // without an own trajectory's `sbet` step, which the job adds itself
+        (SbetFile, "--trajectory"),
     ] {
         if relevant(v, f) && !get(v, f).is_empty() {
             args.extend([name.into(), get(v, f).into()]);
@@ -592,6 +672,15 @@ mod tests {
 
     fn values(list: &[(Field, &str)]) -> Values {
         list.iter().map(|&(f, s)| (f, s.to_owned())).collect()
+    }
+
+    #[test]
+    fn the_adjustment_choice_is_stored_both_ways() {
+        let mut v = values(&[(Gcp, "g")]);
+        set_adjust(&mut v, true);
+        assert_eq!(get(&v, Adjust), "yes");
+        set_adjust(&mut v, false);
+        assert_eq!(v, values(&[(Gcp, "g")]));
     }
 
     #[test]
@@ -736,6 +825,8 @@ mod tests {
         ] {
             std::fs::write(&path, content).unwrap();
             assert_eq!(check_path(Gcp, text), want.map(Problem::Gcp), "{content}");
+            let count = gcp_count(Path::new(text)).ok();
+            assert_eq!(count.is_some(), want.is_none());
         }
         std::fs::write(&path, [0xff, 0xfe]).unwrap();
         assert_eq!(check_path(Gcp, text), Some(Problem::Unreadable));
@@ -1062,5 +1153,74 @@ mod tests {
         let yaml = override_yaml(&v).unwrap();
         assert!(!yaml.contains("boresights") && !yaml.contains("camera"));
         assert!(Overrides::from_yaml(&yaml).is_ok());
+    }
+
+    #[test]
+    fn pasted_positions() {
+        for (text, height) in [
+            ("-7.5, 110.25", None),
+            ("-7.5,110.25,12", Some("12")),
+            ("7 30 15.2 S; 110 15 0.5 E; 12.5", Some("12.5")),
+            ("-7.5\t110.25\t-3", Some("-3")),
+            ("\"7.5 S, 110.25 T\"", None),
+        ] {
+            let got = split_pasted(text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(got.2.as_deref(), height, "{text}");
+        }
+        // decimal commas, single values and things that are no position
+        for text in [
+            "-7,5",
+            "110,123456",
+            "7, 5",
+            "-7,5; 110,25",
+            "-7,5,110,25",
+            "-7.5",
+            "-7.5, 110",
+            "-7.5, 110.25, x",
+            "-97.5, 110.25",
+            "-7.5, 110.25, 1, 2",
+        ] {
+            assert_eq!(split_pasted(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_pasted_position_replaces_the_whole_station() {
+        let old = values(&[(Lat, "1.5"), (Lon, "2.5"), (Height, "3")]);
+        let mut v = old.clone();
+        assert_eq!(paste_position(&mut v, "-4.5, 5.5, 6"), Some(false));
+        assert_eq!(v, values(&[(Lat, "-4.5"), (Lon, "5.5"), (Height, "6")]));
+        assert_eq!(paste_position(&mut v, "-7.5, 8.5"), Some(true));
+        assert_eq!(v, values(&[(Lat, "-7.5"), (Lon, "8.5"), (Height, "")]));
+        assert_eq!(paste_position(&mut v, "-7.5, 8.5"), Some(false));
+        let mut v = old.clone();
+        assert_eq!(paste_position(&mut v, "-7,5"), None);
+        assert_eq!(v, old);
+    }
+
+    #[test]
+    fn an_sbet_file_replaces_the_sbet_step() {
+        let v = values(&[(Source, "file")]);
+        assert_eq!(check(&v), [(SbetFile, Problem::Required)]);
+        let relative = values(&[(Source, "file"), (SbetFile, "a.sbet")]);
+        assert_eq!(check(&relative), [(SbetFile, Problem::NotFullPath)]);
+        // base fields have no effect with a file
+        let full = values(&[(Source, "file"), (SbetFile, "a.sbet"), (Lat, "junk")]);
+        assert_eq!(sbet_args(&full), None);
+        assert_eq!(process_args(&full), ["--trajectory", "a.sbet"]);
+        assert_eq!(canonical(&full), relative);
+        // and the file has none without that source
+        assert_eq!(canonical(&values(&[(SbetFile, "a.sbet")])), Values::new());
+    }
+
+    #[test]
+    fn the_datum_is_information_only() {
+        let v = values(&[(Source, "own"), (Lat, "1"), (Lon, "2"), (Height, "3")]);
+        let mut with = v.clone();
+        with.insert(Datum, DATUMS[1].into());
+        assert_eq!(canonical(&with), canonical(&v));
+        assert_eq!(check(&with), check(&v));
+        assert_eq!(sbet_args(&with), sbet_args(&v));
+        assert_eq!(process_args(&with), process_args(&v));
     }
 }

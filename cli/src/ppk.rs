@@ -241,32 +241,20 @@ pub(crate) fn parse_args<'a>(
     })
 }
 
-/// The single RINEX observation file of a folder: extension `.yyo` (e.g. `.26o`) or `.obs`.
+/// The single RINEX observation file of a folder ([`rustation_gnss::find_base_obs`]).
 fn find_base_obs(dir: &Path) -> Result<PathBuf, CliError> {
-    let entries = fs::read_dir(dir).map_err(|e| fail(format!("cannot list flight folder: {e}")))?;
-    let mut found = None;
-    for entry in entries {
-        let path = entry
-            .map_err(|e| fail(format!("cannot list flight folder: {e}")))?
-            .path();
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default();
-        // `.yyo`: two-digit year then `o`
-        let b = ext.as_bytes();
-        let rinex =
-            ext == "obs" || (b.len() == 3 && b[..2].iter().all(u8::is_ascii_digit) && b[2] == b'o');
-        if rinex && path.is_file() && found.replace(path).is_some() {
-            return Err(fail(
-                "more than one RINEX observation file in the flight folder: pick one with --base-obs",
-            ));
-        }
+    let mut found = rustation_gnss::find_base_obs(dir)
+        .map_err(|e| fail(format!("cannot list flight folder: {e}")))?
+        .into_iter();
+    match (found.next(), found.next()) {
+        (Some(path), None) => Ok(path),
+        (Some(_), Some(_)) => Err(fail(
+            "more than one RINEX observation file in the flight folder: pick one with --base-obs",
+        )),
+        _ => Err(fail(
+            "no RINEX observation file (*.yyo or *.obs) in the flight folder: give --base-obs",
+        )),
     }
-    found.ok_or_else(|| {
-        fail("no RINEX observation file (*.yyo or *.obs) in the flight folder: give --base-obs")
-    })
 }
 
 /// `<out_dir>/<out_stem>_ppk`

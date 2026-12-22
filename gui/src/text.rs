@@ -1,9 +1,13 @@
 //! Every user-visible string, in both languages (ADR-013).
 
+use crate::flights::Stamp;
 use crate::options::{Field, Problem};
+use crate::strip_report::{Change, Item, Verdict};
+use crate::track::{Track, TrackSegment, seconds};
 use crate::viewer::SegmentKind;
 use crate::yaml::{FileError, Reason};
 use rustation_geo::GcpError;
+use rustation_time::GpsTime;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -109,6 +113,109 @@ texts! {
     ),
     SearchProjects => ("Cari proyek", "Search projects"),
     NoMatch => ("Tidak ada proyek yang cocok.", "No project matches."),
+    PastFlights => ("Penerbangan lama", "Past flights"),
+    AddDataFolder => ("Tambah folder data", "Add data folder"),
+    RemoveFromList => ("Hapus dari daftar", "Remove from the list"),
+    Rescan => ("Pindai ulang", "Rescan"),
+    NoDataFolder => ("Belum ada folder data", "No data folder yet"),
+    NoDataFolderHint => (
+        "Tambahkan folder yang berisi penerbangan lama. Isinya hanya dibaca, tidak diubah.",
+        "Add a folder that holds past flights. It is only read, never changed."
+    ),
+    Scanning => ("Memindai...", "Scanning..."),
+    NoFlightFound => (
+        "Tidak ditemukan penerbangan (folder dengan tepat satu .sbg, .hesai, dan .ys, paling dalam 3 tingkat).",
+        "No flight found (a folder with exactly one .sbg, .hesai and .ys, at most 3 levels down)."
+    ),
+    NoFlightMatch => ("Tidak ada penerbangan yang cocok.", "No flight matches."),
+    SearchFlights => ("Cari penerbangan", "Search flights"),
+    ColumnFlight => ("Penerbangan", "Flight"),
+    ColumnDate => ("Waktu (UTC)", "Time (UTC)"),
+    ColumnSize => ("Ukuran", "Size"),
+    ColumnSbet => ("SBET", "SBET"),
+    ColumnLas => ("LAS", "LAS"),
+    ColumnProjects => ("Proyek", "Projects"),
+    Yes => ("ada", "yes"),
+    AddToProject => ("Tambah ke proyek", "Add to project"),
+    ViewFolder => ("Folder kalibrasi yang dilihat", "Calibration folder to view"),
+    ViewProjectFolder => ("Kembali ke folder proyek", "Back to the project's folder"),
+    NoteView => (
+        "Hanya untuk dilihat: nilai dibaca dari berkas, tidak disimpan dan tidak diubah.",
+        "For viewing only: the values are read from the files, not stored and not changed."
+    ),
+    NoteViewOverride => (
+        "Penimpaan kalibrasi sedang aktif: pemrosesan memakai nilai yang ditimpa, bukan hanya isi berkas ini.",
+        "A calibration override is active: processing uses the overridden values, not this file alone."
+    ),
+    NoViewFolder => (
+        "Belum ada folder. Pilih folder untuk melihat isinya.",
+        "No folder yet. Browse to a folder to view it."
+    ),
+    ReadingCalibration => ("Membaca kalibrasi...", "Reading the calibration..."),
+    NoProfile => (
+        "Tidak ada berkas .profile di folder ini.",
+        "There is no .profile file in this folder."
+    ),
+    NoCamera => (
+        "Tidak ada berkas .camera di folder ini.",
+        "There is no .camera file in this folder."
+    ),
+    AmbiguousProfile => (
+        "Ambigu: ada lebih dari satu .profile, pemrosesan akan menolak folder ini.",
+        "Ambiguous: there is more than one .profile, processing refuses this folder."
+    ),
+    AmbiguousCamera => (
+        "Ambigu: ada lebih dari satu .camera, pemrosesan akan menolak folder ini.",
+        "Ambiguous: there is more than one .camera, processing refuses this folder."
+    ),
+    ManyCameras => (
+        "Berkas ini memuat bukan tepat satu kamera: pemrosesan akan menolaknya.",
+        "This file does not hold exactly one camera: processing refuses it."
+    ),
+    SeveralProfiles => (
+        "Ada beberapa berkas .profile di folder ini.",
+        "There are several .profile files in this folder."
+    ),
+    SeveralCameras => (
+        "Ada beberapa berkas .camera di folder ini.",
+        "There are several .camera files in this folder."
+    ),
+    CameraNotUsed => (
+        "Kalibrasi kamera tidak dipakai oleh pengaturan saat ini (sumber warna bukan foto udara).",
+        "The current settings do not use the camera calibration (the colour source is not aerial photos)."
+    ),
+    Reload => ("Muat ulang", "Reload"),
+    ReadStopped => (
+        "Pembacaan berhenti sebelum selesai. Coba muat ulang.",
+        "Reading stopped before it finished. Try reloading."
+    ),
+    UsedByPipeline => ("dipakai pemrosesan", "used by processing"),
+    SetGlobal => (
+        "Set yang dipakai: global (satu pemasangan untuk semua beam)",
+        "Set in use: global (one mounting for all beams)"
+    ),
+    SetPerBeam => ("Set yang dipakai: per beam", "Set in use: per beam"),
+    GlobalMounting => ("Pemasangan global", "Global mounting"),
+    PerBeamMounting => ("Pemasangan per beam", "Per-beam mounting"),
+    Beam => ("Beam", "Beam"),
+    Boresight => ("Boresight roll, pitch, heading (derajat)", "Boresight roll, pitch, heading (degrees)"),
+    LeverArm => ("Lever arm x, y, z (m)", "Lever arm x, y, z (m)"),
+    RollDeg => ("Roll (°)", "Roll (°)"),
+    PitchDeg => ("Pitch (°)", "Pitch (°)"),
+    HeadingDeg => ("Heading (°)", "Heading (°)"),
+    XMetres => ("X (m)", "X (m)"),
+    YMetres => ("Y (m)", "Y (m)"),
+    ZMetres => ("Z (m)", "Z (m)"),
+    ImageSize => ("Ukuran citra (piksel)", "Image size (pixels)"),
+    FocalLength => ("Panjang fokus f", "Focal length f"),
+    PrincipalPoint => ("Titik utama px, py", "Principal point px, py"),
+    SkewAffinity => ("Skew s, afinitas a", "Skew s, affinity a"),
+    Radial => ("Distorsi radial k1, k2, k3", "Radial distortion k1, k2, k3"),
+    Tangential => ("Distorsi tangensial t1, t2", "Tangential distortion t1, t2"),
+    TimeOffset => (
+        "Time offset (seperti di berkas, tidak dipakai pemrosesan)",
+        "Time offset (as in the file, not used by processing)"
+    ),
     ReadingProject => ("Membaca proyek...", "Reading the project..."),
     ProjectUnreadable => ("Proyek tidak bisa dibaca.", "The project cannot be read."),
     Close => ("Tutup", "Close"),
@@ -239,7 +346,6 @@ texts! {
         "Dipakai hanya bila sumber warna adalah foto udara (lihat Pewarnaan). Kosongkan yang tidak diubah. Nilai time-offset di berkas kamera tidak dipakai: waktu foto diatur dengan latensi foto di Pewarnaan.",
         "Used only when the colour comes from the aerial photos (see Colouring). Leave empty what you do not change. The time-offset of the camera file is not used: set the photo time with the photo latency under Colouring."
     ),
-    AdjustOn => ("Jalankan strip adjustment", "Run the strip adjustment"),
     NoteAdjust => (
         "Menyamakan tinggi antar jalur terbang yang bertumpang dan mengoreksi boresight sensor; waktu proses sekitar dua kali lebih lama.",
         "Matches the heights of overlapping flight lines and also corrects the sensor boresight; processing takes about twice as long."
@@ -273,6 +379,102 @@ texts! {
     ViewTop => ("Tampak atas", "Top view"),
     ViewPerspective => ("Perspektif", "Perspective"),
     ViewFit => ("Paskan", "Fit"),
+    ViewGrid => ("Grid tanah", "Ground grid"),
+    ColorBy => ("Warna titik", "Point colour"),
+    PointSizeName => ("Ukuran titik", "Point size"),
+    PointAuto => ("Otomatis", "Automatic"),
+    InfoOpen => ("Info", "Info"),
+    InfoClose => ("Ciutkan", "Collapse"),
+    SelectAll => ("Semua", "All"),
+    SelectNone => ("Tidak ada", "None"),
+    MakeTransit => ("Jadikan transit", "Make transit"),
+    MakeSurvey => ("Jadikan jalur survei", "Make survey line"),
+    BackToAuto => ("Kembali ke otomatis", "Back to automatic"),
+    Edited => ("diubah", "modified"),
+    Run => ("Jalankan", "Run"),
+    Save => ("Simpan", "Save"),
+    FlightLines => ("Jalur", "Flight lines"),
+    StripForProject => (
+        "Strip adjustment, GCP, dan batas sudut pindai berlaku untuk seluruh proyek. \"Jalankan\" memproses penerbangan ini saja.",
+        "Strip adjustment, GCP and the scan angle limit apply to the whole project. \"Run\" processes this flight only."
+    ),
+    StripSharedLines => (
+        "Ini kotak centang yang sama dengan di pohon penerbangan: jalur yang tidak dicentang juga tidak ditulis ke point cloud.",
+        "These are the same checkboxes as in the flight tree: unchecked lines are also left out of the point cloud."
+    ),
+    StripRunsWithProcessing => (
+        "Adjustment dijalankan bersama pemrosesan, karena angka sesudahnya butuh lintasan kedua atas data yang sama.",
+        "The adjustment runs together with processing, because the figures after it need a second pass over the same data."
+    ),
+    CorrectionChosen => (
+        "Strip adjustment dipilih untuk pemrosesan.",
+        "Strip adjustment is chosen for processing."
+    ),
+    CorrectionSaved => (
+        "Hasil terakhir penerbangan ini memuat koreksi strip adjustment.",
+        "The last result of this flight was made with a strip correction."
+    ),
+    UseAdjust => ("Pakai strip adjustment", "Use strip adjustment"),
+    RunSwitchesOn => (
+        "Menyalakan strip adjustment dan memproses penerbangan ini.",
+        "Switches strip adjustment on and processes this flight."
+    ),
+    RemoveCorrection => ("Hapus koreksi", "Remove correction"),
+    UseGcp => ("Pakai GCP (opsional)", "Use GCPs (optional)"),
+    ReadingGcp => ("Membaca berkas GCP...", "Reading the GCP file..."),
+    StripNeedTwo => (
+        "Centang paling sedikit 2 jalur.",
+        "Check at least 2 lines."
+    ),
+    StripGcpNotReady => (
+        "Pilih berkas GCP yang bisa dibaca, atau hilangkan centang GCP.",
+        "Choose a GCP file that can be read, or untick GCPs."
+    ),
+    StripResult => ("Hasil strip adjustment", "Strip adjustment result"),
+    ResultOutdated => (
+        "Hasil ini usang: pengaturan atau jalur sudah berubah, atau proses sesudahnya tidak selesai.",
+        "This result is out of date: settings or lines changed, or a later run did not finish."
+    ),
+    KpiMean => ("Rerata |dz| antar jalur", "Mean |dz| between lines"),
+    KpiRmse => ("RMSE antar jalur", "Strip RMSE"),
+    KpiGcp => ("RMSE terhadap GCP", "GCP RMSE"),
+    GcpTied => (
+        "Adjustment mengikat tinggi ke GCP, jadi RMSE GCP sesudahnya bukan uji akurasi yang independen.",
+        "The adjustment tied the height to the GCPs, so the GCP RMSE after it is no independent accuracy check."
+    ),
+    Figure => ("Angka", "Figure"),
+    Before => ("Sebelum", "Before"),
+    After => ("Sesudah", "After"),
+    NoValue => ("tidak ada", "none"),
+    OpenReport => ("Buka laporan", "Open report"),
+    SaveReportAs => ("Simpan laporan", "Save report as"),
+    ReportError => ("Laporan tidak bisa dibuka atau disimpan", "The report cannot be opened or saved"),
+    ResetLine => ("Reset jalur", "Reset line"),
+    LinesChanged => (
+        "Jalur yang dipilih sudah berubah sejak hasil ini dibuat. Nomor J di point cloud bisa berbeda.",
+        "The chosen lines changed since this result was made. The J numbers in the point cloud may differ."
+    ),
+    NotProcessed => ("Penerbangan tidak diproses", "Flights not processed"),
+    NoRoom => (
+        "Tidak cukup ruang di antara jalur di sebelahnya.",
+        "Not enough room between the neighbouring lines."
+    ),
+    RemoveLineEdits => ("Hapus suntingan jalur", "Remove line edits"),
+    WaitTracks => (
+        "Menunggu trajektori selesai dimuat.",
+        "Waiting for the trajectories to load."
+    ),
+    LinesFromPipeline => (
+        "Tanpa trajektori di sini, jalur dideteksi sendiri saat diproses.",
+        "Without a trajectory here, processing detects the lines itself."
+    ),
+    LoadingTrack => ("Memuat trajektori...", "Loading the trajectory..."),
+    TrackError => ("Trajektori tidak bisa dibaca", "Cannot read the trajectory"),
+    OpenResultFolder => ("Buka folder hasil", "Open result folder"),
+    FolderError => ("Folder tidak bisa dibuka", "Cannot open the folder"),
+    OutputSection => ("Keluaran", "Output"),
+    PasteSection => ("Tempel jalur folder", "Paste folder paths"),
+    Ready => ("Siap", "Ready"),
     ColorHeight => ("Tinggi", "Height"),
     ColorIntensity => ("Intensitas", "Intensity"),
     ColorLine => ("Jalur terbang", "Flight line"),
@@ -291,6 +493,94 @@ texts! {
     ViewerStopped => ("Pemuatan berhenti tak terduga.", "Loading stopped unexpectedly."),
     Timeline => ("Timeline jalur", "Line timeline"),
     ShowAll => ("Tampilkan semua", "Show all"),
+    HeightCleared => (
+        "Tinggi dikosongkan: posisi yang ditempel tidak memuat tinggi.",
+        "Height emptied: the pasted position has none."
+    ),
+    Back => ("Kembali", "Back"),
+    Next => ("Lanjut", "Next"),
+    PageOptions => ("Payload / opsi PPK", "Payload / PPK options"),
+    SourceFile => (
+        "Berkas SBET (trajektori yang sudah jadi)",
+        "SBET file (a finished trajectory)"
+    ),
+    NoteSbet => (
+        "Berkas SBET (.sbet atau .out) milik penerbangan ini, misalnya dari CloudStation atau POSPac. Berkas harus mencakup paling sedikit separuh penerbangan.",
+        "An SBET file (.sbet or .out) of this flight, for example from CloudStation or POSPac. It must cover at least half of the flight."
+    ),
+    NoteOwnOnly => (
+        "Halaman ini hanya berlaku untuk trajektori sendiri (halaman Sumber trajektori).",
+        "This page only applies to an own trajectory (Trajectory source page)."
+    ),
+    FilterSbet => ("Berkas SBET", "SBET file"),
+    UseThisFile => ("Pakai berkas ini", "Use this file"),
+    NoBaseHeader => (
+        "Berkas observasi base tidak bisa dibaca.",
+        "The base observation file cannot be read."
+    ),
+    NoAntennaHeader => (
+        "Header tidak memuat tinggi antena: pilih \"Ketik tinggi antena\".",
+        "The header holds no antenna height: choose \"Type the antenna height\"."
+    ),
+    AntennaUsed => ("dipakai pemrosesan", "used by processing"),
+    AntennaNotUsed => (
+        "tidak dipakai: tinggi antena diketik",
+        "not used: the antenna height is typed"
+    ),
+    SpanCovers => (
+        "Observasi base mencakup seluruh penerbangan.",
+        "The base observations cover the whole flight."
+    ),
+    SpanShort => (
+        "Peringatan: observasi base tidak mencakup seluruh penerbangan.",
+        "Warning: the base observations do not cover the whole flight."
+    ),
+    SpanUnknown => (
+        "Rentang waktu observasi base tidak diperiksa.",
+        "The time span of the base observations was not checked."
+    ),
+    HeaderNotChecked => (
+        "Posisi tidak dibandingkan dengan header RINEX (header tanpa posisi, atau lintang dan bujur belum diisi).",
+        "The position was not compared with the RINEX header (no position in the header, or latitude and longitude not typed yet)."
+    ),
+    HeaderSame => (
+        "Peringatan: posisi sama persis dengan posisi di header RINEX, yang biasanya hanya perkiraan. Pakai koordinat hasil pengukuran titik base.",
+        "Warning: the position is exactly the one in the RINEX header, which is usually only approximate. Use the surveyed coordinates of the base point."
+    ),
+    DatumNone => ("Tidak disebutkan", "Not stated"),
+    NoteDatum => (
+        "Hanya keterangan: koordinat dipakai seperti diketik, tanpa transformasi, dan point cloud mewarisi datum itu.",
+        "Information only: the coordinates are used as typed, nothing is transformed, and the point cloud inherits that datum."
+    ),
+    RtklibFound => ("Alat RTKLIB ditemukan.", "The RTKLIB tools were found."),
+    RtklibMissing => (
+        "Alat RTKLIB tidak ditemukan: isi folder RTKLIB di Pengaturan.",
+        "The RTKLIB tools were not found: set the RTKLIB folder under Settings."
+    ),
+    OpenTrajectoryReport => ("Buka laporan trajektori", "Open trajectory report"),
+    OpenError => ("Tidak bisa membuka berkas", "Cannot open the file"),
+    Export => ("Ekspor LAS/LAZ", "Export LAS/LAZ"),
+    NoteExport => (
+        "Hasil penerbangan yang selesai disalin ke folder pilihan sebagai LAS atau LAZ. Hasil asli tidak diubah. LAS beberapa kali lebih besar daripada LAZ.",
+        "The results of finished flights are written into the chosen folder as LAS or LAZ. The originals are not changed. LAS is several times larger than LAZ."
+    ),
+    ExportFlights => ("Penerbangan yang diekspor", "Flights to export"),
+    NothingToExport => (
+        "Belum ada hasil yang bisa diekspor.",
+        "There is no result to export yet."
+    ),
+    ExportFormat => ("Format", "Format"),
+    FormatLas => ("LAS (tanpa kompresi)", "LAS (not compressed)"),
+    FormatLaz => ("LAZ (terkompresi)", "LAZ (compressed)"),
+    TargetFolder => ("Folder tujuan (jalur lengkap)", "Target folder (full path)"),
+    Overwrite => ("Timpa berkas yang sudah ada", "Overwrite existing files"),
+    ExportStart => ("Ekspor", "Export"),
+    Exporting => ("Mengekspor", "Exporting"),
+    ConfirmCloseExport => (
+        "Ekspor masih berjalan. Hentikan dan tutup aplikasi?",
+        "The export is still running. Stop it and close the application?"
+    ),
+    KeepExporting => ("Lanjutkan ekspor", "Keep exporting"),
 }
 
 pub fn flight_count(lang: Lang, n: usize) -> String {
@@ -325,6 +615,378 @@ pub fn segment_name(lang: Lang, kind: SegmentKind, line: Option<u16>) -> String 
         Some(line) => format!("{name} {line}"),
         None => name.to_owned(),
     }
+}
+
+/// "J05" for a survey line, "T02" for a turn or transit.
+pub fn track_name(kind: rustation_geo::SegmentKind, number: u16) -> String {
+    let letter = if kind == rustation_geo::SegmentKind::Survey {
+        'J'
+    } else {
+        'T'
+    };
+    format!("{letter}{number:02}")
+}
+
+pub fn duration_s(seconds: f64) -> String {
+    format!("{seconds:.1} s")
+}
+
+pub fn length_m(metres: f64) -> String {
+    if metres < 1000.0 {
+        format!("{metres:.0} m")
+    } else {
+        format!("{:.2} km", metres / 1000.0)
+    }
+}
+
+/// Hours, minutes and seconds.
+pub fn hms(seconds: f64) -> String {
+    let s = seconds.max(0.0) as u64;
+    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+/// "J05 · 92.0 s".
+pub fn dimension(s: &TrackSegment) -> String {
+    format!(
+        "{} \u{b7} {}",
+        track_name(s.kind, s.number),
+        duration_s(seconds(s.t0, s.t1))
+    )
+}
+
+/// What the user did to a segment, or nothing.
+pub fn marks(lang: Lang, s: &TrackSegment) -> String {
+    let mut out = String::new();
+    if s.edited {
+        out += &format!(", {}", lang.pick("diubah", "modified"));
+    }
+    if s.skip {
+        out += &format!(", {}", lang.pick("tidak diproses", "not processed"));
+    }
+    out
+}
+
+pub fn strip_result_of(lang: Lang, name: &str) -> String {
+    format!("{}: {name}", Text::StripResult.get(lang))
+}
+
+pub fn gcp_points(lang: Lang, n: usize) -> String {
+    let en = if n == 1 { "point" } else { "points" };
+    format!("{n} {}", lang.pick("titik GCP", &format!("GCP {en}")))
+}
+
+/// "0.080 m → 0.030 m", a missing figure in words.
+pub fn before_after(lang: Lang, change: Change) -> String {
+    let metres = |v: Option<f64>| match v {
+        Some(v) => format!("{v:.3} m"),
+        None => Text::NoValue.get(lang).to_owned(),
+    };
+    format!(
+        "{} \u{2192} {}",
+        metres(change.before),
+        metres(change.after)
+    )
+}
+
+/// "-62%, lebih baik".
+pub fn verdict(lang: Lang, change: Change) -> String {
+    let Some(verdict) = change.verdict() else {
+        return lang
+            .pick("tidak bisa dibandingkan", "cannot be compared")
+            .to_owned();
+    };
+    let word = match verdict {
+        Verdict::Better => lang.pick("lebih baik", "better"),
+        Verdict::Worse => lang.pick("lebih buruk", "worse"),
+        Verdict::Unchanged => lang.pick("tetap", "unchanged"),
+    };
+    match change.percent() {
+        Some(p) => format!("{p:+.0}%, {word}"),
+        None => word.to_owned(),
+    }
+}
+
+/// The name of a row of the result table; `lines` are the names of the processed lines in order.
+pub fn strip_item(lang: Lang, item: Item, lines: &[String]) -> String {
+    let line = |k: u16| {
+        let name = usize::from(k).checked_sub(1).and_then(|k| lines.get(k));
+        name.map_or_else(
+            || format!("{} {k}", lang.pick("Jalur ke", "Line no.")),
+            Clone::clone,
+        )
+    };
+    let (id, en) = match item {
+        Item::LineRmse(k) => return format!("{}: RMSE (m)", line(k)),
+        Item::LinePairs(k) => {
+            return format!("{}: {}", line(k), lang.pick("pasangan", "pairs"));
+        }
+        Item::Pairs => ("Pasangan", "Pairs"),
+        Item::StdAbs => ("Simpangan baku |dz| (m)", "Std |dz| (m)"),
+        Item::Points => ("Titik ditulis", "Points written"),
+        Item::Iterations => ("Iterasi", "Iterations"),
+        Item::Lines => ("Jalur yang disesuaikan", "Lines adjusted"),
+        Item::Observations => ("Observasi", "Observations"),
+        Item::RobustSigma => ("Sigma robust (m)", "Robust sigma (m)"),
+        Item::GcpUsed => ("GCP dipakai untuk cek", "GCPs checked"),
+        Item::GcpTie => ("GCP dipakai untuk ikatan tinggi", "GCPs tying the height"),
+    };
+    lang.pick(id, en).to_owned()
+}
+
+/// Why a flight is left out of a run.
+pub fn blocked(lang: Lang, why: crate::edits::Blocked) -> &'static str {
+    match why {
+        crate::edits::Blocked::NoTrack => lang.pick(
+            "trajektori tidak bisa dimuat, sehingga suntingan jalur tidak bisa dipakai. Muat ulang trajektori (klik penerbangannya) atau hapus suntingan jalurnya.",
+            "the trajectory cannot be loaded, so the line edits cannot be used. Reload the trajectory (click the flight) or remove its line edits.",
+        ),
+        crate::edits::Blocked::OneLine => lang.pick(
+            "strip adjustment butuh paling sedikit 2 jalur tercentang",
+            "strip adjustment needs at least 2 checked lines",
+        ),
+        crate::edits::Blocked::NoLine => lang.pick(
+            "tidak ada jalur yang dicentang",
+            "no survey line is checked",
+        ),
+    }
+}
+
+pub fn lines_selected(lang: Lang, chosen: usize, all: usize) -> String {
+    match lang {
+        Lang::Id => format!("{chosen} dari {all} jalur dipilih"),
+        Lang::En => format!("{chosen} of {all} lines chosen"),
+    }
+}
+
+/// Screen reader name of the checkbox of a line.
+pub fn process_line(lang: Lang, name: &str) -> String {
+    format!("{} {name}", lang.pick("Proses", "Process"))
+}
+
+pub fn line_start(lang: Lang, name: &str) -> String {
+    format!("{} {name}", lang.pick("Awal", "Start of"))
+}
+
+pub fn line_end(lang: Lang, name: &str) -> String {
+    format!("{} {name}", lang.pick("Akhir", "End of"))
+}
+
+/// "GPS time 10:00:00.0 to 10:01:32.0".
+pub fn gps_range(lang: Lang, t0: GpsTime, t1: GpsTime) -> String {
+    let of_day = |t: GpsTime| {
+        let tenths = (t.week_sow().1.rem_euclid(86_400.0) * 10.0) as u64;
+        let s = tenths / 10;
+        let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+        format!("{h:02}:{m:02}:{s:02}.{}", tenths % 10)
+    };
+    format!(
+        "{} {} {} {}",
+        lang.pick("Waktu GPS", "GPS time"),
+        of_day(t0),
+        lang.pick("s.d.", "to"),
+        of_day(t1)
+    )
+}
+
+/// A count with a thousands separator: "5.000.000" or "5,000,000".
+pub fn grouped(lang: Lang, n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push_str(lang.pick(".", ","));
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// "J05 · 92.0 s · 1.24 km".
+pub fn track_tip(s: &TrackSegment) -> String {
+    format!(
+        "{} \u{b7} {} \u{b7} {}",
+        track_name(s.kind, s.number),
+        duration_s(seconds(s.t0, s.t1)),
+        length_m(s.length_m)
+    )
+}
+
+/// Tooltip and screen reader name of a segment on the timeline; `start` since the flight began.
+pub fn track_detail(lang: Lang, s: &TrackSegment, start: f64) -> String {
+    let kind = match s.kind {
+        rustation_geo::SegmentKind::Survey => SegmentKind::Survey,
+        rustation_geo::SegmentKind::Turn => SegmentKind::Turn,
+        rustation_geo::SegmentKind::Transit => SegmentKind::Transit,
+    };
+    format!(
+        "{} {}, {} {}{}",
+        segment_name(lang, kind, None),
+        track_tip(s),
+        lang.pick("mulai", "start"),
+        hms(start),
+        marks(lang, s)
+    )
+}
+
+/// Lines of the card of the active segment.
+pub fn track_facts(lang: Lang, s: &TrackSegment, start: f64) -> [String; 3] {
+    [
+        format!(
+            "{}: {}",
+            lang.pick("Durasi", "Duration"),
+            duration_s(seconds(s.t0, s.t1))
+        ),
+        format!(
+            "{}: {}",
+            lang.pick("Panjang", "Length"),
+            length_m(s.length_m)
+        ),
+        format!("{}: {}", lang.pick("Mulai", "Start"), hms(start)),
+    ]
+}
+
+pub fn playhead(lang: Lang, since_start: f64) -> String {
+    format!(
+        "{}: {}",
+        lang.pick("Penanda waktu, sejak awal", "Time marker, since start"),
+        hms(since_start)
+    )
+}
+
+/// Time of day of the GPS clock, which is ahead of UTC by the leap seconds.
+pub fn gps_time_of_day(lang: Lang, t: GpsTime) -> String {
+    let (_, second_of_week) = t.week_sow();
+    format!(
+        "{} {}",
+        lang.pick("Waktu GPS", "GPS time"),
+        hms(second_of_week % 86_400.0)
+    )
+}
+
+pub fn transit_group(lang: Lang, n: usize) -> String {
+    format!("{} ({n})", lang.pick("Transit", "Transit"))
+}
+
+/// Error of the track of a flight.
+pub fn track_error(lang: Lang, e: &crate::track::TrackError) -> String {
+    use crate::track::TrackError;
+    let why = match e {
+        TrackError::Missing => file_missing(lang, "sbg"),
+        TrackError::Multiple => file_multiple(lang, "sbg"),
+        TrackError::Read(detail) => detail.clone(),
+    };
+    format!("{}: {why}", Text::TrackError.get(lang))
+}
+
+pub fn loading_cloud(lang: Lang, fraction: f32) -> String {
+    format!("{} {:.0}%", Text::ViewerLoading.get(lang), fraction * 100.0)
+}
+
+pub fn processing_of(lang: Lang, i: usize, n: usize, percent: Option<f32>) -> String {
+    let base = format!("{}: {}", Text::Processing.get(lang), flight_of(lang, i, n));
+    match percent {
+        Some(p) => format!("{base}, {p:.0}%"),
+        None => base,
+    }
+}
+
+/// Right end of the status bar.
+pub fn status_points(lang: Lang, epsg: Option<u32>, points: Option<(usize, u64)>) -> String {
+    let mut parts = Vec::new();
+    if let Some(epsg) = epsg {
+        parts.push(format!("EPSG:{epsg}"));
+    }
+    if let Some((shown, total)) = points {
+        parts.push(format!(
+            "{}: {} / {}",
+            Text::PointsShown.get(lang),
+            grouped(lang, shown as u64),
+            grouped(lang, total)
+        ));
+    }
+    parts.join("   ")
+}
+
+/// Rows of the info card, the title first. From the track and the report of the flight only:
+/// never coordinates, calibration values or serial numbers.
+pub fn info_rows(
+    lang: Lang,
+    name: &str,
+    track: Option<&Track>,
+    report: &[String],
+    shown: Option<usize>,
+    results: Option<usize>,
+) -> Vec<(String, String)> {
+    let value = |key: &str| {
+        report
+            .iter()
+            .rev()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(": "))
+    };
+    let mut rows = vec![(String::new(), name.to_owned())];
+    let mut row = |id: &str, en: &str, value: String| {
+        rows.push((format!("{}:", lang.pick(id, en)), value));
+    };
+    if let Some(t) = track {
+        row("Durasi", "Duration", hms(t.duration_s()));
+        row("Panjang", "Length", length_m(t.length_m()));
+        let (min, max) = t.bounds();
+        let range = format!("0 .. {:.0} m", max[2] - min[2]);
+        row("Rentang tinggi", "Height range", range);
+        let of = |survey| {
+            t.segments
+                .iter()
+                .filter(|s| s.number > 0)
+                .filter(|s| (s.kind == rustation_geo::SegmentKind::Survey) == survey)
+                .count()
+        };
+        let counts = format!("{} / {}", of(true), of(false));
+        row(
+            "Jalur / belokan dan transit",
+            "Lines / turns and transits",
+            counts,
+        );
+    }
+    if let Some(n) = value("points_written") {
+        let n = n
+            .parse()
+            .map_or_else(|_| n.to_owned(), |n| grouped(lang, n));
+        row("Titik diproses", "Points processed", n);
+    }
+    if let Some(n) = shown {
+        row("Titik tampil", "Points shown", grouped(lang, n as u64));
+    }
+    if let Some(v) = value("trajectory") {
+        let v = match v {
+            "sbg" => "EKF real-time",
+            "sbet" => "SBET",
+            other => other,
+        };
+        row("Sumber trajektori", "Trajectory source", v.to_owned());
+    }
+    if let Some(v) = value("calibration") {
+        let v = match v {
+            "flight" => lang.pick("folder penerbangan", "flight folder"),
+            "user" => lang.pick("folder pilihan", "chosen folder"),
+            other => other,
+        };
+        row("Sumber kalibrasi", "Calibration source", v.to_owned());
+    }
+    if let (Some(before), Some(after)) = (value("strip_before_rmse_dz_m"), value("strip_rmse_dz_m"))
+    {
+        let rmse = format!("{before} \u{2192} {after} m");
+        row("RMSE strip", "Strip RMSE", rmse);
+    }
+    // the report's CRS is that of the result; the track is moved into it when it can be
+    match (value("crs"), track) {
+        (Some(crs), _) => row("CRS", "CRS", crs.to_owned()),
+        (None, Some(t)) => row("CRS", "CRS", format!("EPSG:{}", t.epsg)),
+        (None, None) => {}
+    }
+    if let Some(n) = results {
+        row("Berkas hasil", "Result files", n.to_string());
+    }
+    rows
 }
 
 /// Minutes and seconds.
@@ -396,6 +1058,70 @@ fn utc(at: SystemTime) -> String {
         "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
         rest / 3600,
         rest / 60 % 60
+    )
+}
+
+/// "2026-12-22 08:15", or "-" when unknown.
+pub fn flight_time(date: Option<Stamp>) -> String {
+    date.map_or_else(
+        || "-".to_owned(),
+        |d| {
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}",
+                d.year, d.month, d.day, d.hour, d.minute
+            )
+        },
+    )
+}
+
+pub fn size(bytes: u64) -> String {
+    let (unit, name) = if bytes >= 1_000_000_000 {
+        (1e9, "GB")
+    } else {
+        (1e6, "MB")
+    };
+    format!("{:.1} {name}", bytes as f64 / unit)
+}
+
+pub fn checked_flights(lang: Lang, n: usize) -> String {
+    match lang {
+        Lang::Id => format!("{n} penerbangan dicentang"),
+        Lang::En if n == 1 => "1 flight checked".to_owned(),
+        Lang::En => format!("{n} flights checked"),
+    }
+}
+
+pub fn scan_capped(lang: Lang, n: usize) -> String {
+    match lang {
+        Lang::Id => format!(
+            "Pemindaian berhenti setelah {n} folder: daftar mungkin tidak lengkap. Pilih folder data yang lebih sempit."
+        ),
+        Lang::En => format!(
+            "The scan stopped after {n} folders: the list may be incomplete. Choose narrower data folders."
+        ),
+    }
+}
+
+pub fn remove_data_folder(lang: Lang, path: &str) -> String {
+    format!("{}: {path}", Text::RemoveFromList.get(lang))
+}
+
+pub fn calibration_of(lang: Lang, flight: &str) -> String {
+    format!(
+        "{} {flight}",
+        lang.pick("Folder untuk penerbangan", "Folder for flight")
+    )
+}
+
+pub fn camera_number(lang: Lang, i: usize) -> String {
+    format!("{} {i}", Text::PageCamera.get(lang))
+}
+
+/// An error of reading a calibration; `detail` holds key paths, never values or file names.
+pub fn calibration_error(lang: Lang, detail: &str) -> String {
+    format!(
+        "{}: {detail}",
+        lang.pick("Tidak bisa dibaca", "Cannot be read")
     )
 }
 
@@ -532,6 +1258,8 @@ pub fn field_label(lang: Lang, field: Field) -> &'static str {
         ),
         Snr => ("SNR mask", "SNR mask"),
         SnrValue => ("SNR mask (dB-Hz)", "SNR mask (dB-Hz)"),
+        SbetFile => ("Berkas SBET (jalur lengkap)", "SBET file (full path)"),
+        Datum => ("Datum koordinat base", "Datum of the base position"),
         CalibFolder => (
             "Folder kalibrasi LiDAR sendiri (jalur lengkap, opsional)",
             "Own LiDAR calibration folder (full path, optional)",
@@ -690,8 +1418,144 @@ pub fn problem(lang: Lang, problem: Problem) -> String {
             "penerbangan ini tidak punya folder calibration/Camera berisi satu berkas .camera; isi folder kalibrasi kamera di Pewarnaan",
             "this flight has no calibration/Camera folder with one .camera file; set a camera calibration folder under Colouring",
         ),
+        Problem::SbetUnreadable => (
+            "tidak bisa dibaca sebagai SBET",
+            "cannot be read as an SBET file",
+        ),
+        Problem::SbetNoCoverage => (
+            "tidak mencakup waktu penerbangan ini sama sekali (berkas penerbangan lain?)",
+            "covers none of this flight's time (the file of another flight?)",
+        ),
+        Problem::NoBaseObs => (
+            "tidak ada berkas observasi RINEX di folder penerbangan; pilih berkasnya",
+            "the flight folder has no RINEX observation file; choose one",
+        ),
+        Problem::ManyBaseObs => (
+            "folder penerbangan memuat lebih dari satu berkas observasi RINEX; pilih salah satu",
+            "the flight folder holds more than one RINEX observation file; choose one",
+        ),
+        Problem::LatSign(true) => (
+            "seharusnya negatif (selatan) menurut header RINEX",
+            "should be negative (south) according to the RINEX header",
+        ),
+        Problem::LatSign(false) => (
+            "seharusnya positif (utara) menurut header RINEX",
+            "should be positive (north) according to the RINEX header",
+        ),
+        Problem::LonSign(true) => (
+            "seharusnya negatif (barat) menurut header RINEX",
+            "should be negative (west) according to the RINEX header",
+        ),
+        Problem::LonSign(false) => (
+            "seharusnya positif (timur) menurut header RINEX",
+            "should be positive (east) according to the RINEX header",
+        ),
     };
     lang.pick(text.0, text.1).to_owned()
+}
+
+/// "Latitude should be negative ...": the label and the problem read as one sentence for the sign
+/// problems.
+fn sentence(problem: Problem) -> bool {
+    matches!(problem, Problem::LatSign(_) | Problem::LonSign(_))
+}
+
+/// A sign the header contradicts and the flight area does not confirm: not blocking.
+pub fn sign_doubt(lang: Lang, field: Field, why: Problem) -> String {
+    let what = field_problem(lang, field, why);
+    match lang {
+        Lang::Id => format!(
+            "Peringatan: {what}, tetapi area terbang tidak membuktikannya. Periksa tandanya."
+        ),
+        Lang::En => {
+            format!("Warning: {what}, but the flight area does not confirm it. Check the sign.")
+        }
+    }
+}
+
+pub fn far_from_header(lang: Lang, metres: f64) -> String {
+    let km = metres / 1000.0;
+    match lang {
+        Lang::Id => format!("Peringatan: {km:.1} km dari posisi di header RINEX."),
+        Lang::En => format!("Warning: {km:.1} km from the position in the RINEX header."),
+    }
+}
+
+pub fn baseline(lang: Lang, metres: f64, long: bool) -> String {
+    let km = metres / 1000.0;
+    let note = if long {
+        lang.pick(
+            ": terlalu jauh untuk PPK yang baik (di atas 30 km)",
+            ": too long for good PPK (above 30 km)",
+        )
+    } else {
+        ""
+    };
+    format!(
+        "{}: {km:.1} km{note}",
+        lang.pick("Baseline ke area terbang", "Baseline to the flight area")
+    )
+}
+
+pub fn coverage(lang: Lang, share: f64, low: bool) -> String {
+    let percent = (share * 100.0).floor();
+    let all = match lang {
+        Lang::Id => format!("SBET mencakup {percent}% waktu penerbangan."),
+        Lang::En => format!("The SBET covers {percent}% of the flight's time."),
+    };
+    if !low {
+        return all;
+    }
+    let hint = lang.pick(
+        "Periksa berkasnya: titik di luar waktu itu tidak ditulis.",
+        "Check the file: points outside that time are not written.",
+    );
+    format!("{all} {hint}")
+}
+
+pub fn auto_base(lang: Lang, path: &str) -> String {
+    format!(
+        "{}: {path}",
+        lang.pick("Akan dipakai otomatis", "Will be used automatically")
+    )
+}
+
+pub fn antenna_header(lang: Lang, metres: f64, used: Text) -> String {
+    format!(
+        "{}: {metres:.4} m ({})",
+        lang.pick("Tinggi antena di header", "Antenna height in the header"),
+        used.get(lang)
+    )
+}
+
+pub fn marker(lang: Lang, name: &str) -> String {
+    format!(
+        "{}: {name}",
+        lang.pick("Nama stasiun (marker)", "Station name (marker)")
+    )
+}
+
+pub fn export_done(lang: Lang, name: &str, bytes: u64) -> String {
+    format!("{name}: {} ({})", lang.pick("selesai", "done"), size(bytes))
+}
+
+pub fn export_failed(lang: Lang, name: &str, why: &str) -> String {
+    format!("{name}: {}: {why}", lang.pick("gagal", "failed"))
+}
+
+pub fn export_same(lang: Lang, name: &str) -> String {
+    export_failed(
+        lang,
+        name,
+        lang.pick(
+            "folder tujuan adalah folder hasil itu sendiri; berkas sumber tidak ditimpa",
+            "the target is the result itself; the source file is not overwritten",
+        ),
+    )
+}
+
+pub fn export_cancelled(lang: Lang, name: &str) -> String {
+    format!("{name}: {}", Text::StateCancelled.get(lang))
 }
 
 /// "label: problem".
@@ -699,7 +1563,8 @@ pub fn field_problem(lang: Lang, field: Field, why: Problem) -> String {
     // without the "(full path, optional)" kind of hint
     let label = field_label(lang, field);
     let label = label.split_once(" (").map_or(label, |(name, _)| name);
-    format!("{label}: {}", problem(lang, why))
+    let join = if sentence(why) { " " } else { ": " };
+    format!("{label}{join}{}", problem(lang, why))
 }
 
 /// The application's own reasons translated; those of the system stay in English.
@@ -846,6 +1711,28 @@ mod tests {
                 problem(lang, Problem::AllSix),
                 problem(lang, Problem::Gcp(GcpError::BadColumns { line: 2 })),
                 problem(lang, Problem::Range(0.0, 1.0)),
+                flight_time(None),
+                size(0),
+                checked_flights(lang, 1),
+                scan_capped(lang, 2),
+                remove_data_folder(lang, "p"),
+                calibration_of(lang, "p"),
+                camera_number(lang, 0),
+                calibration_error(lang, "p"),
+                far_from_header(lang, 2000.0),
+                baseline(lang, 40_000.0, true),
+                coverage(lang, 0.4, true),
+                auto_base(lang, "p"),
+                antenna_header(lang, 1.0, Text::AntennaUsed),
+                marker(lang, "p"),
+                export_done(lang, "p", 1),
+                export_failed(lang, "p", "q"),
+                export_same(lang, "p"),
+                export_cancelled(lang, "p"),
+                sign_doubt(lang, Field::Lat, Problem::LatSign(true)),
+                problem(lang, Problem::LatSign(true)),
+                problem(lang, Problem::LonSign(false)),
+                problem(lang, Problem::ManyBaseObs),
             ]
             .into_iter()
             .chain(Field::ALL.iter().map(|&f| field_label(lang, f).to_owned()))
@@ -865,6 +1752,14 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_problem_reads_as_one_sentence() {
+        assert_eq!(
+            field_problem(Lang::En, Field::Lat, Problem::LatSign(true)),
+            "Base latitude should be negative (south) according to the RINEX header"
+        );
+    }
+
+    #[test]
     fn card_dates_and_paths() {
         let at = |s| changed(Lang::En, UNIX_EPOCH + std::time::Duration::from_secs(s));
         assert_eq!(at(0), "Changed 1970-01-01 00:00 UTC");
@@ -872,10 +1767,58 @@ mod tests {
         assert_eq!(at(951_825_599), "Changed 2000-02-29 11:59 UTC");
         assert_eq!(at(1_798_761_599), "Changed 2026-12-31 23:59 UTC");
         assert_eq!(at(1_798_761_600), "Changed 2027-01-01 00:00 UTC");
+        assert_eq!(size(12_340_000), "12.3 MB");
+        assert_eq!(size(7_000_000_000), "7.0 GB");
         assert_eq!(elide_middle("abcdef", 6), "abcdef");
         assert_eq!(elide_middle("abcdefgh", 5), "ab\u{2026}fgh");
         assert_eq!(elide_middle("éééé", 2), "é\u{2026}é");
         assert_eq!(elide_middle("abc", 0), "\u{2026}");
+    }
+
+    #[test]
+    fn track_texts_and_info_rows() {
+        assert_eq!(hms(3725.9), "01:02:05");
+        assert_eq!(length_m(1240.0), "1.24 km");
+        assert_eq!(length_m(850.4), "850 m");
+        assert_eq!(track_name(rustation_geo::SegmentKind::Turn, 3), "T03");
+        let report: Vec<String> = [
+            "trajectory: sbg",
+            "points_written: 10",
+            "strip_before_rmse_dz_m: 0.080",
+            "strip line 1: pairs 3 rmse_m 0.020",
+            "strip_rmse_dz_m: 0.030",
+            "crs: EPSG:32634",
+        ]
+        .map(str::to_owned)
+        .into();
+        for lang in [Lang::Id, Lang::En] {
+            let rows = info_rows(lang, "f", None, &report, Some(5), Some(2));
+            assert_eq!(rows[0].1, "f");
+            let values: Vec<&str> = rows[1..].iter().map(|r| r.1.as_str()).collect();
+            assert_eq!(
+                values,
+                [
+                    "10",
+                    "5",
+                    "EKF real-time",
+                    "0.080 \u{2192} 0.030 m",
+                    "EPSG:32634",
+                    "2"
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn counts_and_times_are_written_for_reading() {
+        assert_eq!(grouped(Lang::Id, 5_000_000), "5.000.000");
+        assert_eq!(grouped(Lang::En, 1234), "1,234");
+        assert_eq!(grouped(Lang::En, 999), "999");
+        let t = GpsTime::from_ns(3_600_250_000_000);
+        assert_eq!(
+            gps_range(Lang::En, t, t),
+            "GPS time 01:00:00.2 to 01:00:00.2"
+        );
     }
 
     #[test]

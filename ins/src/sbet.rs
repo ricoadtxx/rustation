@@ -9,8 +9,8 @@
 //! north/east/down (m/s), roll/pitch/heading RMS (arc-minutes).
 use std::io::{Read, Write};
 
-use rustation_geo::wgs84::ecef_to_geodetic;
-use rustation_geo::{Ecef, Vec3};
+use rustation_geo::wgs84::{Geodetic, ecef_to_geodetic};
+use rustation_geo::{Body, Ecef, Ned, Rot, Sample, Trajectory, TrajectoryError, Vec3};
 use rustation_time::GpsTime;
 
 use crate::error::InsError;
@@ -243,6 +243,71 @@ pub fn read_sbet<R: Read>(r: R) -> Result<Vec<SbetRecord>, InsError> {
         .collect())
 }
 
+const SECONDS_PER_WEEK: i64 = 604_800;
+const NS_PER_S: i64 = 1_000_000_000;
+
+/// Why SBET records cannot be used as a trajectory.
+#[derive(Debug)]
+pub enum SbetTrajectoryError {
+    NoRecords,
+    /// A time outside `[0, 604800)`.
+    NotSecondOfWeek,
+    Trajectory(TrajectoryError),
+}
+
+impl std::fmt::Display for SbetTrajectoryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoRecords => f.write_str("no records"),
+            Self::NotSecondOfWeek => f.write_str("time is not a second of week in [0, 604800)"),
+            Self::Trajectory(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for SbetTrajectoryError {}
+
+/// Trajectory from SBET records. SBET time is seconds of week: the week is the one that puts the
+/// first record closest to `near` (the start of the flight's `.sbg`; handles a start near a week
+/// boundary).
+pub fn sbet_trajectory(
+    recs: &[SbetRecord],
+    near: GpsTime,
+) -> Result<Trajectory, SbetTrajectoryError> {
+    let first = recs.first().ok_or(SbetTrajectoryError::NoRecords)?;
+    if !recs
+        .iter()
+        .all(|r| (0.0..SECONDS_PER_WEEK as f64).contains(&r.sow_s))
+    {
+        return Err(SbetTrajectoryError::NotSecondOfWeek);
+    }
+    let at = |week: i64, sow: f64| {
+        GpsTime::from_ns(
+            week.saturating_mul(SECONDS_PER_WEEK)
+                .saturating_mul(NS_PER_S)
+                .saturating_add((sow * NS_PER_S as f64).round() as i64),
+        )
+    };
+    let w0 = near.week_sow().0;
+    let week = (w0 - 1..=w0 + 1)
+        .min_by_key(|&w| (at(w, first.sow_s).as_ns() - near.as_ns()).abs())
+        .unwrap_or(w0);
+    let samples = recs
+        .iter()
+        .map(|r| Sample {
+            t: at(week, r.sow_s),
+            position: Geodetic {
+                lat_rad: r.lat_rad,
+                lon_rad: r.lon_rad,
+                h_m: r.h_m,
+            }
+            .to_ecef(),
+            attitude: Rot::<Body, Ned>::from_rpy(r.roll_rad, r.pitch_rad, r.heading_rad),
+        })
+        .collect();
+    Trajectory::from_samples(samples).map_err(SbetTrajectoryError::Trajectory)
+}
+
 pub fn read_smrmsg<R: Read>(r: R) -> Result<Vec<SmrmsgRecord>, InsError> {
     Ok(read_records::<_, 10>(r)?
         .into_iter()
@@ -256,8 +321,6 @@ mod tests {
     use crate::mech::NavSample;
     use crate::smooth::{Separation, Sigma, SmoothEpoch, Stat};
     use nalgebra::{Matrix3, Vector3};
-    use rustation_geo::wgs84::Geodetic;
-    use rustation_geo::{Ned, Rot};
 
     const W: i64 = 2400;
 
@@ -413,5 +476,27 @@ mod tests {
     fn cut_off_record_is_an_error() {
         assert!(read_sbet(&[0u8; 100][..]).is_err());
         assert!(read_sbet(&[][..]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn sbet_time_takes_the_week_nearest_the_flight() {
+        let rec = |sow_s| {
+            let mut x = [0.0; 17];
+            x[0] = sow_s;
+            SbetRecord::from_array(x)
+        };
+        let week = 2_000 * SECONDS_PER_WEEK * NS_PER_S;
+        // the .sbg starts just before the week ends, the SBET just after
+        let near = GpsTime::from_ns(week - NS_PER_S);
+        let t = sbet_trajectory(&[rec(1.0), rec(2.0)], near).unwrap();
+        assert_eq!(t.span().0.as_ns(), week + NS_PER_S);
+        assert!(matches!(
+            sbet_trajectory(&[], near),
+            Err(SbetTrajectoryError::NoRecords)
+        ));
+        assert!(matches!(
+            sbet_trajectory(&[rec(604_800.0)], near),
+            Err(SbetTrajectoryError::NotSecondOfWeek)
+        ));
     }
 }

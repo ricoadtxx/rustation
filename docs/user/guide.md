@@ -55,19 +55,45 @@ Every path field has a **Browse...** button. You can also type or paste full pat
 1. On the home screen choose **New project**. Fill in **Project name** and **Location (full path)** (by default `Documents\RUSTATION`); the line below shows the folder that will be made. Then **Create project**. Later use **Open project**, or click the project's card. Right-click a card, or use its **...** button, to remove it from the list (the folder is not deleted). The date on a card is in UTC.
 2. **Output folder (full path)**: by default the folder `output` inside the project folder.
 3. Choose the **Add flights** icon on the left and select one or more flight folders (or type them in **Flight folders, one full path per line** and choose **Add**). A warning starting with "Problem:" means a file is missing or appears twice.
-4. Open **Trajectory** (icon on the left), page **Trajectory source**:
+4. Open **Trajectory** (icon on the left). Go through its pages with **Next** and **Back**. Page **Trajectory source**:
    - **Real-time EKF from the .sbg file**: the default, for a quick look only, not for survey work (about 1.7 m height RMSE on one test flight).
    - **Own trajectory (PPK with a base station, then INS)**: use this for survey work.
      With it, a constant height offset of about 0.2 m was measured on one test flight; the cause is not known yet. For survey heights you therefore need ground control points (strip adjustment plus GCP file, section 8) and independent check points.
-     On the same page, **SNR mask**: keep the default unless you know why to change it. It drops weak satellite signals, for example under trees.
-5. For an own trajectory fill in the page **Base station** (section 6). The page **Summary** shows what is still missing. **Close**.
+   - **SBET file (a finished trajectory)**: choose the `.sbet` or `.out` file of this flight, for example from CloudStation or POSPac. The application warns when it covers less than half of the flight and refuses a file that covers none of it. One file that covers several flights (a whole mission) may be used for all of them; otherwise set each file under **Settings for** that flight.
+5. For an own trajectory fill in the page **Base station** (section 6). The page **Payload / PPK options** has the **SNR mask**: keep the default unless you know why to change it. It drops weak satellite signals, for example under trees. The page **Summary** shows what is still missing and whether the RTKLIB tools were found; after processing it has **Open trajectory report**. **Close**.
 6. Optional: **Strip adjustment** (section 8) and **Colouring** (section 9).
 7. Choose **Process all**. A progress window shows the step; **Cancel** stops the run. Flights already done are skipped next time.
 8. Click a finished flight to see its cloud in the 3D view. Its figures are under **Result: <name>**.
 
+### The flight before processing
+
+As soon as a flight is selected, its trajectory is drawn in the 3D view, read from the `.sbg` file. No processing is needed.
+
+- Under the flight in the left panel are its survey lines (J01, J02 ...) and a closed group **Transit** (T01 ...: turns and transit). Click a line there, in the 3D view or on the timeline to show it alone; click it again or press Escape to show all. With a point cloud loaded, only the points of that line stay.
+- The **Line timeline** has a time marker: click or drag on the time axis, or use the arrow keys (1 second, 10 seconds with Shift). A red dot shows the position on the trajectory.
+- The card at the top right shows the figures of the flight. The bar at the top centre has the view buttons, the ground grid, the point colour and the point size. The bar at the bottom of the window shows what the program is doing.
+- The **...** menu of a flight opens its result folder or removes the flight from the list. **Output** and **Paste folder paths** are closed sections below the flights.
+
+#### Choosing and editing lines
+
+- The checkbox in front of each line says whether it is processed. **All** and **None** change them all.
+- **Only the points inside the checked survey lines are written to the point cloud.** Turns and transits are left out unless you make them survey lines (right click or the **...** button: **Make survey line**). **Make transit** takes a line out, and **Back to automatic** undoes the change.
+- Click a line: the timeline zooms to it. Drag a handle at either end to change its start or end, or drag the middle to move the whole range. With the keyboard, focus a handle and press the arrows (0.1 second; 1 second with Shift). **Reset line** brings back the automatic range, **Show all** returns to the whole flight.
+- After the choice or a range changes, the old result is marked as out of date with a **Process again** button. Until then the J numbers in the old point cloud may differ from those on the timeline.
+
+The trajectory drawn is the real-time solution of the sensor, so a result made with your own trajectory (PPK) can sit slightly beside it.
+
 Calibration settings are under **Settings** (gear icon) > **Calibration**, shown when a project is open. To type values, choose **Typed values (LiDAR and Camera pages)** there. Typed LiDAR values replace the mounting of all beams; fill all six or none.
 
 The settings apply to the whole project. In a dialog, **Settings for** lets you give one flight its own trajectory, calibration or colouring. After a change, **Process again: <name>** appears; the old result is kept.
+
+### Past flights
+
+The home screen has a second tab, **Past flights**. Press **Add data folder** and choose a folder that holds old flights. RUSTATION looks for flight folders up to 3 levels below it (at most 5000 folders per scan; it says so when that limit is reached) and lists them newest first, with the date and time in UTC, the size, whether an SBET or LAS/LAZ file lies in the flight folder, and the recent projects that already contain it. The search field filters the list. Check the flights you want and press **Add to project**, then choose a recent project or **New project**. Removing a data folder from the list, or anything else on this tab, never changes files on disk.
+
+### Looking at a calibration
+
+In **Settings**, the pages **LiDAR** and **Camera** show what the calibration files hold: the file processing will use (or that the folder is ambiguous), the boresight and lever arm, the per-beam table, and the camera intrinsics. Nothing can be edited there. **Browse...** looks at another folder without saving it, and **Reload** reads the folder again. What processing will use is only said for the folder of your settings, and the Camera page tells you when the colour source is not aerial photos. Digits in file names, and long numbers at the end of the folder path, are hidden because they may be serial numbers. Calibration values are sensitive: take care with screenshots.
 
 ## 6. Base station coordinates
 
@@ -80,7 +106,11 @@ A wrong value here shifts the whole result. Check each field.
     Use the N of the same geoid model your orthometric height was made with. The value in the `.sbg` file is the sensor's own model at the flight area: use it only for a base within a few kilometres of the flight.
 - The position is that of the **ground mark**.
 - **Antenna height**: the vertical distance from the ground mark to the antenna. Either **Antenna height from the RINEX header**, or **Type the antenna height**. Type 0 only if your coordinates are already at the antenna.
-- **Base observation file**: leave empty to use the only one in the flight folder.
+- **Base observation file**: leave empty to use the only one in the flight folder. The page shows which file that is (or that there is none, or more than one), its antenna height and station name, and warns when its observations do not cover the whole flight.
+- **Datum of the base position**: a note for you, saved in the project. Nothing is transformed; the point cloud is in the datum of the coordinates you typed.
+- You can paste `latitude, longitude` or `latitude, longitude, height` into the latitude field; longitude is replaced too, and the height as well; if the paste has no height, the height is emptied so that two stations are never mixed.
+
+The typed position is compared with the approximate position in the RINEX header. A latitude or longitude with the opposite sign stops processing when the flight area confirms the mistake; otherwise it is a warning. More than 1 km away, or exactly equal to the header position, gives a warning. A baseline to the flight area above 30 km is marked in red.
 
 If the base is more than 100 km from the flight, processing stops and names the likely mistake (sign of latitude or longitude, or the two swapped).
 
@@ -97,12 +127,16 @@ X and Y are UTM (WGS84) easting and northing in the same zone as the output. Z i
 
 ## 8. Strip adjustment and GCP
 
-Open **Strip adjustment**.
+Select the flight, then open **Strip adjustment**.
 
-- **Run the strip adjustment**: matches the heights of overlapping flight lines and corrects the sensor boresight. Processing takes about twice as long. Only height effects are modelled.
-- **GCP file**, without strip adjustment: the GCPs only check the cloud.
-- **GCP file**, with strip adjustment: the GCPs also shift the height of the cloud. The GCP RMSE is then **not** an independent accuracy check. Keep some check points out of the file and verify them yourself in your GIS or CAD software.
-- **Scan angle limit**: write only points within this angle. Leave empty for all.
+- **Flight lines**: the same checkboxes as in the flight tree, so unchecked lines are also left out of the point cloud. At least 2 lines are needed.
+- **Use GCPs** (optional): choose the file; the number of points read is shown. The first line of the file must be exactly `ID X Y Z`.
+- **Use strip adjustment** (at the top) switches it on or off. **Run** always switches it on, stores, and processes that flight at once. **Save** only stores what is shown. The adjustment matches the heights of overlapping lines and corrects the sensor boresight, so processing takes about twice as long. Only height effects are modelled.
+- **Scan angle limit** (in the same dialog): write only points within this angle. Leave empty for all.
+- Strip adjustment, GCPs and the scan angle limit apply to the whole project. **Remove correction** unticks the adjustment (press **Save** to keep that); no file is deleted.
+- Without strip adjustment the GCPs only check the cloud. With it they also shift its height, so the GCP RMSE is then **not** an independent accuracy check. Keep some check points out of the file and verify them yourself in your GIS or CAD software.
+
+When it has finished, the button **Strip adjustment result: <name>** appears under the flight. The dialog shows the figures before and after, a table per line, and buttons to open or save the HTML report (it can be printed to PDF).
 
 ## 9. Colouring
 
@@ -142,7 +176,11 @@ Figures under **Result**:
 
 After every run with a GCP file, check `gcp_used` and, with strip adjustment, `adjust_gcp_used`: both must be above 0 and equal the number of points in the file. A GCP with too few points around it is left out without an error. 0 usually means a wrong UTM zone, swapped X and Y columns, or points outside the flown area; with `adjust_gcp_used: 0` the height was **not** tied to any GCP.
 
-In the 3D view: **Top view**, **Perspective**, **Fit**; colour by height, intensity, flight line, return number or RGB. In the **Line timeline** click a segment to show it alone; **Show all** restores.
+In the 3D view the buttons at the top are **Top view**, **Perspective**, **Fit** and **Ground grid**, followed by the point colour (height, intensity, flight line, return number or RGB) and the point size (automatic, 1 px or 2 px). In the **Line timeline** click a segment to show it alone; **Show all** restores.
+
+### Export to LAS or LAZ
+
+**Export LAS/LAZ** (icon at the bottom left, above Settings) writes the results of finished flights into a folder you choose, as LAS or LAZ. Tick the flights, pick the format and the target folder, then **Export**. Existing files are kept unless you tick **Overwrite existing files**. The original results are not changed. A LAS file is several times larger than the LAZ file.
 
 ## 11. Common problems
 

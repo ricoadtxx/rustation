@@ -55,19 +55,45 @@ Setiap kolom jalur punya tombol **Pilih...**. Jalur lengkap juga bisa diketik at
 1. Di beranda pilih **Proyek baru**. Isi **Nama proyek** dan **Lokasi (jalur lengkap)** (bawaan `Documents\RUSTATION`); baris di bawahnya menunjukkan folder yang akan dibuat. Lalu **Buat proyek**. Lain kali pakai **Buka proyek**, atau klik kartu proyeknya. Klik kanan kartu, atau tombol **...**, untuk menghapusnya dari daftar (folder tidak dihapus). Tanggal di kartu dalam UTC.
 2. **Folder keluaran (jalur lengkap)**: bawaannya folder `output` di dalam folder proyek.
 3. Pilih ikon **Tambah penerbangan** di kiri dan pilih satu atau beberapa folder penerbangan (atau ketik di **Folder penerbangan, satu jalur lengkap per baris** lalu pilih **Tambah**). Peringatan berawalan "Masalah:" berarti ada berkas yang tidak ada atau ganda.
-4. Buka **Trajektori** (ikon di kiri), halaman **Sumber trajektori**:
+4. Buka **Trajektori** (ikon di kiri). Pindah halaman dengan **Lanjut** dan **Kembali**. Halaman **Sumber trajektori**:
    - **EKF real-time dari berkas .sbg**: bawaan, hanya untuk melihat cepat, bukan untuk pekerjaan survei (sekitar 1,7 m RMSE tinggi pada satu penerbangan uji).
    - **Trajektori sendiri (PPK dengan base station, lalu INS)**: pakai ini untuk survei.
      Dengan trajektori ini, pada satu penerbangan uji terukur selisih tinggi tetap sekitar 0,2 m; penyebabnya belum diketahui. Karena itu tinggi untuk survei memerlukan titik kontrol (strip adjustment plus berkas GCP, bagian 8) dan titik cek yang independen.
-     Di halaman yang sama, **SNR mask**: biarkan bawaan kecuali Anda tahu alasannya. Ia membuang sinyal satelit yang lemah, misalnya di bawah pohon.
-5. Untuk trajektori sendiri, isi halaman **Base station** (bagian 6). Halaman **Ringkasan** menunjukkan yang masih kurang. **Tutup**.
+   - **Berkas SBET (trajektori yang sudah jadi)**: pilih berkas `.sbet` atau `.out` milik penerbangan ini, misalnya dari CloudStation atau POSPac. Aplikasi memperingatkan bila berkas mencakup kurang dari separuh penerbangan, dan menolak berkas yang tidak mencakupnya sama sekali. Satu berkas yang mencakup beberapa penerbangan (satu misi) boleh dipakai semuanya; bila tidak, isi tiap berkas lewat **Pengaturan untuk** penerbangan itu.
+5. Untuk trajektori sendiri, isi halaman **Base station** (bagian 6). Halaman **Payload / opsi PPK** memuat **SNR mask**: biarkan bawaan kecuali Anda tahu alasannya. Ia membuang sinyal satelit yang lemah, misalnya di bawah pohon. Halaman **Ringkasan** menunjukkan yang masih kurang dan apakah alat RTKLIB ditemukan; setelah pemrosesan ada **Buka laporan trajektori**. **Tutup**.
 6. Bila perlu: **Strip adjustment** (bagian 8) dan **Pewarnaan** (bagian 9).
 7. Pilih **Proses semua**. Jendela progres menampilkan langkahnya; **Batalkan** menghentikan proses. Penerbangan yang sudah selesai dilewati lain kali.
 8. Klik penerbangan yang selesai untuk melihat point cloud di tampilan 3D. Angka-angkanya ada di **Hasil: <nama>**.
 
+### Penerbangan sebelum diproses
+
+Begitu sebuah penerbangan dipilih, trajektorinya digambar di tampilan 3D, dibaca dari berkas `.sbg`. Tidak perlu memproses dulu.
+
+- Di bawah penerbangan di panel kiri ada jalur surveinya (J01, J02 ...) dan grup tertutup **Transit** (T01 ...: belokan dan transit). Klik satu jalur di sana, di tampilan 3D, atau di timeline untuk menampilkannya sendiri; klik lagi atau tekan Escape untuk menampilkan semua. Bila point cloud sudah dimuat, hanya titik jalur itu yang tersisa.
+- **Timeline jalur** punya penanda waktu: klik atau seret di sumbu waktu, atau pakai tombol panah (1 detik, 10 detik dengan Shift). Titik merah menunjukkan posisinya di trajektori.
+- Kartu di kanan atas berisi angka-angka penerbangan. Bilah di atas tengah berisi tombol pandangan, grid tanah, warna titik, dan ukuran titik. Bilah di dasar jendela menunjukkan yang sedang dikerjakan program.
+- Menu **...** pada penerbangan membuka folder hasilnya atau menghapusnya dari daftar. **Keluaran** dan **Tempel jalur folder** ada di bagian tertutup di bawah daftar penerbangan.
+
+#### Memilih dan menyunting jalur
+
+- Kotak centang di depan tiap jalur menentukan apakah ia diproses. **Semua** dan **Tidak ada** mengubah semuanya sekaligus.
+- **Hanya titik di dalam jalur yang tercentang yang ditulis ke point cloud.** Belokan dan transit tidak ikut, kecuali Anda menjadikannya jalur survei (klik kanan atau tombol **...**: **Jadikan jalur survei**). Sebaliknya **Jadikan transit** mengeluarkan jalur, dan **Kembali ke otomatis** membatalkan perubahan.
+- Klik satu jalur: timeline memperbesarnya. Seret gagang di ujung untuk mengubah awal atau akhir, atau seret bagian tengah untuk menggeser seluruhnya. Dengan keyboard, fokuskan gagang lalu tekan panah (0,1 detik; 1 detik dengan Shift). **Reset jalur** mengembalikan rentang otomatis, **Tampilkan semua** kembali ke seluruh penerbangan.
+- Setelah pilihan atau rentang diubah, hasil lama ditandai usang dengan tombol **Proses lagi**. Sampai diproses lagi, nomor J di point cloud lama bisa berbeda dari yang di timeline.
+
+Trajektori yang digambar adalah solusi waktu nyata dari sensor, jadi hasil yang dibuat dengan trajektori sendiri (PPK) bisa sedikit bergeser darinya.
+
 Pengaturan kalibrasi ada di **Pengaturan** (ikon roda gigi) > **Kalibrasi**, tampil bila ada proyek yang terbuka. Untuk mengetik nilai, pilih **Ketik nilai (halaman LiDAR dan Kamera)** di sana. Nilai LiDAR yang diketik menggantikan pemasangan semua beam; isi keenamnya atau kosongkan semua.
 
 Pengaturan berlaku untuk seluruh proyek. Di dalam dialog, **Pengaturan untuk** memberi satu penerbangan pengaturan trajektori, kalibrasi, atau pewarnaan sendiri. Setelah ada perubahan, muncul **Proses lagi: <nama>**; hasil lama tetap disimpan.
+
+### Penerbangan lama
+
+Beranda punya tab kedua, **Penerbangan lama**. Tekan **Tambah folder data** dan pilih folder yang berisi penerbangan lama. RUSTATION mencari folder penerbangan sampai 3 tingkat di bawahnya (paling banyak 5000 folder per pemindaian; bila batas itu tercapai, layar mengatakannya) dan menampilkannya dari yang terbaru, dengan tanggal dan jam UTC, ukuran, ada tidaknya berkas SBET atau LAS/LAZ di folder penerbangan, dan proyek terakhir yang sudah memuatnya. Kolom cari menyaring daftar. Centang penerbangan yang diinginkan, tekan **Tambah ke proyek**, lalu pilih proyek terakhir atau **Proyek baru**. Menghapus folder data dari daftar, atau apa pun di tab ini, tidak pernah mengubah berkas di disk.
+
+### Melihat isi kalibrasi
+
+Di **Pengaturan**, halaman **LiDAR** dan **Kamera** menampilkan isi berkas kalibrasi: berkas yang akan dipakai pemrosesan (atau bahwa foldernya ambigu), boresight dan lever arm, tabel per beam, dan intrinsik kamera. Di situ tidak ada yang bisa diubah. **Pilih...** melihat folder lain tanpa menyimpannya, dan **Muat ulang** membaca folder lagi. Berkas mana yang dipakai pemrosesan hanya disebut untuk folder dari pengaturan Anda, dan halaman Kamera memberi tahu bila sumber warna bukan foto udara. Angka di nama berkas, dan deret angka panjang di ujung jalur folder, disembunyikan karena bisa berupa nomor seri. Nilai kalibrasi bersifat sensitif: berhati-hatilah dengan tangkapan layar.
 
 ## 6. Koordinat base station
 
@@ -80,7 +106,11 @@ Nilai yang salah di sini menggeser seluruh hasil. Periksa setiap kolom.
     Pakai N dari model geoid yang sama dengan yang dipakai membuat tinggi ortometrik Anda. Nilai di berkas `.sbg` adalah model bawaan sensor di area terbang: pakai hanya bila base berjarak paling jauh beberapa kilometer dari penerbangan.
 - Posisi yang dimaksud adalah **titik di tanah**.
 - **Tinggi antena**: jarak tegak dari titik di tanah ke antena. Pilih **Tinggi antena dari header RINEX**, atau **Ketik tinggi antena**. Isi 0 hanya bila koordinat Anda sudah di antena.
-- **Berkas observasi base**: kosongkan untuk memakai satu-satunya berkas di folder penerbangan.
+- **Berkas observasi base**: kosongkan untuk memakai satu-satunya berkas di folder penerbangan. Halaman menampilkan berkas mana itu (atau bahwa tidak ada, atau lebih dari satu), tinggi antena dan nama stasiunnya, dan memberi peringatan bila observasinya tidak mencakup seluruh penerbangan.
+- **Datum koordinat base**: catatan untuk Anda, disimpan di proyek. Tidak ada transformasi; point cloud berada di datum koordinat yang Anda ketik.
+- Anda bisa menempel `lintang, bujur` atau `lintang, bujur, tinggi` di kolom lintang; bujur ikut diganti, begitu juga tinggi; bila tempelan tanpa tinggi, kolom tinggi dikosongkan supaya dua stasiun tidak tercampur.
+
+Posisi yang diketik dibandingkan dengan posisi perkiraan di header RINEX. Lintang atau bujur bertanda berlawanan menghentikan proses bila area terbang membenarkan kesalahannya; selain itu hanya peringatan. Jarak lebih dari 1 km, atau sama persis dengan posisi header, memberi peringatan. Baseline ke area terbang di atas 30 km ditandai merah.
 
 Bila base lebih dari 100 km dari penerbangan, proses berhenti dan menyebut kesalahan yang mungkin (tanda lintang atau bujur, atau keduanya tertukar).
 
@@ -97,12 +127,16 @@ X dan Y adalah easting dan northing UTM (WGS84) di zona yang sama dengan keluara
 
 ## 8. Strip adjustment dan GCP
 
-Buka **Strip adjustment**.
+Pilih penerbangan, lalu buka **Strip adjustment**.
 
-- **Jalankan strip adjustment**: menyamakan tinggi antar jalur terbang yang bertumpang dan mengoreksi boresight sensor. Waktu proses sekitar dua kali lipat. Hanya efek tinggi yang dimodelkan.
-- **Berkas GCP**, tanpa strip adjustment: GCP hanya memeriksa point cloud.
-- **Berkas GCP**, dengan strip adjustment: GCP juga menggeser tinggi point cloud. RMSE GCP menjadi **bukan** uji akurasi yang independen. Sisihkan beberapa titik cek di luar berkas dan periksa sendiri di perangkat lunak GIS atau CAD.
-- **Batas sudut pindai**: hanya titik sampai sudut ini yang ditulis. Kosongkan untuk semua.
+- **Jalur**: kotak centang yang sama dengan di pohon penerbangan, jadi jalur yang tidak dicentang juga tidak masuk point cloud. Perlu paling sedikit 2 jalur.
+- **Pakai GCP** (opsional): pilih berkasnya; jumlah titik yang terbaca ditampilkan. Baris pertama berkas harus persis `ID X Y Z`.
+- **Pakai strip adjustment** (paling atas) menyalakan atau mematikannya. **Jalankan** selalu menyalakannya, menyimpan, dan langsung memproses penerbangan itu. **Simpan** hanya menyimpan yang tampil. Adjustment menyamakan tinggi antar jalur yang bertumpang dan mengoreksi boresight sensor, sehingga waktu proses sekitar dua kali lipat. Hanya efek tinggi yang dimodelkan.
+- **Batas sudut pindai** (di dialog yang sama): hanya titik sampai sudut ini yang ditulis. Kosongkan untuk semua.
+- Strip adjustment, GCP, dan batas sudut pindai berlaku untuk seluruh proyek. **Hapus koreksi** menghilangkan centang adjustment (tekan **Simpan** untuk menyimpannya); tidak ada berkas yang dihapus.
+- Tanpa strip adjustment, GCP hanya memeriksa point cloud. Dengan adjustment, GCP juga menggeser tingginya, sehingga RMSE GCP **bukan** uji akurasi yang independen. Sisihkan beberapa titik cek di luar berkas dan periksa sendiri di perangkat lunak GIS atau CAD.
+
+Setelah selesai, tombol **Hasil strip adjustment: <nama>** muncul di bawah penerbangan. Dialognya menampilkan angka sebelum dan sesudah, tabel per jalur, dan tombol untuk membuka atau menyimpan laporan HTML (bisa dicetak ke PDF).
 
 ## 9. Pewarnaan
 
@@ -142,7 +176,11 @@ Angka di **Hasil** (nama angka berbahasa Inggris):
 
 Setelah setiap proses dengan berkas GCP, periksa `gcp_used` dan, dengan strip adjustment, `adjust_gcp_used`: keduanya harus di atas 0 dan sama dengan jumlah titik di berkas. GCP yang titik di sekitarnya terlalu sedikit dilewati tanpa galat. Angka 0 biasanya berarti zona UTM salah, kolom X dan Y tertukar, atau titik di luar area terbang; dengan `adjust_gcp_used: 0` tinggi **tidak** diikat ke GCP mana pun.
 
-Di tampilan 3D: **Tampak atas**, **Perspektif**, **Paskan**; warna menurut tinggi, intensitas, jalur terbang, nomor return, atau RGB. Di **Timeline jalur** klik satu segmen untuk menampilkannya sendiri; **Tampilkan semua** mengembalikan.
+Di tampilan 3D, tombol di atas adalah **Tampak atas**, **Perspektif**, **Paskan**, dan **Grid tanah**, diikuti warna titik (tinggi, intensitas, jalur terbang, nomor return, atau RGB) dan ukuran titik (otomatis, 1 px, atau 2 px). Di **Timeline jalur** klik satu segmen untuk menampilkannya sendiri; **Tampilkan semua** mengembalikan.
+
+### Ekspor ke LAS atau LAZ
+
+**Ekspor LAS/LAZ** (ikon di kiri bawah, di atas Pengaturan) menulis hasil penerbangan yang selesai ke folder pilihan Anda, sebagai LAS atau LAZ. Centang penerbangan, pilih format dan folder tujuan, lalu **Ekspor**. Berkas yang sudah ada dibiarkan kecuali Anda mencentang **Timpa berkas yang sudah ada**. Hasil asli tidak diubah. Berkas LAS beberapa kali lebih besar daripada LAZ.
 
 ## 11. Masalah yang sering terjadi
 

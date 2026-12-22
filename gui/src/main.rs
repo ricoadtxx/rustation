@@ -4,21 +4,26 @@
 mod view;
 
 use eframe::egui;
+use rustation_gui::edits;
 use rustation_gui::job::{self, Batch, Spawner, Wake};
 use rustation_gui::options::{self, Field, Problem};
 use rustation_gui::probe::{self, Card, Files, Found};
 use rustation_gui::project::{AddError, FILE_NAME, Project, dropped_folders, safe_name};
 use rustation_gui::settings::Settings;
+use rustation_gui::station::{self, Looks};
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
+use rustation_gui::track::{Track, Tracks};
 use rustation_gui::viewer::Viewer;
 use rustation_gui::yaml::FileError;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 use view::dialog::Dialog;
+use view::export::ExportForm;
+use view::past::Past;
 use view::pick::Pick;
 
 fn main() -> eframe::Result {
@@ -82,6 +87,9 @@ struct App {
     /// What was last found on disk, and the look that is under way.
     files: Files,
     leftovers: Vec<String>,
+    looks: Looks,
+    /// The export dialog's choices and the running export.
+    export: ExportForm,
     looking: Option<Receiver<Found>>,
     /// Something changed that makes a new look due.
     stale: bool,
@@ -91,12 +99,20 @@ struct App {
     search: String,
     /// Whether the "new project" form of the home screen is open.
     new_form: bool,
+    /// The past flights tab of the home screen.
+    past: Past,
     /// The file or folder dialog to open next.
     pick: Option<Pick>,
+    /// A report that is being copied.
+    saving: Option<Receiver<Result<(), String>>>,
     /// What was read of each recent project; absent while it is being read.
     cards: BTreeMap<String, Card>,
     reading: Option<Receiver<(String, Card)>>,
     viewer: Option<Viewer>,
+    /// Trajectory of each flight of the open project.
+    tracks: Tracks,
+    /// Number of result files, by flight folder.
+    results: BTreeMap<PathBuf, usize>,
     /// The flight whose result the viewer shows, and the file it was given.
     selected: Option<usize>,
     shown: Option<PathBuf>,
@@ -129,6 +145,7 @@ impl App {
 
     fn read_recent(&mut self, ctx: &egui::Context) {
         self.cards.clear();
+        self.past.cards_changed();
         let ctx = ctx.clone();
         self.reading = Some(probe::recent(
             &self.settings.recent,
@@ -208,12 +225,17 @@ impl App {
     fn forget(&mut self) {
         self.files.clear();
         self.leftovers.clear();
+        self.looks = Looks::default();
+        self.export = ExportForm::default();
         self.looking = None;
         self.pending = None;
         self.confirm_remove = None;
         self.selected = None;
         self.shown = None;
+        self.tracks.clear();
+        self.results.clear();
         if let Some(viewer) = &mut self.viewer {
+            viewer.set_flight(None, None);
             viewer.clear();
         }
     }
@@ -230,6 +252,7 @@ impl App {
                     ..Default::default()
                 };
                 self.project = Some(p);
+                self.past.leave();
                 self.forget();
                 self.stale = true;
             }
@@ -269,7 +292,7 @@ impl App {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        if paths.is_empty() || self.batch.is_some() {
+        if paths.is_empty() || self.busy() {
             return;
         }
         paths = dropped_folders(paths);
@@ -290,8 +313,42 @@ impl App {
                     self.fields.location = parent.to_owned();
                 }
                 self.new_form = true;
+                self.past.add_checked = false;
             }
         }
+    }
+
+    /// The track of flight `i` as shown: with its edits, in the zone of its result.
+    fn edited_track(&mut self, i: usize) -> Option<Arc<Track>> {
+        let f = self.project.as_ref()?.flights.get(i)?;
+        self.tracks.edited(&f.folder, &f.edits, f.epsg())
+    }
+
+    /// Takes over a change of a range made on the timeline; saved when it is complete.
+    fn apply_edit(&mut self, ctx: &egui::Context) {
+        let Some(request) = self.viewer.as_mut().and_then(Viewer::take_edit) else {
+            return;
+        };
+        let (Some(project), Some(i)) = (&mut self.project, self.selected) else {
+            return;
+        };
+        let Some(flight) = project.flights.get_mut(i) else {
+            return;
+        };
+        let epsg = flight.epsg();
+        let Some(track) = self.tracks.edited(&flight.folder, &flight.edits, epsg) else {
+            return;
+        };
+        edits::set_range(&mut flight.edits, &track, request.segment, request.range);
+        if request.done {
+            self.save_project();
+        }
+        ctx.request_repaint();
+    }
+
+    /// A child of the pipeline is running or queued: the progress card locks the window.
+    fn busy(&self) -> bool {
+        self.batch.is_some() || self.export.running()
     }
 
     /// Processes every waiting flight, or `again` one finished flight.
@@ -301,8 +358,24 @@ impl App {
             return;
         };
         let wanted = again.map_or_else(|| Batch::waiting(project), |i| vec![i]);
+        // the chosen lines of each flight go with its run; a flight they stop is left out
+        let mut blocked = Vec::new();
+        let mut reasons = Vec::new();
+        for &i in &wanted {
+            let adjust = options::get(&project.effective(i), Field::Adjust) == "yes";
+            let flight = &mut project.flights[i];
+            let epsg = flight.epsg();
+            let track = self.tracks.edited(&flight.folder, &flight.edits, epsg);
+            match edits::run_lines(track.as_deref(), &flight.edits, adjust) {
+                Ok(rows) => flight.lines = rows,
+                Err(why) => {
+                    blocked.push(i);
+                    reasons.push(format!("{}: {}", flight.name, text::blocked(lang, why)));
+                }
+            }
+        }
         let mut incomplete = Vec::new();
-        for i in wanted {
+        for i in wanted.into_iter().filter(|i| !blocked.contains(i)) {
             let values = project.effective(i);
             let flight = &project.flights[i];
             let Some(files) = probe::flight_problems(&values, &flight.folder, &self.files) else {
@@ -312,17 +385,24 @@ impl App {
                 return;
             };
             let name = &flight.name;
+            let Some(station) = station::station(&values, &flight.folder, &self.looks) else {
+                self.pending = Some(again);
+                self.stale = true;
+                return;
+            };
             let shared = probe::shared_photos(project, i)
                 .then_some((Field::PhotoFolder, Problem::SharedPhotos));
             let problems = options::check(&values)
                 .into_iter()
                 .chain(files)
+                .chain(station.problems)
                 .chain(shared);
             incomplete.extend(
                 problems.map(|(f, p)| format!("{name}: {}", text::field_problem(lang, f, p))),
             );
         }
         if !incomplete.is_empty() {
+            incomplete.extend(reasons);
             self.notice = Some((Text::SettingsIncomplete, incomplete.join("\n")));
             return;
         }
@@ -346,10 +426,12 @@ impl App {
             Some(i) => Batch::again(project, i, spawn, wake),
             None => Batch::new(project, spawn, wake),
         };
+        let batch = batch.without(&blocked);
+        let skipped = (!reasons.is_empty()).then(|| (Text::NotProcessed, reasons.join("\n")));
         if batch.is_finished() {
-            self.notice = Some((Text::NothingToDo, String::new()));
+            self.notice = skipped.or_else(|| Some((Text::NothingToDo, String::new())));
         } else {
-            self.notice = None;
+            self.notice = skipped;
             self.confirm_remove = None;
             self.batch = Some(batch);
         }
@@ -371,6 +453,19 @@ impl eframe::App for App {
         if let Some(pick) = self.pick.take() {
             self.run_pick(frame, pick);
             ctx.request_repaint();
+        }
+        if let Some(saving) = &self.saving {
+            match saving.try_recv() {
+                Ok(done) => {
+                    self.saving = None;
+                    if let Err(e) = done {
+                        self.notice = Some((Text::ReportError, e));
+                    }
+                    ctx.request_repaint();
+                }
+                // the thread is short: look again soon
+                Err(_) => ctx.request_repaint_after(Duration::from_millis(200)),
+            }
         }
         if let (Some(batch), Some(project)) = (&mut self.batch, &mut self.project) {
             let running = batch.flight();
@@ -394,32 +489,57 @@ impl eframe::App for App {
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
         }
+        self.tick_export(ctx);
         while let Some((dir, card)) = self.reading.as_ref().and_then(|r| r.try_recv().ok()) {
             self.cards.insert(dir, card);
+            self.past.cards_changed();
         }
-        if let Some(found) = self.looking.as_ref().and_then(|r| r.try_recv().ok()) {
+        let found = self.looking.as_ref().map(Receiver::try_recv);
+        // a look that died must not stop the later ones
+        if matches!(found, Some(Err(TryRecvError::Disconnected))) {
+            self.looking = None;
+        }
+        if let Some(Ok(found)) = found {
             self.looking = None;
             self.files = found.files;
             self.leftovers = found.leftovers;
-            if !self.stale
-                && let Some(again) = self.pending.take()
-            {
-                self.process(ctx, again);
-            }
+            self.results = found.results;
+            self.looks = found.looks;
             ctx.request_repaint();
         }
+        // one look at a time: `stale` waits for the running one to end
         if self.stale
+            && self.looking.is_none()
             && let Some(project) = &self.project
         {
             self.stale = false;
+            // "Process" reads again what could not be read, even if it looks unchanged
+            if self.pending.is_some() {
+                self.looks.forget_failures();
+            }
             let ctx = ctx.clone();
             self.looking = Some(probe::spawn(
                 project,
+                typed(&self.settings.rtklib),
+                &self.looks,
                 Arc::new(move || ctx.request_repaint()),
             ));
         }
+        if let Some(project) = &self.project {
+            let ctx = ctx.clone();
+            let wake: Wake = Arc::new(move || ctx.request_repaint());
+            let folders = project.flights.iter().map(|f| f.folder.as_path());
+            self.tracks.sync(folders, &wake);
+        }
+        // after the look, and with every track there to take the chosen lines from
+        if self.looking.is_none()
+            && !self.tracks.loading()
+            && let Some(again) = self.pending.take()
+        {
+            self.process(ctx, again);
+        }
         let closing = ctx.input(|i| i.viewport().close_requested());
-        if closing && self.batch.is_none() && self.project.is_some() && !self.discarded {
+        if closing && !self.busy() && self.project.is_some() && !self.discarded {
             self.commit_output();
             if !self.save_project() {
                 self.leaving = Some(Leave::App);
@@ -430,7 +550,7 @@ impl eframe::App for App {
                 ctx.request_repaint();
             }
         }
-        if self.batch.is_some() && closing {
+        if self.busy() && closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -443,17 +563,21 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.dropped(&ctx);
         // Locks the keyboard out too; the modal alone blocks the pointer.
-        if self.batch.is_some() {
+        if self.busy() {
             ui.disable();
         }
         let frame = |fill, margin| egui::Frame::new().fill(fill).inner_margin(margin);
+        egui::Panel::bottom("status")
+            .resizable(false)
+            .frame(frame(style::SIDEBAR, style::STATUS_MARGIN))
+            .show(ui, |ui| self.status_bar(ui));
         egui::Panel::left("rail")
             .exact_size(style::RAIL_WIDTH)
             .resizable(false)
             .frame(frame(style::SIDEBAR, style::RAIL_MARGIN))
             .show(ui, |ui| self.rail(ui));
         // a dialog shows the notice itself, the progress card too
-        if self.notice.is_some() && self.dialog.is_none() && self.batch.is_none() {
+        if self.notice.is_some() && self.dialog.is_none() && !self.busy() {
             egui::Panel::top("notice")
                 .frame(frame(style::SURFACE, style::PANEL_MARGIN))
                 .show(ui, |ui| self.notice(ui));
@@ -466,6 +590,8 @@ impl eframe::App for App {
                 .show(ui, |ui| self.project_panel(ui));
         }
         // the panel above may have closed or changed what is shown
+        self.sync_selection();
+        self.show_track();
         self.show_result(&ctx);
         if self.project.is_some() {
             if let Some(viewer) = &mut self.viewer
@@ -480,6 +606,7 @@ impl eframe::App for App {
                     .frame(frame(style::SURFACE, style::PANEL_MARGIN))
                     .show(ui, |ui| viewer.timeline(ui, self.settings.lang));
             }
+            self.apply_edit(&ctx);
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
@@ -500,7 +627,7 @@ impl eframe::App for App {
         self.progress_card(&ctx);
         // Asked for after the screen is drawn, and a frame after the dialog, which still holds
         // the lower layers out of focus in the frame it closes.
-        if self.dialog.is_none() && self.batch.is_none() && self.pending.is_none() {
+        if self.dialog.is_none() && !self.busy() && self.pending.is_none() {
             if let Some(id) = self.return_focus.take() {
                 self.give_focus = Some(id);
                 ctx.request_repaint();

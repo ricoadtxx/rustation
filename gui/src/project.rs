@@ -1,6 +1,8 @@
 //! A project: a folder with `rustation-project.yaml`.
 
+use crate::edits::{self, Edit};
 use crate::options::{self, Field, Group, Values};
+use crate::strip_report;
 use crate::yaml::{self, FileError, Reason};
 use std::path::{Path, PathBuf};
 use yaml_rust2::Yaml;
@@ -121,6 +123,17 @@ pub fn dropped_folders(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     folders
 }
 
+/// A path as compared between lists, without the file system: by components, and ignoring case
+/// on Windows.
+pub fn path_key(path: &Path) -> PathBuf {
+    let path: PathBuf = path.components().collect();
+    if cfg!(windows) {
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    } else {
+        path
+    }
+}
+
 /// A folder name made from a project name; empty if nothing is left of it.
 pub fn safe_name(name: &str) -> String {
     let replaced: String = name
@@ -207,9 +220,22 @@ pub struct Flight {
     pub made_in: Option<PathBuf>,
     /// Not saved: what [`check_flight`] found last.
     pub issues: Vec<Issue>,
+    /// What the user changed about the segments of the trajectory.
+    pub edits: Vec<Edit>,
+    /// The `--lines` rows the last finished result was made from; `None` if it had none.
+    pub used_lines: Option<Vec<String>>,
+    /// Not saved: the rows of the next run. `None` lets the pipeline detect the lines.
+    pub lines: Option<Vec<String>>,
 }
 
 impl Flight {
+    /// The CRS of the report: the zone the result is in.
+    pub fn epsg(&self) -> Option<u32> {
+        let line = self.report.iter().rev();
+        line.filter_map(|l| l.strip_prefix("crs: EPSG:"))
+            .find_map(|n| n.parse().ok())
+    }
+
     /// The folder name of a finished result that the current state is not about: a later run
     /// failed, was cancelled or still runs.
     pub fn earlier_result(&self) -> Option<&str> {
@@ -234,6 +260,8 @@ pub struct Project {
     pub output: PathBuf,
     pub options: Values,
     pub flights: Vec<Flight>,
+    /// Name of the flight last looked at; only for the view.
+    pub selected: Option<String>,
 }
 
 fn valid_name(name: &str) -> bool {
@@ -250,9 +278,9 @@ fn is_unfinished(name: &str) -> bool {
         .is_some_and(|p| p.eq_ignore_ascii_case(UNFINISHED))
 }
 
-/// Name and number of flights of the project in `dir`, for its card. It reads only the project
-/// file, not the flight folders.
-pub fn summary(dir: &Path) -> Result<(String, usize), FileError> {
+/// Name and flight folders of the project in `dir`, for its card and the past flights. It reads
+/// only the project file, not the flight folders. A flight without a folder gives an empty path.
+pub fn summary(dir: &Path) -> Result<(String, Vec<PathBuf>), FileError> {
     let file = dir.join(FILE_NAME);
     let h = yaml::read(&file)?;
     let bad = |what: &str| yaml::fail(&file, Reason::BadKey(what.to_owned()));
@@ -262,7 +290,11 @@ pub fn summary(dir: &Path) -> Result<(String, usize), FileError> {
     let flights = yaml::get(&h, "flights")
         .and_then(Yaml::as_vec)
         .ok_or_else(|| bad("flights"))?;
-    Ok((name.to_owned(), flights.len()))
+    let folder = |f: &Yaml| {
+        let folder = f.as_hash().and_then(|f| yaml::get(f, "folder"));
+        PathBuf::from(folder.and_then(Yaml::as_str).unwrap_or_default())
+    };
+    Ok((name.to_owned(), flights.iter().map(folder).collect()))
 }
 
 /// Folders of runs that never finished, or could not be renamed, in the output folder. They are
@@ -331,6 +363,7 @@ impl Project {
             output: dir.join("output"),
             options: Values::new(),
             flights: Vec::new(),
+            selected: None,
         };
         project.save()?;
         Ok(project)
@@ -411,6 +444,18 @@ impl Project {
                 report: yaml::string_list(f, "report").ok_or_else(|| bad("flights.report"))?,
                 error: yaml::string_list(f, "error").ok_or_else(|| bad("flights.error"))?,
                 issues: check_flight(&folder),
+                edits: match yaml::get(f, "edits") {
+                    None => Vec::new(),
+                    Some(list) => edits::from_yaml(list).ok_or_else(|| bad("flights.edits"))?,
+                },
+                used_lines: match yaml::get(f, "used_lines") {
+                    None => None,
+                    Some(_) => Some(
+                        yaml::string_list(f, "used_lines")
+                            .ok_or_else(|| bad("flights.used_lines"))?,
+                    ),
+                },
+                lines: None,
                 folder,
             });
         }
@@ -422,6 +467,7 @@ impl Project {
                 .map_err(|()| bad("options"))?
                 .unwrap_or_default(),
             flights,
+            selected: text(&h, "selected"),
         })
     }
 
@@ -470,6 +516,12 @@ impl Project {
             if let Some(dir) = &f.made_in {
                 yaml::put(&mut h, "made_in", path(dir));
             }
+            if !f.edits.is_empty() {
+                yaml::put(&mut h, "edits", edits::to_yaml(&f.edits));
+            }
+            if let Some(rows) = &f.used_lines {
+                yaml::put(&mut h, "used_lines", yaml::strings(rows));
+            }
             Yaml::Hash(h)
         });
         let mut h = Hash::new();
@@ -478,6 +530,9 @@ impl Project {
         yaml::put(&mut h, "output", path(&self.output));
         yaml::put(&mut h, "options", values_yaml(&self.options));
         yaml::put(&mut h, "flights", Yaml::Array(flights.collect()));
+        if let Some(name) = &self.selected {
+            yaml::put(&mut h, "selected", yaml::string(name));
+        }
         h
     }
 
@@ -489,6 +544,13 @@ impl Project {
         // the report comes from a file: only a plain folder name of the output folder
         let output = f.made_in.as_ref().unwrap_or(&self.output);
         valid_name(folder).then(|| output.join(folder).join(format!("{}.laz", f.name)))
+    }
+
+    /// Whether flight `i` has a published result made with a solved strip adjustment; a failed
+    /// run can leave such a report without one.
+    pub fn has_strip_result(&self, i: usize) -> bool {
+        let report = self.flights.get(i).map(|f| f.report.as_slice());
+        report.is_some_and(strip_report::has_result) && self.result_file(i).is_some()
     }
 
     /// The options that processing flight `i` would use now, canonical.
@@ -561,6 +623,9 @@ impl Project {
             used: Values::new(),
             made_in: None,
             issues: check_flight(folder),
+            edits: Vec::new(),
+            used_lines: None,
+            lines: None,
         });
         Ok(())
     }
@@ -636,8 +701,20 @@ pub(crate) mod tests {
         p.flights[0].made_in = Some(root.join("hasil é"));
         p.flights[1].state = State::Failed;
         p.flights[1].error = vec![r#"error: C:\x\y "z": no"#.into(), "true".into(), "".into()];
+        p.flights[0].edits = vec![Edit {
+            at: rustation_time::GpsTime::from_ns(1_450_000_000_123_456_789),
+            kind: None,
+            start: None,
+            end: None,
+            skip: true,
+        }];
+        p.flights[0].used_lines = Some(vec!["1.000000001 2.000000000".into()]);
         p.save().unwrap();
         assert_eq!(Project::open(&dir).unwrap(), p);
+        p.flights[0].report = vec!["adjust: solved".into()];
+        assert!(!p.has_strip_result(0));
+        p.flights[0].report.push("output: f".into());
+        assert!(p.has_strip_result(0));
         assert!(Project::create(&dir, "again").is_err());
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -93,6 +93,11 @@ impl Camera {
             .clamp(self.radius * 0.001, self.radius * 20.0);
     }
 
+    /// Metres that fill the height of the view at the target's distance.
+    pub fn view_height_m(&self) -> f64 {
+        2.0 * self.distance * (FOV_Y / 2.0).tan()
+    }
+
     /// View-projection for a viewport of `aspect` = width / height.
     pub fn view_proj(&self, aspect: f64) -> Mat4 {
         let [r, u, b] = self.basis();
