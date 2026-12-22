@@ -1,5 +1,6 @@
-# Dokumentasi pengguna
+# Dokumentasi pengguna / User documentation
 
-Panduan CLI `rustation` dan aplikasi desktop. Belum ada isi sampai v0.1 berjalan.
+- [panduan.md](panduan.md): panduan pengguna (Bahasa Indonesia).
+- [guide.md](guide.md): user guide (English).
 
-Bahasa UI dan mekanisme teks pesan masih `TODO` (AGENTS.md §4).
+Keduanya berisi hal yang sama dan ikut di zip rilis (ADR-008). Perubahan pada salah satunya dibuat juga di yang lain.

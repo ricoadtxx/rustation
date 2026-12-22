@@ -1,0 +1,17 @@
+# cargo-about config for THIRD-PARTY.html. `accepted` must stay within deny.toml's allow list
+# (dist/package.ps1 checks it). cargo-about lists only the licences that are actually used.
+accepted = [
+    "GPL-3.0-only",
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "BSL-1.0",
+]
+targets = ["x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+private = { ignore = true }

@@ -4,7 +4,7 @@ RUSTATION is built in milestones. A milestone is done when its exit criteria are
 
 ## Where we are
 
-- **Rust: starting from zero.** No code yet. Stage 0 (research and ADRs) comes first.
+- **v0.1 is in preparation; nothing is released yet.** The parsers, PPK through RTKLIB, the INS filter and smoother, georeferencing, strip adjustment with GCP, the CLI and the desktop app are in the code. Colouring is being added to the CLI and the app. The Windows package and the user guide exist. The exit criteria below are still open.
 - **v0.1 is the whole pipeline, up to colorization.** The first release is an application (CLI and desktop app) that takes raw flight files to a corrected, colored LAS. It is built in the internal steps listed under v0.1, each one measured against the result of the step before it.
 - This is a new design, not a port. An earlier Python prototype exists outside this repository; it is prior art and a source of lessons, nothing more. There is no parity target, no golden files from it, and no promise to carry its features over. A feature enters this project only through a milestone below.
 - Ground truth is external: CloudStation output on the same flights, survey control points (GCP), and the sensor vendor's documented formats.
@@ -95,6 +95,6 @@ Open tasks will be GitHub issues labelled `help wanted`; the smaller ones will a
 | Application | `cli`, `gui` | CLI commands, GUI, background jobs |
 | Validation | `validate` | Comparison and reports against CloudStation and GCP |
 | Performance | all | Benchmark harness and a regression threshold (the project has none yet) |
-| Packaging | `dist`, CI | Windows installer, release workflow |
+| Packaging | `dist`, CI | Windows zip package, release workflow |
 
 Work that touches the INS filter numerics, the time system (GPST), CRS handling or tolerances is reviewed with extra care: see [CONTRIBUTING.md](CONTRIBUTING.md).

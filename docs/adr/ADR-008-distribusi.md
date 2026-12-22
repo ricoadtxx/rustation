@@ -1,6 +1,6 @@
 # ADR-008 — Distribusi Windows
 
-- Status: diterima (2026-12-20)
+- Status: diterima (2026-12-20); direvisi 2026-12-22 (lihat Revisi)
 - Tanggal: 2026-12-20
 - Pengambil keputusan: pemilik
 
@@ -33,6 +33,17 @@ Fakta utama:
 - Biaya nol dan beban kerja paling kecil.
 - Penguji harus melewati peringatan SmartScreen. Kalau Smart App Control aktif, biner bisa diblokir; ini perlu dicek di mesin penguji.
 - Mekanisme tag dan workflow rilis di AGENTS.md §13 diisi saat ADR ini diterima.
+
+## Revisi 2026-12-22: `dist` tidak dipakai
+
+`dist` membuat satu arsip per paket dan tidak bisa menaruh biner dua paket dalam satu arsip (issue #2408 di repo cargo-dist masih terbuka), sedangkan `rustation-gui.exe` harus berada di samping `rustation.exe`. Karena itu kita memakai workflow kecil sendiri: `.github/workflows/release.yml` dan `dist/package.ps1`. Hasilnya tetap sama dengan keputusan di atas: zip + `.sha256`, tanpa tanda tangan, dibangun saat tag `vX.Y.Z`, dan dipublikasikan oleh pemilik (workflow hanya membuat draft release).
+
+Rincian:
+
+- Runtime C ditautkan statis (`+crt-static`), sehingga program tidak membutuhkan Visual C++ Redistributable. Skrip memeriksa tabel impor kedua exe.
+- Lisensi pihak ketiga (`THIRD-PARTY.html`) dibuat dengan `cargo-about` 0.9.3 (Embark, `MIT OR Apache-2.0`), alat build di CI, bukan dependensi program. Daftar lisensi yang diterima (`dist/about.toml`) harus termasuk dalam `deny.toml`.
+- `dist/LICENSE-RTKLIB.txt` adalah salinan utuh `license.txt` dari tag `v2.5.1` RTKLIB-EX.
+- RTKLIB diunduh dengan URL dan hash terkunci lewat `dist/get-rtklib.ps1`, juga dipakai `ci.yml`.
 
 ## Pertanyaan untuk pemilik
 

@@ -94,4 +94,4 @@ Keputusan pemilik untuk 2.1: waktu GPS = Adjusted Standard GPS Time, skala koord
 | 7b | Wizard trajektori (koordinat base, cek tanda lintang/bujur, datum tinggi), pengaturan kalibrasi, GCP, dan strip adjustment | selesai 2026-12-22 ([gui/SPEC.md](../../gui/SPEC.md)); NVDA/Narrator dan uji dengan data asli lewat aplikasi menunggu |
 | 7c | Timeline per jalur dan penampil 3D dengan mode warna | belum |
 | 7d | Dialog sumber warna (foto atau ortomosaik), setelah 6b dan 6c | belum |
-| 7e | Paket Windows lewat `dist` (ADR-008), panduan pengguna; tag rilis oleh pemilik | belum |
+| 7e | Paket Windows (zip lewat workflow sendiri, ADR-008), panduan pengguna; tag rilis oleh pemilik | paket dan panduan dibuat 2026-12-22 (`dist/`, [panduan](../user/panduan.md)); uji di PC bersih, workflow di CI, dan tag rilis belum |

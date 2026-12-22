@@ -11,6 +11,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 - The scanner model is the YellowScan Qube 640 (was written Qube 240). `geo::QUBE240_AXIS_MAP` is renamed `QUBE640_AXIS_MAP`; its value, measured from flight data, is unchanged.
 
 ### Added
+- Windows release package: a zip with `rustation`, the desktop application, the RTKLIB-EX tools and the licence notices, with a `.sha256` file; no Visual C++ Redistributable needed. User guide in English and Indonesian (`docs/user/`).
 - Desktop application: a timeline below the 3D viewer with the survey lines, turns and transits of the loaded point cloud; a click or the keyboard shows one of them alone.
 - Desktop application: the dark desktop design with an icon rail, a home screen with searchable recent projects, a project panel beside the 3D point cloud viewer (selecting a flight shows its finished result), dialogs for trajectory, strip adjustment and settings, and a progress card that locks the rest of the window.
 - Desktop application: trajectory wizard (real-time EKF, or own PPK + INS trajectory), calibration settings with typed or file overrides, GCP file, strip adjustment and scan angle limit, per project and per flight; "Process again" after a change. Paths can be pasted, removing a flight asks first, and cancel also stops the RTKLIB programs.

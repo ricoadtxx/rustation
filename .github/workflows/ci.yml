@@ -26,19 +26,7 @@ jobs:
       - name: Download RTKLIB-EX 2.5.1
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'rtklib.zip'
-          Invoke-WebRequest -Uri 'https://github.com/rtklibexplorer/RTKLIB/releases/download/v2.5.1/RTKLIB_EX_2.5.1.zip' -OutFile $zip
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          if ($hash -ne '0b20c940b1939b0701f0ee027daf5225221120dbff50c3f563f8705fd0b496f5') { throw "RTKLIB zip hash mismatch: $hash" }
-          $dir = Join-Path $env:RUNNER_TEMP 'rtklib'
-          $tmp = Join-Path $env:RUNNER_TEMP 'rtklib-unzip'
-          Expand-Archive $zip -DestinationPath $tmp
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          Copy-Item -Path "$tmp/RTKLIB_EX_2.5.1/convbin.exe", "$tmp/RTKLIB_EX_2.5.1/rnx2rtkp.exe" -Destination $dir
-          foreach ($t in 'convbin.exe', 'rnx2rtkp.exe') { if (-not (Test-Path (Join-Path $dir $t))) { throw "missing $t" } }
-          "RUSTATION_RTKLIB=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "RUSTATION_REQUIRE_RTKLIB=1" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+        run: ./dist/get-rtklib.ps1
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

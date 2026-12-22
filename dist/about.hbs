@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RUSTATION: third-party licences</title>
+</head>
+<body>
+<h1>Third-party licences</h1>
+<p>Rust crates used by rustation.exe and rustation-gui.exe, with their licence texts. The list is made
+from the whole workspace, so it can name a crate that these two programs do not contain. The Rust
+standard library is also linked in (MIT OR Apache-2.0, https://github.com/rust-lang/rust).
+RTKLIB-EX (rtklib folder) has its own notice in LICENSE-RTKLIB.txt.</p>
+{{#each licenses}}
+<h2>{{name}} ({{id}})</h2>
+<ul>
+{{#each used_by}}
+<li>{{crate.name}} {{crate.version}}</li>
+{{/each}}
+</ul>
+<pre>{{text}}</pre>
+{{/each}}
+</body>
+</html>

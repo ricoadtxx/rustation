@@ -14,7 +14,7 @@ Daftar ADR Tahap 0 (ROADMAP.md):
 | [ADR-005](ADR-005-gui.md) | Framework GUI | egui/eframe; pipeline sebagai proses anak | diterima; spike lulus di mesin dev |
 | [ADR-006](ADR-006-validasi.md) | Validasi terhadap CloudStation dan GCP | crate `validate`, metrik tetap, ambang dari baseline | diterima |
 | [ADR-007](ADR-007-lisensi.md) | Lisensi | GPL-3.0 | diterima |
-| [ADR-008](ADR-008-distribusi.md) | Distribusi Windows | zip + `.sha256` lewat `dist`, tanpa tanda tangan | diterima |
+| [ADR-008](ADR-008-distribusi.md) | Distribusi Windows | zip + `.sha256` lewat workflow sendiri, tanpa tanda tangan | diterima |
 | [ADR-009](ADR-009-test-deps.md) | Dependensi property test dan fuzzing | `proptest` (dev), `libfuzzer-sys` + cargo-fuzz (CI) | diterima |
 | [ADR-010](ADR-010-yaml.md) | Library YAML untuk kalibrasi | `yaml-rust2` 0.13, tanpa serde | diterima |
 | [ADR-011](ADR-011-crs.md) | CRS keluaran | UTM WGS84 zona otomatis, TM Krüger orde 6 sendiri, tinggi ellipsoid | diterima |
