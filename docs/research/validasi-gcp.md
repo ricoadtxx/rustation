@@ -33,3 +33,21 @@ Per jalur (SBET): dz −0,15 sampai −0,44 m. Sebaran antar-GCP kecil (std seki
 - RMSE per jalur 0,086–0,269 m. Terburuk: jalur 2–4 (sedikit pasangan, kemungkinan jalur belok atau transit yang tidak dihitung vendor) dan 11–14 (0,20–0,23 m, kemungkinan pola sistematis yang menjadi sasaran boresight di 5c).
 - Memori puncak `process` dengan `--strips` sekitar 1,27 GB (sampel tiap 20 s).
 - Tes belum memasang ambang untuk angka sebelum koreksi; ambang dipasang pada hasil sesudah koreksi di 5c.
+
+## Strip adjustment (langkah 5c)
+
+`process --adjust --strips --gcp --trajectory`, sample1, 14 jalur (deteksi jalur sejajar sumbu utama), dua pass. Model: koreksi boresight δ (roll, pitch, yaw) di frame badan + offset dan drift tinggi per jalur, kuadrat terkecil Huber IRLS 3 iterasi, Σ offset = 0, prior lemah; ikatan tinggi ke GCP (median, semua GCP dipakai). Nilai koreksi hanya ditulis ke `<stem>_adjust.txt`, tidak dicetak.
+
+| | sebelum | sesudah | vendor awal → akhir |
+|---|---|---|---|
+| RMSE strip (m) | 0,143 | 0,109 | 0,094 → 0,075 |
+| mean / std abs dz strip (m) | 0,049 / 0,135 | 0,040 / 0,102 | 0,073 / 0,059 → 0,058 / 0,047 |
+| RMSE GCP (m) | 0,221 | 0,047 | 0,185 → 0,048 |
+| dz per GCP sesudah (m) | | −0,070 / −0,068 / 0,000 / 0,024 / 0,030 | |
+
+- 94 484 pengamatan, sigma robust 0,061 m. Waktu `process` dua pass sekitar 30 menit.
+- RMSE strip per jalur sesudah 0,071–0,170 m (sebelum 0,084–0,227). Jalur 7–9 tetap terburuk (0,15–0,17 m): sisa galat sistematis yang tidak tertangkap model.
+- RMSE GCP sesudah ikatan tidak independen: offset dihitung dari kelima GCP yang sama, jadi angka itu mengukur sebaran antar-GCP (vendor memakai 1 GCP).
+- Sebelum dan sesudah tidak dihitung pada sel yang sama: sesudah koreksi lebih banyak sel lolos saring std (467 ribu → 1,53 juta pasangan).
+- Batas model: hanya efek vertikal; yaw praktis tidak teramati dan ditahan prior. Peningkatan berikut: bidang per sel (efek horizontal, yaw) bila jalur 7–9 perlu diperbaiki.
+- Ambang tes (`cli/tests/gcp_data.rs`, diabaikan bawaan): strip sesudah < sebelum, strip ≤ 1,5 × vendor akhir, GCP ≤ 1,5 × vendor akhir.

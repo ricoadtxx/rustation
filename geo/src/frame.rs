@@ -158,6 +158,13 @@ impl Rot<Body, Ned> {
     }
 }
 
+impl Rot<Body, Body> {
+    /// Small correction `Rz(yaw) * Ry(pitch) * Rx(roll)` applied in the body frame, radians.
+    pub fn from_delta_rpy(roll: f64, pitch: f64, yaw: f64) -> Self {
+        Self::from_unit_quaternion(rpy_quaternion(roll, pitch, yaw))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

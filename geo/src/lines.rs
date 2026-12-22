@@ -22,6 +22,18 @@ pub struct SurveyLine {
     pub t1: GpsTime,
 }
 
+impl SurveyLine {
+    /// Normalised time in the line: -0.5 at the start, +0.5 at the end (linear outside).
+    /// 0 for a line without duration (never produced by `survey_lines`, which keeps lines >= 20 s).
+    pub fn tau(&self, t: GpsTime) -> f64 {
+        let span = self.t1.as_ns() - self.t0.as_ns();
+        if span <= 0 {
+            return 0.0;
+        }
+        (t.as_ns() - self.t0.as_ns()) as f64 / span as f64 - 0.5
+    }
+}
+
 /// North and east velocity (m/s) at each sample; `None` when no sample lies at least 1 s ahead, or
 /// the stretch to it holds a gap longer than `MAX_GAP_NS`.
 fn velocities(traj: &Trajectory) -> Vec<Option<(f64, f64)>> {

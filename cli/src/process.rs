@@ -11,8 +11,9 @@ use std::time::Instant;
 use rustation_geo::tolerance::{GCP_RADIUS_M, STRIP_CELL_M};
 use rustation_geo::wgs84::{Geodetic, ecef_to_geodetic};
 use rustation_geo::{
-    Body, GcpTally, Georeferencer, Ned, QUBE640_AXIS_MAP, Rot, Sample, StripTally, SurveyLine,
-    Trajectory, Utm, read_gcp, survey_lines, trajectory_from_sbg,
+    Adjustment, Body, GcpTally, Georeferencer, Ned, QUBE640_AXIS_MAP, Rot, Sample, StripTally,
+    SurveyLine, TieCollector, TiePoint, Trajectory, Utm, read_gcp, survey_lines,
+    trajectory_from_sbg,
 };
 use rustation_ins::read_sbet;
 use rustation_lasio::{Options, Point, Writer};
@@ -46,6 +47,7 @@ struct Args<'a> {
     trajectory: Option<&'a Path>,
     gcp: Option<&'a Path>,
     strips: bool,
+    adjust: bool,
 }
 
 #[derive(Default)]
@@ -84,7 +86,7 @@ pub(crate) fn parse_f64(s: &str, name: &str) -> Result<f64, CliError> {
 fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     let (mut flight, mut out, mut calib, mut overrides) = (None, None, None, None);
     let (mut zone, mut scan, mut from_s, mut to_s) = (None, None, None, None);
-    let (mut trajectory, mut gcp, mut strips) = (None, None, false);
+    let (mut trajectory, mut gcp, mut strips, mut adjust) = (None, None, false, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if !a.starts_with('-') {
@@ -96,6 +98,12 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         if a == "--strips" {
             if std::mem::replace(&mut strips, true) {
                 return Err(usage("--strips given twice"));
+            }
+            continue;
+        }
+        if a == "--adjust" {
+            if std::mem::replace(&mut adjust, true) {
+                return Err(usage("--adjust given twice"));
             }
             continue;
         }
@@ -154,7 +162,8 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         to_s,
         trajectory,
         gcp,
-        strips,
+        strips: strips || adjust,
+        adjust,
     })
 }
 
@@ -203,8 +212,6 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         .gcp
         .map(|p| read_gcp(&read_text(p, "gcp")?).map_err(|e| fail(e.to_string())))
         .transpose()?;
-    let mut tally = gcps.as_deref().map(|g| GcpTally::new(g, GCP_RADIUS_M));
-    let mut strip_tally = a.strips.then(|| StripTally::new(STRIP_CELL_M));
     let mut lidar = LidarCalibration::from_yaml(&read_text(&profile, "profile")?)
         .map_err(|e| fail(e.to_string()))?;
     if let Some(o) = a.overrides {
@@ -237,10 +244,133 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let lo = a.from_s.map_or(i64::MIN, at);
     let hi = a.to_s.map_or(i64::MAX, at);
 
-    let mut reader = HesaiReader::new(BufReader::with_capacity(1 << 20, open(&hesai, "hesai")?))
+    let scan = Scan {
+        a: &a,
+        hesai: &hesai,
+        leap,
+        lo,
+        hi,
+        lines: &lines,
+        utm,
+        offset_m,
+        wkt: &wkt,
+    };
+    let new_sinks = |write: bool, ties: bool| Sinks {
+        gcp: gcps.as_deref().map(|g| GcpTally::new(g, GCP_RADIUS_M)),
+        strip: a.strips.then(|| StripTally::new(STRIP_CELL_M)),
+        ties: ties.then(|| TieCollector::new(gcps.as_deref().unwrap_or(&[]))),
+        writer: None,
+        write,
+    };
+    // Pass 1 of the adjustment: no LAS, "before" report and the ties.
+    let mut before = None;
+    let mut adjustment = None;
+    if a.adjust {
+        let mut k = new_sinks(false, true);
+        scan_pass(&scan, &g, None, &mut k)?;
+        let ties = k.ties.take().ok_or_else(|| fail("no ties"))?;
+        before = Some((k.strip.take(), k.gcp.take()));
+        adjustment = Some(ties.solve().map_err(|e| fail(e.to_string()))?);
+    }
+    let g = match &adjustment {
+        Some(adj) => g.with_boresight_delta(adj.delta_rad),
+        None => g,
+    };
+    let mut sinks = new_sinks(true, false);
+    let n = scan_pass(&scan, &g, adjustment.as_ref(), &mut sinks)?;
+    let (tally, strip_tally) = (sinks.gcp.take(), sinks.strip.take());
+    let written = sinks
+        .writer
+        .ok_or_else(|| fail("no return lies inside the trajectory and the time window"))?
+        .finish()
+        .map_err(|e| fail(e.to_string()))?;
+    if written.points != n.points_written {
+        return Err(fail("point count differs from the writer's count"));
+    }
+
+    let mut out = format!(
+        "trajectory: {}\nlines: {}\npackets: {}\npackets_bad_utc: {}\nreturns: {}\noutside_window: {}\nscan_angle_dropped: {}\noutside_trajectory: {}\npoints_written: {}\ncrs: EPSG:{}\nseconds: {:.1}\n",
+        if a.trajectory.is_some() {
+            "sbet"
+        } else {
+            "sbg"
+        },
+        lines.len(),
+        n.packets,
+        n.packets_bad_utc,
+        n.returns,
+        n.outside_window,
+        n.scan_angle_dropped,
+        n.outside_trajectory,
+        n.points_written,
+        utm.epsg(),
+        start.elapsed().as_secs_f64()
+    );
+    if let Some(adj) = &adjustment {
+        out.push_str(&format!(
+            "adjust_iterations: {}\nadjust_lines: {}\nadjust_observations: {}\nadjust_robust_sigma_m: {:.3}\nadjust_gcp_used: {}\n",
+            adj.iterations,
+            adj.lines.len(),
+            adj.observations,
+            adj.robust_sigma_m,
+            adj.gcp_used
+        ));
+        write_adjust_file(a.out, adj)?;
+    }
+    if let Some((strip, gcp)) = before {
+        if let Some(t) = strip {
+            out.push_str(&strip_summary(t, "strip_before"));
+        }
+        if let Some((_, Some(rmse))) = gcp.map(gcp_summary) {
+            out.push_str(&format!("gcp_before_rmse_dz_m: {rmse:.3}\n"));
+        }
+    }
+    if let Some(t) = tally {
+        out.push_str(&gcp_summary(t).0);
+    }
+    if let Some(t) = strip_tally {
+        out.push_str(&strip_summary(t, "strip"));
+    }
+    std::io::stdout()
+        .write_all(out.as_bytes())
+        .map_err(|e| fail(format!("cannot write output: {e}")))
+}
+
+/// Fixed inputs of one pass over the `.hesai` file.
+struct Scan<'a> {
+    a: &'a Args<'a>,
+    hesai: &'a Path,
+    leap: i64,
+    lo: i64,
+    hi: i64,
+    lines: &'a [SurveyLine],
+    utm: Utm,
+    offset_m: [f64; 3],
+    wkt: &'a str,
+}
+
+/// What one pass feeds.
+struct Sinks {
+    gcp: Option<GcpTally>,
+    strip: Option<StripTally>,
+    ties: Option<TieCollector>,
+    writer: Option<Writer>,
+    /// Create and fill the LAS/LAZ.
+    write: bool,
+}
+
+/// Georeference every return of the `.hesai` file once. With `adj` the heights get the line
+/// correction `a + b tau` (the boresight correction is already in `g`).
+fn scan_pass(
+    c: &Scan,
+    g: &Georeferencer,
+    adj: Option<&Adjustment>,
+    k: &mut Sinks,
+) -> Result<Counts, CliError> {
+    let (a, lo, hi, leap) = (c.a, c.lo, c.hi, c.leap);
+    let mut reader = HesaiReader::new(BufReader::with_capacity(1 << 20, open(c.hesai, "hesai")?))
         .map_err(|e| fail(format!("hesai: {e}")))?;
     let angles = reader.angles().clone();
-    let mut writer: Option<Writer> = None;
     let mut n = Counts::default();
     // shortcut: single-threaded; parallelism is left out until measurement shows a need.
     while let Some(p) = reader
@@ -283,26 +413,47 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
                 n.outside_trajectory += 1;
                 continue;
             };
-            let u = utm.forward(&ecef_to_geodetic(&ecef));
-            let line_id = line_id_at(&lines, r.time);
-            if let Some(t) = &mut tally {
+            let mut u = c.utm.forward(&ecef_to_geodetic(&ecef));
+            let line_id = line_id_at(c.lines, r.time);
+            let line = usize::from(line_id)
+                .checked_sub(1)
+                .and_then(|i| c.lines.get(i));
+            let tau = line.map_or(0.0, |l| l.tau(r.time));
+            if let Some(adj) = adj {
+                u.h_m += adj.height_m(line_id, tau);
+            }
+            let single = r.number_of_returns == 1;
+            if let Some(t) = &mut k.gcp {
                 t.add(u.easting_m, u.northing_m, u.h_m, line_id);
             }
             // Single returns only: hard surfaces and ground, fewer vegetation points.
-            if let Some(t) = strip_tally.as_mut().filter(|_| r.number_of_returns == 1) {
+            if let Some(t) = k.strip.as_mut().filter(|_| single) {
                 t.add(u.easting_m, u.northing_m, u.h_m, line_id);
+            }
+            if let Some(t) = &mut k.ties
+                && t.wants(u.easting_m, u.northing_m, line_id, single)
+            {
+                let j = g
+                    .height_jacobian(&r)
+                    .ok_or_else(|| fail("no pose for a georeferenced return"))?;
+                let p = TiePoint { tau, z_m: u.h_m, j };
+                t.add(u.easting_m, u.northing_m, line_id, single, p);
+            }
+            n.points_written += 1;
+            if !k.write {
+                continue;
             }
             // Created at the first point: its return lies inside the trajectory, so its packet
             // carries a real date (not a pre-lock virtual one); the system clock is never used.
-            let w = match &mut writer {
+            let w = match &mut k.writer {
                 Some(w) => w,
-                None => writer.insert(
+                None => k.writer.insert(
                     Writer::create(
                         a.out,
                         Options {
                             color: false,
-                            offset_m,
-                            wkt: wkt.clone(),
+                            offset_m: c.offset_m,
+                            wkt: c.wkt.to_string(),
                             creation_date: creation_date(&p.utc)?,
                         },
                     )
@@ -322,44 +473,30 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
                 rgb: None,
             })
             .map_err(|e| fail(e.to_string()))?;
-            n.points_written += 1;
         }
     }
-    let written = writer
-        .ok_or_else(|| fail("no return lies inside the trajectory and the time window"))?
-        .finish()
-        .map_err(|e| fail(e.to_string()))?;
-    if written.points != n.points_written {
-        return Err(fail("point count differs from the writer's count"));
-    }
+    Ok(n)
+}
 
-    let mut out = format!(
-        "trajectory: {}\nlines: {}\npackets: {}\npackets_bad_utc: {}\nreturns: {}\noutside_window: {}\nscan_angle_dropped: {}\noutside_trajectory: {}\npoints_written: {}\ncrs: EPSG:{}\nseconds: {:.1}\n",
-        if a.trajectory.is_some() {
-            "sbet"
-        } else {
-            "sbg"
-        },
-        lines.len(),
-        n.packets,
-        n.packets_bad_utc,
-        n.returns,
-        n.outside_window,
-        n.scan_angle_dropped,
-        n.outside_trajectory,
-        n.points_written,
-        utm.epsg(),
-        start.elapsed().as_secs_f64()
+/// `<out_stem>_adjust.txt` next to the output: calibration values, written to disk only, never printed.
+fn write_adjust_file(out: &Path, adj: &Adjustment) -> Result<(), CliError> {
+    let stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
+    let path = out.with_file_name(format!("{stem}_adjust.txt"));
+    let mut t = String::from(
+        "# RUSTATION strip adjustment. Contains calibration values: do not share.\n# boresight correction in degrees (roll pitch yaw, body frame); per line a (m, offset) and b (m, drift over the line).\n",
     );
-    if let Some(t) = tally {
-        out.push_str(&gcp_summary(t));
+    let [r, p, y] = adj.delta_rad.map(f64::to_degrees);
+    t.push_str(&format!(
+        "delta_deg {r:.6} {p:.6} {y:.6}\noffset_m {:.4}\n",
+        adj.offset_m
+    ));
+    for l in &adj.lines {
+        t.push_str(&format!(
+            "line {} a_m {:.4} b_m {:.4}\n",
+            l.line, l.a_m, l.b_m
+        ));
     }
-    if let Some(t) = strip_tally {
-        out.push_str(&strip_summary(t));
-    }
-    std::io::stdout()
-        .write_all(out.as_bytes())
-        .map_err(|e| fail(format!("cannot write output: {e}")))
+    std::fs::write(&path, t).map_err(|e| fail(format!("cannot write the adjustment file: {e}")))
 }
 
 /// Trajectory from an SBET file. SBET time is seconds of week: the week is the one that puts the
@@ -411,7 +548,7 @@ fn line_id_at(lines: &[SurveyLine], t: GpsTime) -> u16 {
 }
 
 /// Residual lines of the GCP check: counts and dz only, never coordinates.
-fn gcp_summary(t: GcpTally) -> String {
+fn gcp_summary(t: GcpTally) -> (String, Option<f64>) {
     let mut s = String::new();
     let mut medians = Vec::new();
     for r in t.finish() {
@@ -430,33 +567,35 @@ fn gcp_summary(t: GcpTally) -> String {
         }
     }
     s.push_str(&format!("gcp_used: {}\n", medians.len()));
+    let mut rmse = None;
     if !medians.is_empty() {
         let n = medians.len() as f64;
         let mean = medians.iter().sum::<f64>() / n;
-        let rmse = (medians.iter().map(|d| d * d).sum::<f64>() / n).sqrt();
+        let r = (medians.iter().map(|d| d * d).sum::<f64>() / n).sqrt();
         s.push_str(&format!(
-            "gcp_mean_dz_m: {mean:.3}\ngcp_rmse_dz_m: {rmse:.3}\n"
+            "gcp_mean_dz_m: {mean:.3}\ngcp_rmse_dz_m: {r:.3}\n"
         ));
+        rmse = Some(r);
     }
-    s
+    (s, rmse)
 }
 
 /// Strip-to-strip dz lines: counts and dz statistics only, never coordinates.
-fn strip_summary(t: StripTally) -> String {
+fn strip_summary(t: StripTally, prefix: &str) -> String {
     let r = t.finish();
-    let mut s = format!("strip_pairs: {}\n", r.pairs);
+    let mut s = format!("{prefix}_pairs: {}\n", r.pairs);
     for (k, v) in [
         ("mean_abs", r.mean_abs_m),
         ("std_abs", r.std_abs_m),
         ("rmse", r.rmse_m),
     ] {
         if let Some(v) = v {
-            s.push_str(&format!("strip_{k}_dz_m: {v:.3}\n"));
+            s.push_str(&format!("{prefix}_{k}_dz_m: {v:.3}\n"));
         }
     }
     for (line, pairs, rmse) in r.per_line {
         s.push_str(&format!(
-            "strip line {line}: pairs {pairs} rmse_m {rmse:.3}\n"
+            "{prefix} line {line}: pairs {pairs} rmse_m {rmse:.3}\n"
         ));
     }
     s
