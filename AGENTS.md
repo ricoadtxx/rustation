@@ -53,7 +53,7 @@ data/        penerbangan sampel (terbuka dan hutan), di luar git; hanya MANIFEST
 ```
 Setiap crate punya `SPEC.md` (tujuan, API publik, invariant, non-goals). Ubah kode publik = ubah SPEC.md di PR yang sama.
 
-Pesan untuk pengguna (CLI dan GUI): `TODO` (bahasa UI dan mekanisme teks diputuskan di ADR; jangan string literal tersebar sebelum itu ada).
+Pesan untuk pengguna: GUI Indonesia + Inggris, semua teks di `gui/src/text.rs`; CLI dan galat crate inti bahasa Inggris (ADR-013).
 
 ## 5. Reuse vs tulis sendiri
 Wajib pakai library matang (jangan tulis ulang):

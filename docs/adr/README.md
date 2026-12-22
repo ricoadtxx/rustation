@@ -18,5 +18,6 @@ Daftar ADR Tahap 0 (ROADMAP.md):
 | [ADR-009](ADR-009-test-deps.md) | Dependensi property test dan fuzzing | `proptest` (dev), `libfuzzer-sys` + cargo-fuzz (CI) | diterima |
 | [ADR-010](ADR-010-yaml.md) | Library YAML untuk kalibrasi | `yaml-rust2` 0.13, tanpa serde | diterima |
 | [ADR-011](ADR-011-crs.md) | CRS keluaran | UTM WGS84 zona otomatis, TM Krüger orde 6 sendiri, tinggi ellipsoid | diterima |
+| [ADR-013](ADR-013-bahasa-ui.md) | Bahasa UI dan mekanisme teks | Indonesia + Inggris, dipilih di pengaturan; enum + `match`, tanpa dependensi | diterima |
 
 Dependensi baru juga butuh ADR singkat: lisensi, ukuran, aktivitas proyek, alternatif (AGENTS.md §5).
