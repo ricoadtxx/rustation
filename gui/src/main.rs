@@ -4,93 +4,46 @@
 mod view;
 
 use eframe::egui;
-use rustation_gui::job::{self, Batch, KEPT, NOT_DELETED, Spawner, Wake};
-use rustation_gui::options::{self, Group, Values};
-use rustation_gui::probe::{self, Files, Found};
-use rustation_gui::project::{AddError, CUT, FILE_NAME, Flight, Issue, Own, Project, State};
+use rustation_gui::job::{self, Batch, Spawner, Wake};
+use rustation_gui::options;
+use rustation_gui::probe::{self, Card, Files, Found};
+use rustation_gui::project::{AddError, FILE_NAME, Project};
 use rustation_gui::settings::Settings;
+use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
+use rustation_gui::viewer::Viewer;
 use rustation_gui::yaml::FileError;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
-use view::{Form, calibration, field, processing, trajectory};
+use view::dialog::Dialog;
+use view::home::HomeForm;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
+        depth_buffer: 32,
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([900.0, 700.0])
+            .with_inner_size(style::WINDOW_SIZE)
+            .with_min_inner_size(style::WINDOW_MIN_SIZE)
             .with_drag_and_drop(true),
         ..Default::default()
     };
     eframe::run_native(
         Text::AppName.get(Lang::default()),
         options,
-        Box::new(|_| Ok(Box::new(App::new()))),
+        Box::new(|cc| {
+            style::apply(&cc.egui_ctx);
+            let rs = cc
+                .wgpu_render_state
+                .as_ref()
+                .ok_or("wgpu backend required")?;
+            let mut app = App::new(&cc.egui_ctx);
+            app.viewer = Some(Viewer::new(rs));
+            Ok(Box::new(app))
+        }),
     )
-}
-
-/// The pages of one group of settings. Returns whether to save.
-fn pages(ui: &mut egui::Ui, lang: Lang, group: Group, values: &mut Values, files: &Files) -> bool {
-    let mut form = Form::new(lang, values, files);
-    match group {
-        Group::Trajectory => {
-            trajectory::payload(ui, &mut form);
-            trajectory::base(ui, &mut form);
-            trajectory::summary(ui, &form);
-        }
-        Group::Calibration => {
-            calibration::general(ui, &mut form);
-            calibration::lidar(ui, &mut form);
-            calibration::camera(ui, &mut form);
-        }
-        Group::Processing => processing::adjustment(ui, &mut form),
-    }
-    form.save
-}
-
-/// Trajectory and calibration of one flight, when they differ from the project's.
-fn flight_settings(
-    ui: &mut egui::Ui,
-    lang: Lang,
-    project: &Values,
-    files: &Files,
-    flight: &mut Flight,
-) -> bool {
-    let mut save = false;
-    for (group, own, label) in [
-        (
-            Group::Trajectory,
-            &mut flight.trajectory,
-            text::own_trajectory(lang, &flight.name),
-        ),
-        (
-            Group::Calibration,
-            &mut flight.calib,
-            text::own_calibration(lang, &flight.name),
-        ),
-    ] {
-        let mut on = own.as_ref().is_some_and(|o| o.on);
-        if ui.checkbox(&mut on, label).changed() {
-            // starts as a copy of the project's settings; unticking keeps what was typed
-            let own = own.get_or_insert_with(|| {
-                let same = project.iter().filter(|(f, _)| f.group() == group);
-                Own {
-                    on,
-                    values: same.map(|(f, v)| (*f, v.clone())).collect(),
-                }
-            });
-            own.on = on;
-            save = true;
-        }
-        if let Some(own) = own.as_mut().filter(|o| o.on) {
-            ui.indent(group as u8, |ui| {
-                save |= pages(ui, lang, group, &mut own.values, files)
-            });
-        }
-    }
-    save
 }
 
 /// Text fields; kept as typed until a button uses them.
@@ -101,6 +54,13 @@ struct Fields {
     open: String,
     output: String,
     import: String,
+}
+
+/// What waits for the project to be saved.
+#[derive(Clone, Copy)]
+enum Leave {
+    Project,
+    App,
 }
 
 #[derive(Default)]
@@ -115,6 +75,10 @@ struct App {
     /// The flight whose removal waits for a yes.
     confirm_remove: Option<usize>,
     confirm_close: bool,
+    /// Leaving was refused because the project could not be saved.
+    leaving: Option<Leave>,
+    /// The user chose to close without saving.
+    discarded: bool,
     closing: bool,
     /// What was last found on disk, and the look that is under way.
     files: Files,
@@ -124,6 +88,21 @@ struct App {
     stale: bool,
     /// "Process" was pressed (`Some(flight)`: that one again) and waits for the look.
     pending: Option<Option<usize>>,
+    /// What the search field of the home screen holds.
+    search: String,
+    home_form: Option<HomeForm>,
+    /// What was read of each recent project; absent while it is being read.
+    cards: BTreeMap<String, Card>,
+    reading: Option<Receiver<(String, Card)>>,
+    viewer: Option<Viewer>,
+    /// The flight whose result the viewer shows, and the file it was given.
+    selected: Option<usize>,
+    shown: Option<PathBuf>,
+    dialog: Option<Dialog>,
+    focus_import: bool,
+    /// Gets the focus when the dialog or progress card is gone.
+    return_focus: Option<egui::Id>,
+    give_focus: Option<egui::Id>,
 }
 
 /// A path as typed or pasted (Explorer's "Copy as path" adds quotes).
@@ -131,19 +110,8 @@ fn typed(s: &str) -> &str {
     s.trim().trim_matches('"')
 }
 
-fn state_text(state: State) -> Text {
-    match state {
-        State::NotStarted => Text::StateNotStarted,
-        State::Running => Text::StateRunning,
-        State::Done => Text::StateDone,
-        State::Failed => Text::StateFailed,
-        State::Cancelled => Text::StateCancelled,
-        State::Interrupted => Text::StateInterrupted,
-    }
-}
-
 impl App {
-    fn new() -> Self {
+    fn new(ctx: &egui::Context) -> Self {
         let mut app = Self {
             settings_path: Settings::default_path(),
             ..Default::default()
@@ -154,7 +122,48 @@ impl App {
                 Err(e) => app.notice = Some((Text::SettingsError, e.to_string())),
             }
         }
+        app.read_recent(ctx);
         app
+    }
+
+    fn read_recent(&mut self, ctx: &egui::Context) {
+        self.cards.clear();
+        let ctx = ctx.clone();
+        self.reading = Some(probe::recent(
+            &self.settings.recent,
+            Arc::new(move || ctx.request_repaint()),
+        ));
+    }
+
+    /// Closes the project; it stays open when it cannot be saved.
+    fn go_home(&mut self, ctx: &egui::Context) {
+        if self.project.is_none() {
+            return;
+        }
+        self.commit_output();
+        if self.save_project() {
+            self.close_project(ctx);
+        } else {
+            self.leaving = Some(Leave::Project);
+        }
+    }
+
+    /// Leaves although the project could not be saved.
+    fn discard(&mut self, ctx: &egui::Context, leave: Leave) {
+        match leave {
+            Leave::Project => self.close_project(ctx),
+            Leave::App => {
+                self.discarded = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    fn close_project(&mut self, ctx: &egui::Context) {
+        self.forget();
+        self.project = None;
+        self.home_form = None;
+        self.read_recent(ctx);
     }
 
     fn save_settings(&mut self) {
@@ -165,11 +174,15 @@ impl App {
         }
     }
 
-    fn save_project(&mut self) {
+    /// `false`, with a notice, if there is a project and it could not be saved.
+    fn save_project(&mut self) -> bool {
+        self.leaving = None;
         if let Some(Err(e)) = self.project.as_ref().map(Project::save) {
             let detail = text::file_error(self.settings.lang, &e);
             self.notice = Some((Text::ProjectError, detail));
+            return false;
         }
+        true
     }
 
     /// Takes over the output folder field, if it holds a full path.
@@ -196,6 +209,13 @@ impl App {
         self.leftovers.clear();
         self.looking = None;
         self.pending = None;
+        self.confirm_remove = None;
+        self.focus_import = false;
+        self.selected = None;
+        self.shown = None;
+        if let Some(viewer) = &mut self.viewer {
+            viewer.clear();
+        }
     }
 
     fn show_project(&mut self, project: Result<Project, FileError>) {
@@ -203,7 +223,6 @@ impl App {
             Ok(p) => {
                 // before saving the settings, which may set a notice of its own
                 self.notice = None;
-                self.confirm_remove = None;
                 self.settings.remember(&p.dir.to_string_lossy());
                 self.save_settings();
                 self.fields = Fields {
@@ -260,6 +279,7 @@ impl App {
                 self.show_project(Project::open(dir));
             } else {
                 self.fields.folder = dir.to_string_lossy().into_owned();
+                self.home_form = Some(HomeForm::New);
             }
         }
     }
@@ -304,7 +324,8 @@ impl App {
         let rtklib = typed(&self.settings.rtklib).to_owned();
         let ctx = ctx.clone();
         let spawn: Spawner = Box::new(move |args| job::command(&cli, &rtklib, args));
-        let wake: Wake = Arc::new(move || ctx.request_repaint());
+        let repaint = ctx.clone();
+        let wake: Wake = Arc::new(move || repaint.request_repaint());
         let batch = match again {
             Some(i) => Batch::again(project, i, spawn, wake),
             None => Batch::new(project, spawn, wake),
@@ -317,294 +338,12 @@ impl App {
             self.batch = Some(batch);
         }
     }
-
-    fn top(&mut self, ui: &mut egui::Ui) {
-        let lang = self.settings.lang;
-        ui.horizontal(|ui| {
-            ui.heading(Text::AppName.get(lang));
-            ui.separator();
-            ui.label(Text::Language.get(lang));
-            let a = ui.radio_value(
-                &mut self.settings.lang,
-                Lang::Id,
-                Text::Indonesian.get(lang),
-            );
-            let b = ui.radio_value(&mut self.settings.lang, Lang::En, Text::English.get(lang));
-            if a.changed() || b.changed() {
-                self.save_settings();
-            }
-        });
-        egui::CollapsingHeader::new(Text::Settings.get(lang))
-            .id_salt("settings")
-            .show(ui, |ui| {
-                if field(ui, Text::RtklibFolder.get(lang), &mut self.settings.rtklib).lost_focus() {
-                    self.save_settings();
-                }
-            });
-        if let Some((title, detail)) = &self.notice {
-            ui.separator();
-            ui.strong(title.get(lang));
-            if !detail.is_empty() {
-                ui.label(detail);
-            }
-            if ui.button(Text::Dismiss.get(lang)).clicked() {
-                self.notice = None;
-            }
-        }
-        ui.separator();
-    }
-
-    fn home(&mut self, ui: &mut egui::Ui) {
-        let lang = self.settings.lang;
-        ui.heading(Text::NewProject.get(lang));
-        field(ui, Text::ProjectName.get(lang), &mut self.fields.name);
-        field(ui, Text::ProjectFolder.get(lang), &mut self.fields.folder);
-        ui.label(Text::DropHint.get(lang));
-        let ready = !self.fields.name.trim().is_empty() && !typed(&self.fields.folder).is_empty();
-        if ui
-            .add_enabled(ready, egui::Button::new(Text::Create.get(lang)))
-            .clicked()
-        {
-            let dir = Path::new(typed(&self.fields.folder));
-            self.show_project(Project::create(dir, self.fields.name.trim()));
-        }
-        ui.separator();
-        ui.heading(Text::OpenProject.get(lang));
-        field(ui, Text::FolderToOpen.get(lang), &mut self.fields.open);
-        if ui.button(Text::Open.get(lang)).clicked() {
-            let dir = PathBuf::from(typed(&self.fields.open));
-            self.show_project(Project::open(&dir));
-        }
-        ui.separator();
-        ui.heading(Text::Recent.get(lang));
-        if self.settings.recent.is_empty() {
-            ui.label(Text::NoRecent.get(lang));
-        }
-        let mut open = None;
-        for dir in &self.settings.recent {
-            if ui.button(dir).clicked() {
-                open = Some(PathBuf::from(dir));
-            }
-        }
-        if let Some(dir) = open {
-            self.show_project(Project::open(&dir));
-        }
-    }
-
-    fn project_view(&mut self, ui: &mut egui::Ui) {
-        let lang = self.settings.lang;
-        let Some(project) = &mut self.project else {
-            return;
-        };
-        let mut close = false;
-        ui.horizontal(|ui| {
-            ui.heading(&project.name);
-            close = ui.button(Text::CloseProject.get(lang)).clicked();
-        });
-        ui.label(project.dir.display().to_string());
-        let commit = field(ui, Text::OutputFolder.get(lang), &mut self.fields.output).lost_focus();
-        if self.batch.is_none() && !self.leftovers.is_empty() {
-            ui.label(Text::Leftovers.get(lang));
-            for name in &self.leftovers {
-                ui.monospace(name);
-            }
-        }
-        let mut save = false;
-        for (group, title) in [
-            (Group::Trajectory, Text::Trajectory),
-            (Group::Calibration, Text::Calibration),
-            (Group::Processing, Text::Options),
-        ] {
-            egui::CollapsingHeader::new(title.get(lang))
-                .id_salt(group as u8)
-                .show(ui, |ui| {
-                    save |= pages(ui, lang, group, &mut project.options, &self.files);
-                });
-        }
-        ui.separator();
-        ui.heading(Text::Import.get(lang));
-        let label = ui.label(Text::FlightFolders.get(lang)).id;
-        ui.add(
-            egui::TextEdit::multiline(&mut self.fields.import)
-                .desired_rows(2)
-                .desired_width(f32::INFINITY),
-        )
-        .labelled_by(label);
-        ui.label(Text::DropHint.get(lang));
-        let add = ui.button(Text::Add.get(lang)).clicked();
-        ui.separator();
-        ui.heading(Text::Flights.get(lang));
-        let process = ui
-            .add_enabled(
-                !project.flights.is_empty() && self.pending.is_none(),
-                egui::Button::new(Text::ProcessAll.get(lang)),
-            )
-            .clicked();
-        if self.pending.is_some() {
-            ui.label(Text::CheckingFiles.get(lang));
-        }
-        if project.flights.is_empty() {
-            ui.label(Text::NoFlights.get(lang));
-        }
-        let outdated: Vec<bool> = (0..project.flights.len())
-            .map(|i| project.outdated(i))
-            .collect();
-        let (mut remove, mut again) = (None, None);
-        for (i, f) in project.flights.iter_mut().enumerate() {
-            ui.push_id(i, |ui| {
-                ui.group(|ui| {
-                    ui.set_width(ui.available_width());
-                    ui.strong(&f.name);
-                    ui.label(f.folder.display().to_string());
-                    ui.label(text::status(lang, state_text(f.state)));
-                    for issue in &f.issues {
-                        ui.label(match *issue {
-                            Issue::Unreadable => text::folder_unreadable(lang),
-                            Issue::Missing(kind) => text::file_missing(lang, kind),
-                            Issue::Multiple(kind) => text::file_multiple(lang, kind),
-                        });
-                    }
-                    if outdated[i] {
-                        ui.label(Text::Outdated.get(lang));
-                        if ui.button(text::process_again(lang, &f.name)).clicked() {
-                            again = Some(i);
-                        }
-                    }
-                    if !f.report.is_empty() || !f.error.is_empty() {
-                        egui::CollapsingHeader::new(text::result_of(lang, &f.name))
-                            .id_salt("result")
-                            .default_open(!f.error.is_empty())
-                            .show(ui, |ui| {
-                                if !f.error.is_empty() {
-                                    ui.strong(Text::Failure.get(lang));
-                                    for line in &f.error {
-                                        ui.monospace(line);
-                                    }
-                                }
-                                if let Some(name) = f.earlier_result() {
-                                    ui.strong(text::earlier_result(lang, name));
-                                }
-                                for line in &f.report {
-                                    if let Some(path) = line.strip_prefix(KEPT) {
-                                        ui.strong(text::result_kept(lang, path));
-                                    } else if let Some(path) = line.strip_prefix(NOT_DELETED) {
-                                        ui.strong(text::not_deleted(lang, path));
-                                    } else if line == CUT {
-                                        ui.strong(Text::ReportCut.get(lang));
-                                    } else {
-                                        ui.monospace(line);
-                                    }
-                                }
-                            });
-                    }
-                    save |= flight_settings(ui, lang, &project.options, &self.files, f);
-                    if self.confirm_remove == Some(i) {
-                        ui.strong(text::confirm_remove(lang, &f.name));
-                        ui.horizontal(|ui| {
-                            if ui.button(text::remove_flight(lang, &f.name)).clicked() {
-                                remove = Some(i);
-                            }
-                            if ui.button(Text::KeepFlight.get(lang)).clicked() {
-                                self.confirm_remove = None;
-                            }
-                        });
-                    } else if ui.button(text::remove_flight(lang, &f.name)).clicked() {
-                        self.confirm_remove = Some(i);
-                    }
-                });
-            });
-        }
-        if let Some(i) = remove {
-            project.flights.remove(i);
-            self.confirm_remove = None;
-            // the waiting index would point at another flight
-            self.pending = None;
-            save = true;
-        }
-        if save {
-            self.stale = true;
-            self.save_project();
-        }
-        if commit {
-            self.commit_output();
-        }
-        if add {
-            let folders = self
-                .fields
-                .import
-                .lines()
-                .map(typed)
-                .filter(|l| !l.is_empty())
-                .map(PathBuf::from)
-                .collect();
-            self.fields.import.clear();
-            self.import(folders);
-        }
-        if process || again.is_some() {
-            // runs when the look is back
-            self.pending = Some(again);
-            self.stale = true;
-        }
-        if close {
-            self.forget();
-            self.project = None;
-            self.confirm_remove = None;
-        }
-    }
-
-    fn overlay(&mut self, ctx: &egui::Context) {
-        let lang = self.settings.lang;
-        let Some(batch) = &mut self.batch else {
-            return;
-        };
-        egui::Modal::new(egui::Id::unique("progress")).show(ctx, |ui| {
-            ui.set_width(420.0);
-            if self.confirm_close {
-                ui.label(Text::ConfirmClose.get(lang));
-                ui.horizontal(|ui| {
-                    if ui.button(Text::KeepRunning.get(lang)).clicked() {
-                        self.confirm_close = false;
-                    }
-                    if ui.button(Text::StopAndClose.get(lang)).clicked() {
-                        self.confirm_close = false;
-                        self.closing = true;
-                        batch.cancel();
-                        ctx.request_repaint();
-                    }
-                });
-                return;
-            }
-            ui.heading(Text::Processing.get(lang));
-            let (i, n) = batch.position();
-            ui.label(text::flight_of(lang, i, n));
-            if let (Some(k), Some(p)) = (batch.flight(), &self.project) {
-                ui.label(&p.flights[k].name);
-            }
-            ui.label(text::elapsed(lang, batch.elapsed().as_secs()));
-            match batch.step() {
-                (1, 2) => ui.label(Text::StepTrajectory.get(lang)),
-                _ => ui.label(Text::StepCloud.get(lang)),
-            };
-            ui.add(match batch.progress() {
-                Some(p) => egui::ProgressBar::new(p / 100.0).show_percentage(),
-                None => egui::ProgressBar::new(0.0)
-                    .animate(true)
-                    .text(Text::Working.get(lang)),
-            });
-            if batch.cancelling() {
-                ui.label(Text::Cancelling.get(lang));
-            } else if ui.button(Text::Cancel.get(lang)).clicked() {
-                batch.cancel();
-                ctx.request_repaint();
-            }
-        });
-    }
 }
 
 impl eframe::App for App {
     // Closing with the cursor still in a field must not lose what was typed there.
     fn on_exit(&mut self) {
-        if self.project.is_some() {
+        if self.project.is_some() && !self.discarded {
             self.commit_output();
             self.save_project();
         }
@@ -614,9 +353,14 @@ impl eframe::App for App {
     // Also runs while the window is minimized, so the queue keeps moving.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if let (Some(batch), Some(project)) = (&mut self.batch, &mut self.project) {
+            let running = batch.flight();
             if let Err(e) = batch.tick(project) {
                 let detail = text::file_error(self.settings.lang, &e);
                 self.notice = Some((Text::ProjectError, detail));
+            }
+            // a run of the selected flight ended: read its result again
+            if running == self.selected && batch.flight() != running {
+                self.shown = None;
             }
             if batch.is_finished() {
                 self.batch = None;
@@ -629,6 +373,9 @@ impl eframe::App for App {
                 // For the elapsed time.
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
+        }
+        while let Some((dir, card)) = self.reading.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.cards.insert(dir, card);
         }
         if let Some(found) = self.looking.as_ref().and_then(|r| r.try_recv().ok()) {
             self.looking = None;
@@ -651,7 +398,19 @@ impl eframe::App for App {
                 Arc::new(move || ctx.request_repaint()),
             ));
         }
-        if self.batch.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        if closing && self.batch.is_none() && self.project.is_some() && !self.discarded {
+            self.commit_output();
+            if !self.save_project() {
+                self.leaving = Some(Leave::App);
+                self.closing = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                ctx.request_repaint();
+            }
+        }
+        if self.batch.is_some() && closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -663,22 +422,72 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.dropped(&ctx);
-        egui::CentralPanel::default().show(ui, |ui| {
-            // Locks the keyboard out too; the modal alone blocks the pointer.
-            if self.batch.is_some() {
-                ui.disable();
+        // Locks the keyboard out too; the modal alone blocks the pointer.
+        if self.batch.is_some() {
+            ui.disable();
+        }
+        let frame = |fill, margin| egui::Frame::new().fill(fill).inner_margin(margin);
+        egui::Panel::left("rail")
+            .exact_size(style::RAIL_WIDTH)
+            .resizable(false)
+            .frame(frame(style::SIDEBAR, style::RAIL_MARGIN))
+            .show(ui, |ui| self.rail(ui));
+        // a dialog shows the notice itself, the progress card too
+        if self.notice.is_some() && self.dialog.is_none() && self.batch.is_none() {
+            egui::Panel::top("notice")
+                .frame(frame(style::SURFACE, style::PANEL_MARGIN))
+                .show(ui, |ui| self.notice(ui));
+        }
+        if self.project.is_some() {
+            egui::Panel::left("project")
+                .exact_size(style::PANEL_WIDTH)
+                .resizable(false)
+                .frame(frame(style::SURFACE, style::PANEL_MARGIN))
+                .show(ui, |ui| self.project_panel(ui));
+        }
+        // the panel above may have closed or changed what is shown
+        self.show_result(&ctx);
+        if self.project.is_some() {
+            if let Some(viewer) = &mut self.viewer
+                && viewer.has_timeline()
+            {
+                let max = ui.available_height() * style::TIMELINE_MAX_SHARE;
+                egui::Panel::bottom("timeline")
+                    .resizable(true)
+                    .default_size(style::TIMELINE_HEIGHT)
+                    .min_size(style::TIMELINE_MIN_HEIGHT)
+                    .max_size(max)
+                    .frame(frame(style::SURFACE, style::PANEL_MARGIN))
+                    .show(ui, |ui| viewer.timeline(ui, self.settings.lang));
             }
-            egui::ScrollArea::vertical()
-                .auto_shrink(false)
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
-                    self.top(ui);
-                    if self.project.is_some() {
-                        self.project_view(ui);
-                    } else {
-                        self.home(ui);
+                    if let Some(viewer) = &mut self.viewer {
+                        viewer.ui(ui, self.settings.lang);
                     }
                 });
-        });
-        self.overlay(&ctx);
+        } else {
+            egui::CentralPanel::default()
+                .frame(frame(style::SURFACE, style::HOME_MARGIN))
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .show(ui, |ui| self.home(ui));
+                });
+        }
+        self.dialog(&ctx);
+        self.progress_card(&ctx);
+        // Asked for after the screen is drawn, and a frame after the dialog, which still holds
+        // the lower layers out of focus in the frame it closes.
+        if self.dialog.is_none() && self.batch.is_none() && self.pending.is_none() {
+            if let Some(id) = self.return_focus.take() {
+                self.give_focus = Some(id);
+                ctx.request_repaint();
+            } else if let Some(id) = self.give_focus.take() {
+                ctx.memory_mut(|m| m.request_focus(id));
+                ctx.request_repaint();
+            }
+        }
     }
 }

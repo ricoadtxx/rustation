@@ -1,23 +1,32 @@
 # SPEC: rustation-gui
 
 ## Tujuan
-Aplikasi desktop `rustation-gui` (egui/eframe, ADR-005). Langkah 7a: pengaturan, beranda proyek, impor banyak penerbangan, pemrosesan berurutan yang bisa dilanjutkan, overlay progres, dan tampilan hasil. Langkah 7b: wizard trajektori, pengaturan kalibrasi, GCP, strip adjustment, dan batas sudut pindai. Langkah 7c (bagian pertama): tema gelap dan penampil point cloud 3D sebagai modul pustaka; pemasangannya ke layar aplikasi menyusul, mengikuti `docs/design/gui.md`.
+Aplikasi desktop `rustation-gui` (egui/eframe, ADR-005). Langkah 7a: pengaturan, beranda proyek, impor banyak penerbangan, pemrosesan berurutan yang bisa dilanjutkan, overlay progres, dan tampilan hasil. Langkah 7b: wizard trajektori, pengaturan kalibrasi, GCP, strip adjustment, dan batas sudut pindai. Penampil point cloud 3D (7c). Desain visual (`docs/design/gui.md`) dipasang: rel ikon, beranda, ruang kerja dengan penampil, dialog, dan kartu progres. Timeline jalur di bawah penampil membagi penerbangan menjadi jalur, belokan, dan transit, dan bisa menampilkan satu segmen saja. Pewarnaan (7d) belum ada.
 
 ## API publik
-Biner `rustation-gui` (tanpa argumen; build release memakai subsistem `windows`). Ia membutuhkan biner `rustation` di folder yang sama.
+Biner `rustation-gui` (tanpa argumen; build release memakai subsistem `windows`). Ia membutuhkan biner `rustation` di folder yang sama. Jendela mulai 1400 x 850, paling kecil 900 x 700.
 
 Modul yang bergantung pada egui:
-- `style`: semua warna, ukuran huruf, jarak, dan sudut desain sebagai konstanta; `apply(ctx)` (hanya tema gelap); `primary_button`, `process_button`, `danger_button`, `rail_button` (`Icon`, nama wajib untuk tooltip dan pembaca layar), dan `card`.
-- `viewer`: `Viewer` (`new(render_state)`, `load(ctx, path)`, `clear`, `set_max_points`, `ui(ui, lang)`), `ColorMode`, `DEFAULT_MAX_POINTS` (5 juta), `MAX_POINTS_LIMIT` (20 juta).
+- `style`: semua warna, ukuran huruf, jarak, dan sudut desain sebagai konstanta; `apply(ctx)` (hanya tema gelap); `primary_button`, `process_button`, `danger_button`, `rail_button` (`Icon`, nama wajib untuk tooltip dan pembaca layar), `dialog_frame`, dan `card`.
+- `viewer`: `Viewer` (`new(render_state)`, `load(ctx, path)`, `clear`, `set_max_points`, `ui(ui, lang)`, `has_timeline`, `timeline(ui, lang)`), `ColorMode`, `SegmentKind`, `DEFAULT_MAX_POINTS` (5 juta), `MAX_POINTS_LIMIT` (20 juta).
 
 Pustaka (tidak bergantung pada egui):
 - `text`: `Lang { Id, En }` (bawaan `Id`), `Text` dengan `get(lang)`, dan fungsi bertipe untuk teks bernilai (ADR-013). Tidak ada string UI di luar modul ini.
 - `settings`: `Settings { lang, rtklib, recent }` dengan `default_path`, `load`, `save`, `remember`.
 - `options`: `Field`, `Group`, `Values`, `relevant`, `canonical`, `check` (`Problem`, tanpa sistem berkas), `paths`, `check_path`, `parse_coordinate`, `override_yaml`, `sbet_args`, `process_args`.
-- `probe`: `spawn` (thread yang memeriksa jalur dan folder `_unfinished_`), `Found`, `Files`, `problems`.
-- `project`: `Project` (`create`, `open`, `save`, `add_flight`, `effective`, `outdated`), `Flight` (`earlier_result`), `Own`, `State`, `Issue`, `AddError`, `check_flight`, `leftovers`, `CUT`, `OUTPUT`.
+- `probe`: `spawn` (thread yang memeriksa jalur dan folder `_unfinished_`), `Found`, `Files`, `problems`; `recent` (satu thread per proyek terakhir) dan `Card`.
+- `project`: `Project` (`create`, `open`, `save`, `add_flight`, `effective`, `outdated`), `Flight` (`earlier_result`), `Project::result_file`, `summary`, `Own`, `State`, `Issue`, `AddError`, `check_flight`, `leftovers`, `CUT`, `OUTPUT`.
 - `yaml`: `FileError` dan `Reason` (alasan milik aplikasi bertipe, supaya bisa diterjemahkan).
 - `job`: `Job` (langkah perintah, folder sementara dan akhir), `command`, `cli_beside_exe`, `Batch` (antrean: `new`, `again`, `waiting`, `tick`, `cancel`, `cancelling`, `position`, `step`, `flight`, `progress`, `elapsed`, `is_finished`), `KEPT`, `NOT_DELETED`, `Spawner`, `Wake`.
+
+## Layar
+- **Rel ikon** (selalu tampil): Beranda (menutup proyek setelah menyimpannya; bila gagal disimpan, proyek tetap terbuka dan catatannya menawarkan "Tutup tanpa menyimpan", begitu juga saat jendela ditutup), Impor (fokus ke kolom folder penerbangan), Trajektori, Strip adjustment, Pewarnaan (nonaktif sampai 7d), dan di bawah Pengaturan. Tanpa proyek hanya Beranda dan Pengaturan yang aktif.
+- **Beranda**: cari (nama atau folder), "Buka proyek", "Proyek baru" (masing-masing membuka kolomnya di bawah tombol), lalu kartu proyek terakhir berisi nama, jumlah penerbangan, dan folder. Kartu dibaca di thread sendiri hanya dari berkas proyek (folder penerbangan tidak disentuh). Proyek yang tidak bisa dibaca tetap punya kartu, bisa dicoba dibuka, dan bisa dihapus dari daftar; berkas tidak pernah dihapus. Tanggal tidak ditampilkan.
+- **Ruang kerja**: panel proyek (nama, folder keluaran, penerbangan, impor, catatan sisa `_unfinished_`) yang bisa digulir dengan "Proses semua" tetap di bawah; penampil 3D di kanan, timeline di bawah penampil (tinggi awal 150, bisa diubah sampai setengah ruang kerja; hanya bila cloud punya segmen).
+- **Hasil di penampil**: memilih penerbangan memuat `<made_in, atau output>/<folder dari baris report "output: ">/<name>.laz`. Berkas dimuat saat pilihan atau jalur itu berubah dan saat proses penerbangan terpilih berakhir, tidak setiap frame; mengeklik penerbangan lagi mengulang pemuatan yang gagal. Nama folder dari laporan yang memuat pemisah jalur atau diawali `_unfinished_` diabaikan. Berkas yang sudah tidak ada disebut di area penampil.
+- **Dialog** (modal, daftar halaman di kiri, isi digulir, "Tutup" selalu tampak): Trajektori (Sumber, Base, Ringkasan), Strip adjustment (adjustment, GCP, sudut pindai), Pengaturan (Umum, Kalibrasi, LiDAR, Kamera). Halaman trajektori dan kalibrasi memilih "Seluruh proyek" atau satu penerbangan. Tanpa proyek hanya Pengaturan Umum. Escape atau "Tutup" menutup; proyek dan pengaturan disimpan saat itu, juga bila kursor masih di kolom. Fokus masuk ke daftar halaman saat dibuka dan kembali ke tombol asal saat ditutup.
+- **Kartu progres**: di tengah, latar diredupkan dan dikunci dari mouse dan keyboard; fokus di "Batalkan" (atau "Lanjutkan pemrosesan" pada konfirmasi tutup).
+- **Pesan** (galat, pengaturan belum lengkap): di atas layar yang terbuka, atau di dalam dialog dan kartu progres, dengan judul berupa kata dan tombol tutup.
 
 ## Penampil 3D
 - Jendela harus memakai renderer wgpu dengan `NativeOptions::depth_buffer = 32`.
@@ -26,6 +35,14 @@ Pustaka (tidak bergantung pada egui):
 - Titik berupa quad 2 piksel logis (bawaan), atau titik 1 piksel fisik.
 - Navigasi: seret kiri memutar, seret kanan atau tengah menggeser, roda memperbesar; tombol tampak atas (utara di atas, timur di kanan), perspektif, dan paskan. Bila penampil berfokus: panah memutar, Shift+panah menggeser, `+`/`-` memperbesar. Klik ganda untuk memilih pusat putar belum ada.
 - Koordinat kamera `f64` relatif terhadap origin cloud sampai matriks akhir.
+- Vertex (20 byte): posisi, `attr`, dan warna. `attr`: bit 0..16 intensitas, 16..24 indeks segmen, 24..28 nomor return, 28..31 slot warna jalur. Segmen yang diisolasi dikirim sebagai uniform; titik segmen lain dipindah ke luar volume klip, tanpa mengunggah ulang.
+
+## Timeline
+- Segmen dihitung saat memuat, dari titik yang dimuat (setelah penipisan). Tiap `point_source_id` bukan nol menjadi satu jalur. Titik bernomor 0 dibagi menurut celah di antara waktu mulai jalur: sebelum jalur pertama dan sesudah jalur terakhir adalah transit, di antaranya belokan (tanpa jalur: satu transit). Blok survei yang tidak dikenali `geo::survey_lines` (mis. blok kedua berarah lain) ikut terhitung sebagai transit atau belokan. Urutan menurut waktu mulai.
+- Tanpa waktu GPS (semua titik berwaktu sama) atau bila segmen lebih dari 255, tidak ada timeline.
+- Panel: judul, jumlah jalur/belokan/transit, "Tampilkan semua" (aktif hanya saat satu segmen diisolasi), bilah waktu, sumbu menit:detik sejak titik pertama, dan baris yang menyebut segmen yang ditampilkan. Jalur memakai warna mode jalur terbang dan bernomor bila muat; belokan dan transit abu-abu dan lebih pendek. Tiap segmen paling sempit 8 px (lebih sempit bila tidak muat), sehingga posisi segmen yang sangat pendek bisa bergeser beberapa piksel dari waktunya. Jalur yang waktunya bertumpuk (berkas gabungan) digambar sampai awal segmen berikutnya.
+- Klik mengisolasi segmen, klik lagi menampilkan semua. Tiap segmen adalah satu widget berfokus: Tab atau panah berpindah, Enter atau Spasi mengaktifkan, Escape menampilkan semua. Nama untuk pembaca layar memuat jenis, nomor jalur, waktu mulai, durasi, jumlah titik, dan status terpilih.
+- Pilihan direset saat cloud dimuat atau dibuang.
 - Contoh: `cargo run -p rustation-gui --example viewer -- [berkas.las|.laz]`; tanpa argumen membuat cloud sintetis di folder sementara.
 
 ## Berkas
@@ -48,6 +65,7 @@ flights:
     trajectory_on: false  # hanya bila dimatikan; nilainya tetap disimpan
     calib: {...}        # sama, untuk kalibrasi (calib_on)
     used: {...}         # opsi yang dipakai hasil terakhir yang selesai
+    made_in: <folder keluaran hasil itu; tidak ada berarti output proyek>
 ```
 
 (Aplikasi menulisnya dalam gaya flow YAML dengan semua teks berkutip ganda.) Berkas versi 1 (7a) tetap dibaca; yang ditulis selalu versi 2. Kunci opsi adalah `Field::key`; kunci tak dikenal adalah galat. Kunci yang tidak ada berarti bawaan; tanpa `*_on`, pengaturan penerbangan itu berlaku. Berkas proyek memuat koordinat base dan nilai kalibrasi yang diketik: perlakukan seperti data penerbangan.
@@ -66,7 +84,7 @@ Berkas dibaca secara defensif: maksimal 4 MiB, kedalaman 8, tanpa alias, satu do
 - Menggambar layar tidak menyentuh sistem berkas. Jalur di pengaturan dan folder `_unfinished_` diperiksa di thread sendiri saat kolom ditinggalkan, proyek dibuka, antrean selesai, dan "Proses" ditekan (proses dimulai setelah pemeriksaan kembali).
 - Isian divalidasi di bawah kolomnya; "Proses" menolak pengaturan yang belum lengkap. Galat dan hasil tidak memuat koordinat base atau nilai kalibrasi.
 - Bila pengaturan yang berpengaruh berubah, penerbangan selesai menawarkan "Proses lagi"; hasil lama tetap ada. Isi berkas GCP atau penimpaan yang berubah di luar aplikasi tidak terdeteksi.
-- Tiap halaman adalah satu fungsi di `gui/src/view/` dengan keadaan di `Form`, supaya bisa dipindah ke dialog.
+- Tiap halaman pengaturan adalah satu fungsi di `gui/src/view/` dengan keadaan di `Form`; `view/dialog.rs` menyusunnya menjadi dialog.
 
 ## Invariant
 - Logika aplikasi tidak bergantung pada egui.

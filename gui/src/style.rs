@@ -59,6 +59,19 @@ pub const PANEL_WIDTH: f32 = 230.0;
 pub const PANEL_MARGIN: Margin = Margin::same(12);
 pub const PANEL_GAP: f32 = 8.0;
 pub const TIMELINE_HEIGHT: f32 = 150.0;
+pub const TIMELINE_MIN_HEIGHT: f32 = 112.0;
+/// Largest share of the workspace the timeline can take from the 3D view.
+pub const TIMELINE_MAX_SHARE: f32 = 0.5;
+pub const TIMELINE_BAR_MIN: f32 = 22.0;
+/// Narrowest segment, so a short one can be clicked.
+pub const TIMELINE_SEGMENT_MIN: f32 = 8.0;
+/// Height of a turn and a transit as a share of the bar; survey lines have all of it.
+pub const TIMELINE_TURN_HEIGHT: f32 = 0.6;
+pub const TIMELINE_TRANSIT_HEIGHT: f32 = 0.35;
+/// Room per time label of the axis.
+pub const TIMELINE_TICK_SPACE: f32 = 64.0;
+pub const TURN: Color32 = rgb(0xd5, 0xda, 0xe3);
+pub const TRANSIT: Color32 = rgb(0x7c, 0x85, 0x99);
 pub const HOME_MARGIN: Margin = Margin::symmetric(40, 32);
 pub const HOME_GAP: f32 = 16.0;
 pub const DIALOG_MARGIN: Margin = Margin::symmetric(36, 28);
@@ -75,8 +88,33 @@ pub const PRIMARY_PADDING: Vec2 = vec2(18.0, 6.0);
 pub const PROCESS_PADDING: f32 = 10.0;
 pub const WINDOW_SIZE: Vec2 = vec2(1400.0, 850.0);
 pub const WINDOW_MIN_SIZE: Vec2 = vec2(900.0, 700.0);
+pub const HOME_CARD_WIDTH: f32 = 260.0;
+/// Widest text field of the home screen.
+pub const HOME_FIELD_WIDTH: f32 = 420.0;
+/// Least room between a dialog or the progress card and the window edge.
+pub const DIALOG_GAP: f32 = 20.0;
+/// Space inside the dialog navigation and footer.
+pub const DIALOG_BAR_MARGIN: Margin = Margin::same(12);
+pub const DIALOG_FOOTER_HEIGHT: f32 = 52.0;
+pub const NOTICE_HEIGHT: f32 = 120.0;
+pub const IMPORT_ROWS: usize = 2;
+pub const GRADIENT: Vec2 = vec2(160.0, 10.0);
+pub const SWATCH: Vec2 = vec2(10.0, 10.0);
+/// Dims what is behind a dialog or the progress card.
+pub const BACKDROP: Color32 = Color32::from_black_alpha(150);
 
-fn focus_stroke() -> Stroke {
+/// Black or white, whichever reads better on `fill`.
+pub fn text_on(fill: Color32) -> Color32 {
+    let [r, g, b, _] = egui::Rgba::from(fill).to_array();
+    // Relative luminance; above this black has the higher WCAG contrast.
+    if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
+}
+
+pub fn focus_stroke() -> Stroke {
     Stroke::new(FOCUS_WIDTH, ACCENT_TEXT)
 }
 
@@ -111,6 +149,8 @@ pub fn apply(ctx: &egui::Context) {
         v.selection.bg_fill = SELECTED;
         // Also the outline of a focused text field.
         v.selection.stroke = focus_stroke();
+        // Without it a focused collapsing header has no outline.
+        v.collapsing_header_frame = true;
 
         let w = &mut v.widgets;
         for (state, outline) in [
@@ -162,10 +202,10 @@ pub fn primary_button(ui: &mut Ui, label: &str) -> Response {
 pub fn process_button(ui: &mut Ui, label: &str) -> Response {
     ui.scope(|ui| {
         ui.spacing_mut().button_padding = Vec2::splat(PROCESS_PADDING);
-        let button = egui::Button::new(RichText::new(label).size(FONT_SECTION))
-            .corner_radius(RADIUS_PANEL)
-            .min_size(vec2(ui.available_width(), 0.0));
-        accent_button(ui, button)
+        let button =
+            egui::Button::new(RichText::new(label).size(FONT_SECTION)).corner_radius(RADIUS_PANEL);
+        ui.vertical_centered_justified(|ui| accent_button(ui, button))
+            .inner
     })
     .inner
 }
@@ -182,6 +222,15 @@ pub fn danger_button(ui: &mut Ui, label: &str) -> Response {
         ui.button(label)
     })
     .inner
+}
+
+/// The frame of a dialog or of the progress card.
+pub fn dialog_frame(radius: u8, margin: Margin) -> egui::Frame {
+    egui::Frame::new()
+        .fill(SURFACE)
+        .stroke(Stroke::new(1.0, BORDER))
+        .corner_radius(radius)
+        .inner_margin(margin)
 }
 
 /// A card: raised background with the card margin and radius.
@@ -223,7 +272,7 @@ pub fn rail_button(ui: &mut Ui, icon: Icon, name: &str, active: bool) -> Respons
     let area = egui::Rect::from_center_size(rect.center(), Vec2::splat(RAIL_ICON));
     let color = if active { ACCENT_TEXT } else { TEXT };
     ui.painter().extend(icon_shapes(icon, area, color));
-    response.on_hover_text(name)
+    response.on_hover_text(name).on_disabled_hover_text(name)
 }
 
 /// Line drawings on a 22 x 22 grid.
@@ -317,6 +366,22 @@ mod tests {
         }
         assert!(contrast(ON_ACCENT, ACCENT) >= 4.5);
         assert!((contrast(Color32::WHITE, Color32::BLACK) - 21.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn text_on_any_fill_is_readable() {
+        for v in 0..=255u8 {
+            for c in [
+                Color32::from_gray(v),
+                rgb(v, 0, 0),
+                rgb(0, v, 0),
+                rgb(0, 0, v),
+            ] {
+                assert!(contrast(text_on(c), c) >= 4.5, "{c:?}");
+            }
+        }
+        // turns and transits stand out from the panel
+        assert!(contrast(TURN, SURFACE) >= 3.0 && contrast(TRANSIT, SURFACE) >= 3.0);
     }
 
     #[test]

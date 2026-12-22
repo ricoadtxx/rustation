@@ -16,8 +16,15 @@ impl<F: Fn()> Drop for WakeOnDrop<F> {
     }
 }
 
-/// `None`: the worker died without a result.
-pub type Failure = Option<String>;
+#[derive(Debug, PartialEq)]
+pub enum Failure {
+    /// The worker died without a result.
+    Stopped,
+    /// There is no such file (any more).
+    Missing,
+    /// The reader's message.
+    Read(String),
+}
 
 /// A running load. Dropping it cancels the worker.
 pub struct Load<T> {
@@ -44,16 +51,17 @@ impl<T: Send + 'static> Load<T> {
             // the channel closed.
             let wake = WakeOnDrop(wake);
             let sender = sender;
-            let loaded = load_points(&path, max_points, &stop, &mut |p| {
-                shared.store(p, Ordering::Relaxed);
-                (wake.0)();
-            });
+            let loaded = if matches!(path.try_exists(), Ok(false)) {
+                Err(Failure::Missing)
+            } else {
+                load_points(&path, max_points, &stop, &mut |p| {
+                    shared.store(p, Ordering::Relaxed);
+                    (wake.0)();
+                })
+                .map_err(|e| Failure::Read(e.to_string()))
+            };
             if !stop.load(Ordering::Relaxed) {
-                let _ = sender.send(
-                    loaded
-                        .map(|(info, vertices)| (info, upload(&vertices)))
-                        .map_err(|e| Some(e.to_string())),
-                );
+                let _ = sender.send(loaded.map(|(info, vertices)| (info, upload(&vertices))));
             }
         });
         Self {
@@ -73,7 +81,7 @@ impl<T: Send + 'static> Load<T> {
         match self.result.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err(None)),
+            Err(TryRecvError::Disconnected) => Some(Err(Failure::Stopped)),
         }
     }
 }
@@ -145,7 +153,16 @@ mod tests {
         assert_eq!(load.progress(), 1.0);
         std::fs::remove_file(&path).unwrap();
         let missing = Load::start(path, 10, || (), |v| v.len());
-        assert!(wait(&missing).unwrap_err().is_some_and(|m| !m.is_empty()));
+        assert_eq!(wait(&missing).unwrap_err(), Failure::Missing);
+        let path = file("corrupt");
+        std::fs::write(&path, "not a point cloud").unwrap();
+        let corrupt = Load::start(path.clone(), 10, || (), |v| v.len());
+        let error = wait(&corrupt).unwrap_err();
+        assert!(
+            matches!(&error, Failure::Read(m) if !m.is_empty()),
+            "{error:?}"
+        );
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -169,7 +186,7 @@ mod tests {
                 break result;
             }
         };
-        assert!(matches!(result, Err(None)));
+        assert!(matches!(result, Err(Failure::Stopped)));
         std::fs::remove_file(path).unwrap();
     }
 

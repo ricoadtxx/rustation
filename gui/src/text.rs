@@ -1,6 +1,7 @@
 //! Every user-visible string, in both languages (ADR-013).
 
 use crate::options::{Field, Problem};
+use crate::viewer::SegmentKind;
 use crate::yaml::{FileError, Reason};
 use rustation_geo::GcpError;
 
@@ -74,7 +75,28 @@ texts! {
     Open => ("Buka", "Open"),
     Recent => ("Proyek terakhir", "Recent projects"),
     NoRecent => ("Belum ada proyek.", "No projects yet."),
-    CloseProject => ("Tutup proyek", "Close project"),
+    Home => ("Beranda", "Home"),
+    Colour => ("Pewarnaan (menyusul)", "Colouring (comes later)"),
+    SearchProjects => ("Cari proyek", "Search projects"),
+    NoMatch => ("Tidak ada proyek yang cocok.", "No project matches."),
+    ReadingProject => ("Membaca proyek...", "Reading the project..."),
+    ProjectUnreadable => ("Proyek tidak bisa dibaca.", "The project cannot be read."),
+    Close => ("Tutup", "Close"),
+    LeaveUnsaved => ("Tutup tanpa menyimpan", "Close without saving"),
+    SettingsFor => ("Pengaturan untuk", "Settings for"),
+    WholeProject => ("Seluruh proyek", "Whole project"),
+    UsesProject => (
+        "Penerbangan ini memakai pengaturan proyek.",
+        "This flight uses the project's settings."
+    ),
+    NoteBaseOff => (
+        "Base station hanya dipakai untuk trajektori sendiri (halaman Sumber trajektori).",
+        "The base station is only used for an own trajectory (Trajectory source page)."
+    ),
+    ResultGone => (
+        "Folder atau berkas hasil tidak ada lagi: sudah dipindah, diganti nama, atau dihapus.",
+        "The result folder or file is gone: it was moved, renamed or deleted."
+    ),
     OutputFolder => ("Folder keluaran (jalur lengkap)", "Output folder (full path)"),
     Import => ("Tambah penerbangan", "Add flights"),
     FlightFolders => (
@@ -119,7 +141,7 @@ texts! {
     Failure => ("Pemrosesan gagal. Rincian:", "Processing failed. Details:"),
     Trajectory => ("Trajektori", "Trajectory"),
     Calibration => ("Kalibrasi", "Calibration"),
-    Options => ("Strip adjustment, GCP, dan sudut pindai", "Strip adjustment, GCP, and scan angle"),
+    Strips => ("Strip adjustment", "Strip adjustment"),
     PagePayload => ("Sumber trajektori", "Trajectory source"),
     PageBase => ("Base station", "Base station"),
     PageSummary => ("Ringkasan", "Summary"),
@@ -176,8 +198,8 @@ texts! {
     OverrideFile => ("Berkas penimpaan YAML", "Override YAML file"),
     OverrideTyped => ("Ketik nilai (halaman LiDAR dan Kamera)", "Typed values (LiDAR and Camera pages)"),
     NoteTypedOff => (
-        "Untuk mengisi nilai di sini, pilih \"Ketik nilai\" di halaman Umum.",
-        "To type values here, choose \"Typed values\" on the General page."
+        "Untuk mengisi nilai di sini, pilih \"Ketik nilai\" di halaman Kalibrasi.",
+        "To type values here, choose \"Typed values\" on the Calibration page."
     ),
     NoteLidar => (
         "Boresight adalah sudut pemasangan sensor; lever arm adalah jarak sensor dari acuan IMU. Nilai LiDAR yang diketik berlaku sebagai satu pemasangan untuk semua beam. Isi keenam angka atau kosongkan semua.",
@@ -229,11 +251,79 @@ texts! {
     PointTwoPx => ("2 px", "2 px"),
     PointOnePx => ("1 px", "1 px"),
     PointsShown => ("Titik tampil / total", "Points shown / total"),
-    ViewerEmpty => ("Belum ada point cloud.", "No point cloud yet."),
+    ViewerEmpty => (
+        "Pilih penerbangan yang sudah selesai untuk melihat point cloud.",
+        "Select a finished flight to see its point cloud."
+    ),
     ViewerNoPoints => ("Berkas tidak berisi titik.", "The file has no points."),
     ViewerLoading => ("Memuat point cloud", "Loading point cloud"),
     ViewerError => ("Point cloud tidak bisa dibuka", "Cannot open the point cloud"),
     ViewerStopped => ("Pemuatan berhenti tak terduga.", "Loading stopped unexpectedly."),
+    Timeline => ("Timeline jalur", "Line timeline"),
+    ShowAll => ("Tampilkan semua", "Show all"),
+}
+
+pub fn flight_count(lang: Lang, n: usize) -> String {
+    let en = if n == 1 { "flight" } else { "flights" };
+    format!("{n} {}", lang.pick("penerbangan", en))
+}
+
+pub fn segment_counts(lang: Lang, lines: usize, turns: usize, transits: usize) -> String {
+    let count = |n: usize, id: &str, one: &str, many: &str| {
+        format!("{n} {}", lang.pick(id, if n == 1 { one } else { many }))
+    };
+    [
+        count(lines, "jalur", "survey line", "survey lines"),
+        count(turns, "belokan", "turn", "turns"),
+        count(transits, "transit", "transit", "transits"),
+    ]
+    .join(", ")
+}
+
+pub fn segment_name(lang: Lang, kind: SegmentKind, line: Option<u16>) -> String {
+    let name = match kind {
+        SegmentKind::Survey => lang.pick("Jalur", "Survey line"),
+        SegmentKind::Turn => lang.pick("Belokan", "Turn"),
+        SegmentKind::Transit => "Transit",
+    };
+    match line {
+        Some(line) => format!("{name} {line}"),
+        None => name.to_owned(),
+    }
+}
+
+/// Minutes and seconds.
+pub fn clock(seconds: f64) -> String {
+    let s = seconds.max(0.0).round() as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// Tooltip and screen reader name of a segment; `start` counts from the first point.
+pub fn segment_detail(lang: Lang, name: &str, start: f64, duration: f64, points: usize) -> String {
+    let en = if points == 1 { "point" } else { "points" };
+    format!(
+        "{name}, {} {}, {} {}, {points} {}",
+        lang.pick("mulai", "start"),
+        clock(start),
+        lang.pick("durasi", "duration"),
+        clock(duration),
+        lang.pick("titik", en)
+    )
+}
+
+pub fn showing(lang: Lang, detail: &str) -> String {
+    format!("{}: {detail}", lang.pick("Ditampilkan", "Showing"))
+}
+
+pub fn open_named(lang: Lang, name: &str) -> String {
+    format!("{}: {name}", lang.pick("Buka", "Open"))
+}
+
+pub fn remove_recent(lang: Lang, name: &str) -> String {
+    format!(
+        "{}: {name}",
+        lang.pick("Hapus dari daftar", "Remove from list")
+    )
 }
 
 pub fn flight_of(lang: Lang, i: usize, n: usize) -> String {
@@ -592,6 +682,13 @@ mod tests {
                 result_kept(lang, "p"),
                 not_deleted(lang, "p"),
                 earlier_result(lang, "p"),
+                flight_count(lang, 1),
+                open_named(lang, "p"),
+                remove_recent(lang, "p"),
+                segment_counts(lang, 1, 2, 0),
+                segment_name(lang, SegmentKind::Turn, None),
+                segment_detail(lang, "p", 1.0, 2.0, 3),
+                showing(lang, "p"),
                 problem(lang, Problem::AllSix),
                 problem(lang, Problem::Gcp(GcpError::BadColumns { line: 2 })),
                 problem(lang, Problem::Range(0.0, 1.0)),
@@ -603,5 +700,27 @@ mod tests {
             }
         }
         assert!(elapsed(Lang::En, 3725).ends_with("01:02:05"));
+    }
+
+    #[test]
+    fn segment_texts() {
+        assert_eq!(
+            segment_counts(Lang::Id, 14, 13, 2),
+            "14 jalur, 13 belokan, 2 transit"
+        );
+        assert_eq!(
+            segment_counts(Lang::En, 14, 13, 2),
+            "14 survey lines, 13 turns, 2 transits"
+        );
+        assert_eq!(
+            segment_counts(Lang::En, 1, 1, 1),
+            "1 survey line, 1 turn, 1 transit"
+        );
+        let name = segment_name(Lang::En, SegmentKind::Survey, Some(3));
+        assert_eq!(
+            segment_detail(Lang::En, &name, 130.0, 45.4, 1),
+            "Survey line 3, start 2:10, duration 0:45, 1 point"
+        );
+        assert_eq!(clock(4500.0), "75:00");
     }
 }
