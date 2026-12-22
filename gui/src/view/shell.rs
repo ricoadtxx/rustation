@@ -46,6 +46,38 @@ impl App {
         });
     }
 
+    /// What is going on at the left, the selected flight's CRS and points at the right.
+    pub(crate) fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.lang;
+        let loading_cloud = self.viewer.as_ref().and_then(|v| v.cloud_progress());
+        let activity = if let Some(batch) = &self.batch {
+            let (i, n) = batch.position();
+            text::processing_of(lang, i, n, batch.progress())
+        } else if self.tracks.loading() {
+            Text::LoadingTrack.get(lang).to_owned()
+        } else if let Some(fraction) = loading_cloud {
+            text::loading_cloud(lang, fraction)
+        } else if let Some((title, _)) = &self.notice {
+            title.get(lang).to_owned()
+        } else {
+            Text::Ready.get(lang).to_owned()
+        };
+        let epsg = self
+            .project
+            .as_ref()
+            .zip(self.selected)
+            .and_then(|(p, i)| self.tracks.track(&p.flights.get(i)?.folder))
+            .map(|t| t.epsg);
+        let points = self.viewer.as_ref().and_then(|v| v.points());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(activity).small().color(style::MUTED));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let right = text::status_points(lang, epsg, points);
+                ui.label(RichText::new(right).small().color(style::MUTED));
+            });
+        });
+    }
+
     /// The notice, if there is one: title in words, details, close button.
     pub(crate) fn notice(&mut self, ui: &mut egui::Ui) {
         let lang = self.settings.lang;

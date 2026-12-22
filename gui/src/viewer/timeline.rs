@@ -4,14 +4,17 @@
 //! Enter and Space, and a screen reader name per segment.
 
 use eframe::egui::{
-    self, Align2, FontId, Key, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo,
-    pos2, vec2,
+    self, Align2, Color32, FontId, Key, Rect, RichText, Role, Sense, Shape, Stroke, StrokeKind, Ui,
+    WidgetInfo, pos2, vec2,
 };
+use rustation_geo::SegmentKind as TrackKind;
+use rustation_time::GpsTime;
 
 use super::cloud::{CLASS_COLORS, Info, Segment, SegmentKind};
 use super::{Viewer, color32};
 use crate::style;
 use crate::text::{self, Lang, Text};
+use crate::track::{self, Track, TrackSegment};
 
 /// Horizontal extent of every segment in `0..width`, for segments in start order. True to
 /// time, except that each is at least `min` wide and none overlaps the one before.
@@ -68,43 +71,140 @@ impl Viewer {
     /// Whether there is anything for [`Viewer::timeline`] to show.
     pub fn has_timeline(&mut self) -> bool {
         self.poll();
-        self.scene
-            .as_ref()
-            .is_some_and(|s| !s.info.segments.is_empty())
+        self.track.as_ref().is_some_and(|t| !t.segments.is_empty())
+            || self
+                .scene
+                .as_ref()
+                .is_some_and(|s| !s.info.segments.is_empty())
     }
 
     /// The timeline, filling the available space.
     pub fn timeline(&mut self, ui: &mut Ui, lang: Lang) {
-        let Some(scene) = &self.scene else {
-            return;
+        let bar = match (&self.track, &self.scene) {
+            (Some(track), _) if !track.segments.is_empty() => Bar::of_track(lang, track),
+            (_, Some(scene)) => Bar::of_cloud(lang, &scene.info),
+            _ => return,
         };
-        let mut selected = self.selected;
+        let (mut selected, mut playhead) = (self.selected, self.playhead);
         // A resizable panel takes the size of its content, so content that is a fraction of a
         // pixel too tall would grow it every frame. The scroll area has the panel's size.
         egui::ScrollArea::vertical()
             .auto_shrink(false)
-            .show(ui, |ui| contents(ui, lang, &scene.info, &mut selected));
-        if selected != self.selected {
+            .show(ui, |ui| {
+                contents(ui, lang, &bar, &mut selected, &mut playhead)
+            });
+        if selected != self.selected || playhead.total_cmp(&self.playhead).is_ne() {
             self.selected = selected;
+            self.playhead = playhead;
             // The header was drawn with the old state.
             ui.ctx().request_repaint();
         }
     }
 }
 
+/// What the bar shows: the segments of the track, or without one those of the cloud.
+struct Bar {
+    segments: Vec<Segment>,
+    /// Text inside each segment, if it fits.
+    labels: Vec<Option<String>>,
+    /// Tooltip and screen reader name of each.
+    details: Vec<String>,
+    fills: Vec<Color32>,
+    /// GPST at time 0 of the axis, for the playhead; only a track has one.
+    start: Option<GpsTime>,
+}
+
+fn fill(kind: SegmentKind, number: usize) -> Color32 {
+    match kind {
+        SegmentKind::Survey => color32(CLASS_COLORS[number % CLASS_COLORS.len()]),
+        SegmentKind::Turn => style::TURN,
+        SegmentKind::Transit => style::TRANSIT,
+    }
+}
+
+impl Bar {
+    fn of_cloud(lang: Lang, info: &Info) -> Self {
+        let first = info.segments.first().map_or(0.0, |s| s.start_s);
+        let detail = |s: &Segment| {
+            let name = text::segment_name(lang, s.kind, s.line);
+            let duration = f64::from(s.end_s - s.start_s);
+            let start = f64::from(s.start_s - first);
+            text::segment_detail(lang, &name, start, duration, s.points)
+        };
+        let number = |s: &Segment| {
+            s.line
+                .map_or(0, |l| info.lines.binary_search(&l).unwrap_or(0))
+        };
+        Self {
+            segments: info.segments.clone(),
+            labels: info
+                .segments
+                .iter()
+                .map(|s| s.line.map(|l| l.to_string()))
+                .collect(),
+            details: info.segments.iter().map(detail).collect(),
+            fills: info
+                .segments
+                .iter()
+                .map(|s| fill(s.kind, number(s)))
+                .collect(),
+            start: None,
+        }
+    }
+
+    fn of_track(lang: Lang, track: &Track) -> Self {
+        let kind = |s: &TrackSegment| match s.kind {
+            TrackKind::Survey => SegmentKind::Survey,
+            TrackKind::Turn => SegmentKind::Turn,
+            TrackKind::Transit => SegmentKind::Transit,
+        };
+        let since = |t| track::seconds(track.start(), t);
+        let survey = |s: &TrackSegment| (s.kind == TrackKind::Survey).then_some(s.number);
+        Self {
+            segments: track
+                .segments
+                .iter()
+                .map(|s| Segment {
+                    kind: kind(s),
+                    line: survey(s),
+                    start_s: since(s.t0) as f32,
+                    end_s: since(s.t1) as f32,
+                    points: 0,
+                })
+                .collect(),
+            labels: track
+                .segments
+                .iter()
+                .map(|s| survey(s).map(|n| text::track_name(s.kind, n)))
+                .collect(),
+            details: track
+                .segments
+                .iter()
+                .map(|s| text::track_detail(lang, s, since(s.t0)))
+                .collect(),
+            fills: track
+                .segments
+                .iter()
+                .map(|s| fill(kind(s), usize::from(s.number.saturating_sub(1))))
+                .collect(),
+            start: Some(track.start()),
+        }
+    }
+}
+
 /// The header, the bar with its axis, and the line about the isolated segment.
-fn contents(ui: &mut Ui, lang: Lang, info: &Info, selected: &mut Option<usize>) {
-    let segments = &info.segments;
-    let Some(first) = segments.first() else {
+fn contents(
+    ui: &mut Ui,
+    lang: Lang,
+    shown: &Bar,
+    selected: &mut Option<usize>,
+    playhead: &mut f64,
+) {
+    let segments = &shown.segments;
+    if segments.is_empty() {
         return;
-    };
+    }
     let count = |kind| segments.iter().filter(|s| s.kind == kind).count();
-    let start = |s: &Segment| f64::from(s.start_s - first.start_s);
-    let detail = |s: &Segment| {
-        let name = text::segment_name(lang, s.kind, s.line);
-        let duration = f64::from(s.end_s - s.start_s);
-        text::segment_detail(lang, &name, start(s), duration, s.points)
-    };
     let id = ui.scope_id();
     let segment_id = |i: usize| id.with(("segment", i));
     ui.horizontal_wrapped(|ui| {
@@ -171,23 +271,21 @@ fn contents(ui: &mut Ui, lang: Lang, info: &Info, selected: &mut Option<usize>) 
                 response.scroll_to_me(None);
             }
         }
-        let (share, fill) = match (s.kind, s.line) {
-            (SegmentKind::Survey, Some(line)) => {
-                let n = info.lines.binary_search(&line).unwrap_or(0);
-                (1.0, color32(CLASS_COLORS[n % CLASS_COLORS.len()]))
-            }
-            (SegmentKind::Turn, _) => (style::TIMELINE_TURN_HEIGHT, style::TURN),
-            _ => (style::TIMELINE_TRANSIT_HEIGHT, style::TRANSIT),
+        let share = match s.kind {
+            SegmentKind::Survey => 1.0,
+            SegmentKind::Turn => style::TIMELINE_TURN_HEIGHT,
+            SegmentKind::Transit => style::TIMELINE_TRANSIT_HEIGHT,
         };
+        let fill = shown.fills[i];
         // A hairline between neighbours.
         let body = Rect::from_center_size(
             rect.center(),
             vec2((rect.width() - 1.0).max(1.0), rect.height() * share),
         );
         ui.painter().rect_filled(body, 1.0, fill);
-        if let Some(line) = s.line {
+        if let Some(label) = &shown.labels[i] {
             let galley = ui.painter().layout_no_wrap(
-                line.to_string(),
+                label.clone(),
                 FontId::proportional(style::FONT_SMALL),
                 style::text_on(fill),
             );
@@ -196,9 +294,9 @@ fn contents(ui: &mut Ui, lang: Lang, info: &Info, selected: &mut Option<usize>) 
                 ui.painter().galley(at, galley, style::text_on(fill));
             }
         }
-        let label = detail(s);
+        let label = shown.details[i].as_str();
         response.widget_info(|| {
-            WidgetInfo::selected(Role::Button, ui.is_enabled(), *selected == Some(i), &label)
+            WidgetInfo::selected(Role::Button, ui.is_enabled(), *selected == Some(i), label)
         });
         if response.has_focus() {
             outlines.push((rect.expand(style::FOCUS_WIDTH), style::focus_stroke()));
@@ -240,15 +338,92 @@ fn contents(ui: &mut Ui, lang: Lang, info: &Info, selected: &mut Option<usize>) 
         );
     }
 
+    if let Some(start) = shown.start {
+        let axis = Rect::from_x_y_ranges(bar.x_range(), bar.bottom()..=area.bottom());
+        let response = ui.interact(axis, id.with("playhead"), Sense::click_and_drag());
+        playhead_input(ui, &response, bar, total, playhead);
+        let x = bar.left() + (*playhead / total) as f32 * bar.width();
+        ui.painter().vline(
+            x,
+            bar.top()..=area.bottom(),
+            Stroke::new(1.0, style::PLAYHEAD),
+        );
+        let (h, y) = (style::PLAYHEAD_HANDLE, bar.bottom());
+        ui.painter().add(Shape::convex_polygon(
+            vec![
+                pos2(x, y),
+                pos2(x + h, y + 2.0 * h),
+                pos2(x - h, y + 2.0 * h),
+            ],
+            style::PLAYHEAD,
+            Stroke::NONE,
+        ));
+        if response.has_focus() {
+            ui.painter()
+                .rect_stroke(axis, 1.0, style::focus_stroke(), StrokeKind::Inside);
+        }
+        let label = text::playhead(lang, *playhead);
+        response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), *playhead, &label));
+        let t = GpsTime::from_ns(start.as_ns() + (*playhead * 1e9) as i64);
+        response.on_hover_text(format!("{label}\n{}", text::gps_time_of_day(lang, t)));
+    }
+
     // Empty with all shown, so the bar does not move.
-    let shown = selected.and_then(|i| segments.get(i));
-    let line = shown.map_or_else(String::new, |s| text::showing(lang, &detail(s)));
+    let detail = selected.and_then(|i| shown.details.get(i));
+    let line = detail.map_or_else(String::new, |d| text::showing(lang, d));
     ui.add(egui::Label::new(line).truncate());
+}
+
+/// A click or drag on the axis moves the playhead; arrows step 1 s, with Shift 10 s.
+fn playhead_input(ui: &Ui, response: &egui::Response, bar: Rect, total: f64, playhead: &mut f64) {
+    if response.clicked() || response.drag_started() {
+        response.request_focus();
+    }
+    if (response.clicked() || response.dragged())
+        && let Some(p) = response.interact_pointer_pos()
+    {
+        *playhead = f64::from((p.x - bar.left()) / bar.width().max(1.0)) * total;
+    }
+    if response.has_focus() {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                response.id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
+        let steps = ui.input(|i| {
+            let n = i.num_presses(Key::ArrowRight) as f64 - i.num_presses(Key::ArrowLeft) as f64;
+            n * if i.modifiers.shift { 10.0 } else { 1.0 }
+        });
+        *playhead += steps;
+    }
+    *playhead = playhead.clamp(0.0, total);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_track_gives_numbered_bars_and_a_playhead() {
+        let traj = crate::track::tests::flight(&[(60.0, 0.0, 5.0), (60.0, 180.0, 5.0)]);
+        let bar = Bar::of_track(Lang::En, &Track::from_trajectory(&traj).unwrap());
+        let labels: Vec<_> = bar.labels.iter().flatten().collect();
+        assert_eq!(labels, ["J01", "J02"]);
+        assert!(bar.start.is_some() && bar.details.len() == bar.segments.len());
+        let ctx = egui::Context::default();
+        style::apply(&ctx);
+        let (mut selected, mut playhead) = (None, 500.0);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            contents(ui, Lang::En, &bar, &mut selected, &mut playhead);
+        });
+        out.textures_delta.clear();
+        // kept on the axis
+        assert_eq!(playhead, 120.0);
+    }
 
     fn segments(times: &[(f32, f32)]) -> Vec<Segment> {
         times
@@ -310,6 +485,7 @@ mod tests {
             lines: vec![1, 2],
             max_return: 1,
             segments: list,
+            time_origin: None,
         }
     }
 
@@ -317,7 +493,7 @@ mod tests {
     fn keyboard_reaches_and_isolates_every_segment() {
         let ctx = egui::Context::default();
         style::apply(&ctx);
-        let info = info();
+        let bar = Bar::of_cloud(Lang::En, &info());
         let mut selected = None;
         let press = |selected: &mut Option<usize>, key| {
             let event = |pressed| egui::Event::Key {
@@ -334,7 +510,7 @@ mod tests {
                     ..Default::default()
                 };
                 let mut out = ctx.run_ui(input, |ui| {
-                    contents(ui, Lang::En, &info, selected);
+                    contents(ui, Lang::En, &bar, selected, &mut 0.0);
                 });
                 // no renderer to take them
                 out.textures_delta.clear();

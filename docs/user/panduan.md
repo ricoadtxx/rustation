@@ -65,6 +65,17 @@ Setiap kolom jalur punya tombol **Pilih...**. Jalur lengkap juga bisa diketik at
 7. Pilih **Proses semua**. Jendela progres menampilkan langkahnya; **Batalkan** menghentikan proses. Penerbangan yang sudah selesai dilewati lain kali.
 8. Klik penerbangan yang selesai untuk melihat point cloud di tampilan 3D. Angka-angkanya ada di **Hasil: <nama>**.
 
+### Penerbangan sebelum diproses
+
+Begitu sebuah penerbangan dipilih, trajektorinya digambar di tampilan 3D, dibaca dari berkas `.sbg`. Tidak perlu memproses dulu.
+
+- Di bawah penerbangan di panel kiri ada jalur surveinya (J01, J02 ...) dan grup tertutup **Transit** (T01 ...: belokan dan transit). Klik satu jalur di sana, di tampilan 3D, atau di timeline untuk menampilkannya sendiri; klik lagi atau tekan Escape untuk menampilkan semua. Bila point cloud sudah dimuat, hanya titik jalur itu yang tersisa.
+- **Timeline jalur** punya penanda waktu: klik atau seret di sumbu waktu, atau pakai tombol panah (1 detik, 10 detik dengan Shift). Titik merah menunjukkan posisinya di trajektori.
+- Kartu di kanan atas berisi angka-angka penerbangan. Bilah di atas tengah berisi tombol pandangan, grid tanah, warna titik, dan ukuran titik. Bilah di dasar jendela menunjukkan yang sedang dikerjakan program.
+- Menu **...** pada penerbangan membuka folder hasilnya atau menghapusnya dari daftar. **Keluaran** dan **Tempel jalur folder** ada di bagian tertutup di bawah daftar penerbangan.
+
+Trajektori yang digambar adalah solusi waktu nyata dari sensor, jadi hasil yang dibuat dengan trajektori sendiri (PPK) bisa sedikit bergeser darinya.
+
 Pengaturan kalibrasi ada di **Pengaturan** (ikon roda gigi) > **Kalibrasi**, tampil bila ada proyek yang terbuka. Untuk mengetik nilai, pilih **Ketik nilai (halaman LiDAR dan Kamera)** di sana. Nilai LiDAR yang diketik menggantikan pemasangan semua beam; isi keenamnya atau kosongkan semua.
 
 Pengaturan berlaku untuk seluruh proyek. Di dalam dialog, **Pengaturan untuk** memberi satu penerbangan pengaturan trajektori, kalibrasi, atau pewarnaan sendiri. Setelah ada perubahan, muncul **Proses lagi: <nama>**; hasil lama tetap disimpan.
@@ -150,7 +161,7 @@ Angka di **Hasil** (nama angka berbahasa Inggris):
 
 Setelah setiap proses dengan berkas GCP, periksa `gcp_used` dan, dengan strip adjustment, `adjust_gcp_used`: keduanya harus di atas 0 dan sama dengan jumlah titik di berkas. GCP yang titik di sekitarnya terlalu sedikit dilewati tanpa galat. Angka 0 biasanya berarti zona UTM salah, kolom X dan Y tertukar, atau titik di luar area terbang; dengan `adjust_gcp_used: 0` tinggi **tidak** diikat ke GCP mana pun.
 
-Di tampilan 3D: **Tampak atas**, **Perspektif**, **Paskan**; warna menurut tinggi, intensitas, jalur terbang, nomor return, atau RGB. Di **Timeline jalur** klik satu segmen untuk menampilkannya sendiri; **Tampilkan semua** mengembalikan.
+Di tampilan 3D, tombol di atas adalah **Tampak atas**, **Perspektif**, **Paskan**, dan **Grid tanah**, diikuti warna titik (tinggi, intensitas, jalur terbang, nomor return, atau RGB) dan ukuran titik (otomatis, 1 px, atau 2 px). Di **Timeline jalur** klik satu segmen untuk menampilkannya sendiri; **Tampilkan semua** mengembalikan.
 
 ## 11. Masalah yang sering terjadi
 

@@ -10,5 +10,6 @@ pub mod project;
 pub mod settings;
 pub mod style;
 pub mod text;
+pub mod track;
 pub mod viewer;
 pub mod yaml;

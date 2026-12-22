@@ -4,21 +4,24 @@ mod camera;
 mod cloud;
 mod gpu;
 mod load;
+mod overlay;
 mod timeline;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align2, Color32, Key, Mesh, PointerButton, Rect, RichText, Role, Sense, Shape, Stroke,
-    StrokeKind, Ui, WidgetInfo, pos2, vec2,
+    self, Align2, Color32, Key, Mesh, PointerButton, Pos2, Rect, RichText, Role, Sense, Shape,
+    Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use eframe::egui_wgpu::{self, wgpu};
 
-use crate::style;
-use crate::text::{Lang, Text};
+use crate::style::{self, Icon};
+use crate::text::{self, Lang, Text};
+use crate::track::{self, Track};
 use cloud::{CLASS_COLORS, HEIGHT_RAMP, INTENSITY_GREY, Info};
 pub use cloud::{ColorMode, SegmentKind};
+use rustation_geo::SegmentKind as TrackKind;
 
 pub const DEFAULT_MAX_POINTS: usize = 5_000_000;
 pub const MAX_POINTS_LIMIT: usize = 20_000_000;
@@ -32,6 +35,19 @@ const INSET: f32 = style::PANEL_GAP;
 const OVERLAY_MIN: egui::Vec2 = vec2(200.0, 150.0);
 /// Flight lines listed in the legend before "...".
 const LEGEND_LINES: usize = 12;
+/// Room around a track that is fitted without a cloud: a share of its extent, and at least metres.
+const TRACK_MARGIN: (f64, f64) = (0.05, 10.0);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PointSize {
+    #[default]
+    Auto,
+    One,
+    Two,
+}
+
+/// The track on screen: per segment, each visible piece with its share of the segment's time.
+type Pieces = Vec<Vec<(f32, [Pos2; 2])>>;
 
 struct Scene {
     info: Info,
@@ -47,12 +63,27 @@ pub struct Viewer {
     load: Option<load::Load<gpu::Chunks>>,
     error: Option<load::Failure>,
     mode: Option<ColorMode>,
-    single_pixel: bool,
+    point_size: PointSize,
     max_points: usize,
     /// The fit needs the widget's aspect ratio, known only while drawing.
     needs_fit: bool,
-    /// The one segment shown, an index into `Info::segments`.
+    /// The one segment shown: an index into the track's segments, or without a track into the
+    /// cloud's ([`Info::segments`]).
     selected: Option<usize>,
+    /// The flight folder that `track` and the camera belong to.
+    flight: Option<PathBuf>,
+    track: Option<Arc<Track>>,
+    /// The user moved the camera since the flight was chosen: nothing may fit it again.
+    moved: bool,
+    /// The origin the camera target is relative to.
+    anchor: Option<[f64; 3]>,
+    /// Seconds since the start of the track.
+    playhead: f64,
+    grid: bool,
+    /// The user's choice; unset follows the width of the view.
+    info_open: Option<bool>,
+    /// Label and value of each row of the info card; the first is the flight's name.
+    info: Vec<(String, String)>,
 }
 
 impl Viewer {
@@ -65,11 +96,73 @@ impl Viewer {
             load: None,
             error: None,
             mode: None,
-            single_pixel: false,
+            point_size: PointSize::default(),
             max_points: DEFAULT_MAX_POINTS,
             needs_fit: false,
             selected: None,
+            flight: None,
+            track: None,
+            moved: false,
+            anchor: None,
+            playhead: 0.0,
+            grid: true,
+            info_open: None,
+            info: Vec::new(),
         }
+    }
+
+    /// The flight being looked at and its track, once read. Cheap; call it every frame.
+    pub fn set_flight(&mut self, flight: Option<&Path>, track: Option<Arc<Track>>) {
+        if self.flight.as_deref() != flight {
+            self.flight = flight.map(Path::to_path_buf);
+            self.track = None;
+            self.selected = None;
+            self.playhead = 0.0;
+            self.moved = false;
+            self.anchor = None;
+            self.needs_fit = true;
+        }
+        let same = match (&self.track, &track) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if !same {
+            // an index into the cloud's segments means nothing for the track
+            self.selected = None;
+            self.playhead = 0.0;
+            // the fit to a cloud stays
+            self.needs_fit |= !self.moved && self.scene.is_none();
+            self.track = track;
+        }
+    }
+
+    /// The isolated segment of the track.
+    pub fn active(&self) -> Option<usize> {
+        self.track.as_ref().and(self.selected)
+    }
+
+    /// Isolates a segment of the track, or shows all if it already is.
+    pub fn toggle(&mut self, segment: usize) {
+        self.selected = (self.selected != Some(segment)).then_some(segment);
+    }
+
+    pub fn show_all(&mut self) {
+        self.selected = None;
+    }
+
+    /// Rows of the info card over the view; the first one is its title.
+    pub fn set_info(&mut self, rows: Vec<(String, String)>) {
+        self.info = rows;
+    }
+
+    /// How far the running load is, `0..=1`.
+    pub fn cloud_progress(&self) -> Option<f32> {
+        self.load.as_ref().map(load::Load::progress)
+    }
+
+    /// Points shown and in the file, of the loaded cloud.
+    pub fn points(&self) -> Option<(usize, u64)> {
+        self.scene.as_ref().map(|s| (s.info.shown, s.info.total))
     }
 
     /// Applies from the next `load`.
@@ -94,7 +187,9 @@ impl Viewer {
         self.load = None;
         self.scene = None;
         self.error = None;
-        self.selected = None;
+        if self.track.is_none() {
+            self.selected = None;
+        }
     }
 
     /// The last load ended in an error.
@@ -110,11 +205,83 @@ impl Viewer {
                     info,
                     chunks: Arc::new(chunks),
                 });
-                self.needs_fit = true;
+                self.needs_fit |= !self.moved;
             }
             Some(Err(message)) => self.error = Some(message),
         }
         self.load = None;
+    }
+
+    /// The scene's origin in map coordinates: the cloud's, else near the start of the track.
+    fn origin(&self) -> Option<[f64; 3]> {
+        match (&self.scene, &self.track) {
+            (Some(s), _) if s.info.shown > 0 => Some(s.info.origin),
+            (_, Some(t)) => t.points.first().map(|p| p.pos.map(f64::round)),
+            _ => None,
+        }
+    }
+
+    /// What "fit" shows, relative to the origin: the cloud, else the track with a margin.
+    fn bounds(&self) -> Option<([f64; 3], [f64; 3])> {
+        if let Some(s) = self.scene.as_ref().filter(|s| s.info.shown > 0) {
+            return Some((s.info.min, s.info.max));
+        }
+        let (track, origin) = (self.track.as_ref()?, self.origin()?);
+        let (min, max) = track.bounds();
+        let extent = (0..3).map(|i| max[i] - min[i]).fold(0.0, f64::max);
+        let margin = (extent * TRACK_MARGIN.0).max(TRACK_MARGIN.1);
+        Some((
+            std::array::from_fn(|i| min[i] - origin[i] - margin),
+            std::array::from_fn(|i| max[i] - origin[i] + margin),
+        ))
+    }
+
+    /// Height of the ground grid, relative to the origin.
+    fn ground(&self) -> Option<f64> {
+        if let Some(s) = self.scene.as_ref().filter(|s| s.info.shown > 0) {
+            return Some(f64::from(s.info.height.0));
+        }
+        let (track, origin) = (self.track.as_ref()?, self.origin()?);
+        Some(track.bounds().0[2] - origin[2])
+    }
+
+    /// Keeps the view in place when the origin changes, then fits if that is due.
+    fn frame(&mut self, aspect: f64) {
+        let Some(origin) = self.origin() else {
+            return;
+        };
+        if let Some(old) = self.anchor.replace(origin) {
+            for i in 0..3 {
+                self.camera.target[i] += old[i] - origin[i];
+            }
+        }
+        if std::mem::take(&mut self.needs_fit)
+            && let Some((min, max)) = self.bounds()
+        {
+            self.camera.perspective();
+            self.camera.fit(min, max, aspect);
+        }
+    }
+
+    /// The cloud segments to draw, one bit each.
+    fn shown_segments(&self) -> [u32; 8] {
+        let (Some(selected), Some(scene)) = (self.selected, &self.scene) else {
+            return gpu::ALL_SEGMENTS;
+        };
+        let Some(track) = &self.track else {
+            let mut bits = [0; 8];
+            if let Some(word) = bits.get_mut(selected / 32) {
+                *word = 1 << (selected % 32);
+            }
+            return bits;
+        };
+        match (track.segments.get(selected), scene.info.time_origin) {
+            (Some(s), Some(origin)) if !scene.info.segments.is_empty() => {
+                overlay::overlapping(&scene.info.segments, origin, s.t0, s.t1)
+            }
+            // a cloud without GPS time cannot be matched with the track
+            _ => gpu::ALL_SEGMENTS,
+        }
     }
 
     /// Fills the available space.
@@ -130,8 +297,27 @@ impl Viewer {
             return;
         }
         ui.painter().rect_filled(rect, 0.0, style::VIEW);
+        let aspect = f64::from(rect.width() / rect.height());
+        self.frame(aspect);
         self.input(ui, &response, rect);
+        let projector = overlay::Projector {
+            mvp: self.camera.view_proj(aspect),
+            rect,
+        };
+        let pieces = self.pieces(&projector);
+        let hovered = response.hover_pos().and_then(|p| pick(&pieces, p));
+        if response.clicked()
+            && let Some(i) = hovered
+            && self.track.as_ref().is_some_and(|t| i < t.segments.len())
+        {
+            self.toggle(i);
+        }
+        self.draw_grid(ui, &projector);
         self.draw(ui, rect);
+        self.draw_track(ui, &projector, &pieces, hovered);
+        if let Some(tip) = hovered.and_then(|i| self.segment_tip(i)) {
+            response.clone().on_hover_text_at_pointer(tip);
+        }
         if response.has_focus() {
             ui.painter().rect_stroke(
                 rect,
@@ -141,9 +327,12 @@ impl Viewer {
             );
         }
         self.status(ui, rect, lang);
-        if rect.width() >= OVERLAY_MIN.x && rect.height() >= OVERLAY_MIN.y && self.scene.is_some() {
-            let bar_bottom = self.view_bar(ui, rect, lang);
-            self.legend(ui, rect, bar_bottom, lang);
+        let content = self.scene.is_some() || self.track.is_some();
+        if rect.width() >= OVERLAY_MIN.x && rect.height() >= OVERLAY_MIN.y && content {
+            let bar = self.view_bar(ui, rect, lang);
+            self.info_card(ui, rect, bar, lang);
+            self.active_card(ui, rect, lang);
+            self.legend(ui, rect, bar.bottom(), lang);
         }
     }
 
@@ -156,30 +345,34 @@ impl Viewer {
         let (dx, dy) = (f64::from(delta.x), f64::from(delta.y));
         if response.dragged_by(PointerButton::Primary) {
             self.camera.orbit(dx, dy);
+            self.moved = true;
         } else if response.dragged_by(PointerButton::Secondary)
             || response.dragged_by(PointerButton::Middle)
         {
             self.camera.pan(dx, dy, height);
+            self.moved = true;
         }
         if response.hovered() {
             let scroll = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
             self.camera.zoom(f64::from(scroll));
+            self.moved |= scroll != 0.0;
         }
         if !response.has_focus() {
             return;
         }
-        // Otherwise egui moves the focus with the arrow keys.
+        // Otherwise egui moves the focus with the arrow keys, and Escape leaves the view.
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
                 response.id,
                 egui::EventFilter {
                     horizontal_arrows: true,
                     vertical_arrows: true,
+                    escape: self.selected.is_some(),
                     ..Default::default()
                 },
             );
         });
-        let (keys, shift, command) = ui.input(|i| {
+        let (keys, shift, command, escape) = ui.input(|i| {
             let n = |key| i.num_presses(key) as f64;
             (
                 [
@@ -189,9 +382,14 @@ impl Viewer {
                 ],
                 i.modifiers.shift,
                 i.modifiers.command,
+                i.key_pressed(Key::Escape),
             )
         });
+        if escape {
+            self.selected = None;
+        }
         let [x, y, zoom] = keys;
+        self.moved |= keys != [0.0; 3];
         if shift {
             self.camera.pan(x * KEY_DRAG, y * KEY_DRAG, height);
         } else {
@@ -204,14 +402,11 @@ impl Viewer {
     }
 
     fn draw(&mut self, ui: &Ui, rect: Rect) {
+        let shown = self.shown_segments();
         let Some(scene) = &self.scene else {
             return;
         };
         let aspect = f64::from(rect.width() / rect.height());
-        if std::mem::take(&mut self.needs_fit) {
-            self.camera.perspective();
-            self.camera.fit(scene.info.min, scene.info.max, aspect);
-        }
         // egui clamps the GPU viewport to the screen, so draw into the on-screen part only.
         let on_screen = rect.intersect(ui.ctx().viewport_rect());
         let array = |r: Rect| [r.min.x, r.min.y, r.width(), r.height()].map(f64::from);
@@ -223,13 +418,25 @@ impl Viewer {
         } else {
             scene.info.height
         };
+        let size = match self.point_size {
+            PointSize::Two => 2.0,
+            PointSize::One => 1.0,
+            PointSize::Auto => {
+                let info = &scene.info;
+                // the box of the points, so a little wider than the mean spacing
+                let area = (info.max[0] - info.min[0]) * (info.max[1] - info.min[1]);
+                let spacing = (area / info.shown.max(1) as f64).sqrt();
+                let ppm = f64::from(rect.height()) / self.camera.view_height_m();
+                overlay::auto_point_size(ppm, spacing)
+            }
+        };
         let uniforms = gpu::Uniforms::new(
             mvp,
             (on_screen.size() * ppp).into(),
-            2.0 * ppp,
+            size * ppp,
             mode as u32,
             range,
-            self.selected.map_or(gpu::ALL_SEGMENTS, |i| i as u32),
+            shown,
         );
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             on_screen,
@@ -237,9 +444,110 @@ impl Viewer {
                 pipeline: self.pipeline.clone(),
                 chunks: scene.chunks.clone(),
                 uniforms,
-                single_pixel: self.single_pixel,
+                single_pixel: self.point_size == PointSize::One,
             },
         ));
+    }
+
+    fn draw_grid(&self, ui: &Ui, projector: &overlay::Projector) {
+        let (Some(origin), Some(bounds), Some(z)) = (self.origin(), self.bounds(), self.ground())
+        else {
+            return;
+        };
+        if !self.grid {
+            return;
+        }
+        let aspect = f64::from(projector.rect.width() / projector.rect.height());
+        let width = self.camera.view_height_m() * aspect;
+        let painter = ui.painter().with_clip_rect(projector.rect);
+        for [a, b] in overlay::grid(origin, bounds, self.camera.target, width, z) {
+            if let Some(line) = projector.line(a, b) {
+                painter.line_segment(line, Stroke::new(1.0, style::GRID));
+            }
+        }
+    }
+
+    /// The track on screen, one list per segment (all in one without segments).
+    fn pieces(&self, projector: &overlay::Projector) -> Pieces {
+        let (Some(track), Some(origin)) = (&self.track, self.origin()) else {
+            return Vec::new();
+        };
+        let local = |p: [f64; 3]| std::array::from_fn(|i| p[i] - origin[i]);
+        let project = |t0, t1| {
+            let length = track::seconds(t0, t1).max(f64::MIN_POSITIVE);
+            track
+                .between(t0, t1)
+                .windows(2)
+                .filter_map(|w| {
+                    let share = (track::seconds(t0, w[0].t) / length) as f32;
+                    let line = projector.line(local(w[0].pos), local(w[1].pos))?;
+                    Some((share, line))
+                })
+                .collect()
+        };
+        if track.segments.is_empty() {
+            return vec![project(track.start(), track.end())];
+        }
+        track.segments.iter().map(|s| project(s.t0, s.t1)).collect()
+    }
+
+    fn draw_track(
+        &self,
+        ui: &Ui,
+        projector: &overlay::Projector,
+        pieces: &Pieces,
+        hovered: Option<usize>,
+    ) {
+        let Some(track) = &self.track else {
+            return;
+        };
+        let painter = ui.painter().with_clip_rect(projector.rect);
+        let active = self.selected;
+        let survey = |i: usize| {
+            track
+                .segments
+                .get(i)
+                .is_some_and(|s| s.kind == TrackKind::Survey)
+        };
+        // turns below lines, the hovered and the active one on top
+        let mut order: Vec<usize> = (0..pieces.len()).collect();
+        order.sort_by_key(|&i| (active == Some(i), hovered == Some(i), survey(i)));
+        for i in order {
+            for &(share, line) in &pieces[i] {
+                let stroke = if active == Some(i) {
+                    let color = style::TRACK_START.lerp_to_gamma(style::TRACK_END, share);
+                    Stroke::new(style::TRACK_ACTIVE_WIDTH, color)
+                } else if hovered == Some(i) {
+                    Stroke::new(style::TRACK_ACTIVE_WIDTH, style::TEXT)
+                } else if survey(i) {
+                    Stroke::new(style::TRACK_WIDTH, style::TRACK_LINE)
+                } else {
+                    Stroke::new(1.0, style::TRACK_OTHER)
+                };
+                painter.line_segment(line, stroke);
+            }
+        }
+        // the playhead: a dot with a stick down to the ground
+        let t = track.start().as_ns() + (self.playhead * 1e9) as i64;
+        let (Some(p), Some(origin), Some(ground)) = (
+            track.position(rustation_time::GpsTime::from_ns(t)),
+            self.origin(),
+            self.ground(),
+        ) else {
+            return;
+        };
+        let at: [f64; 3] = std::array::from_fn(|i| p[i] - origin[i]);
+        if let Some(stick) = projector.line(at, [at[0], at[1], ground]) {
+            painter.line_segment(stick, Stroke::new(1.0, style::PLAYHEAD));
+        }
+        if let Some(dot) = projector.point(at) {
+            painter.circle_filled(dot, style::PLAYHEAD_DOT, style::PLAYHEAD);
+        }
+    }
+
+    fn segment_tip(&self, i: usize) -> Option<String> {
+        let s = self.track.as_ref()?.segments.get(i)?;
+        Some(text::track_tip(s))
     }
 
     /// Message in the middle: empty, loading or failed.
@@ -262,6 +570,8 @@ impl Viewer {
                 return;
             }
             Text::ViewerNoPoints.get(lang).to_owned()
+        } else if self.track.is_some() {
+            return;
         } else {
             Text::ViewerEmpty.get(lang).to_owned()
         };
@@ -296,46 +606,145 @@ impl Viewer {
             .rect
     }
 
-    /// Returns the bottom edge of the bar.
-    fn view_bar(&mut self, ui: &Ui, rect: Rect, lang: Lang) -> f32 {
-        let Some(scene) = &self.scene else {
-            return rect.top();
-        };
-        let (has_color, min, max) = (scene.info.has_color, scene.info.min, scene.info.max);
+    /// Returns the area the bar covers.
+    fn view_bar(&mut self, ui: &Ui, rect: Rect, lang: Lang) -> Rect {
+        let has_color = self.scene.as_ref().map(|s| s.info.has_color);
+        let bounds = self.bounds();
         let aspect = f64::from(rect.width() / rect.height());
-        let bar = Self::overlay(ui, rect, "view bar", Align2::LEFT_TOP, |ui| {
+        Self::overlay(ui, rect, "view bar", Align2::CENTER_TOP, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button(Text::ViewTop.get(lang)).clicked() {
+                let button = |ui: &mut Ui, icon, name: Text, active| {
+                    style::view_button(ui, icon, name.get(lang), active).clicked()
+                };
+                let top = button(ui, Icon::TopView, Text::ViewTop, false);
+                if top {
                     self.camera.top();
-                    self.camera.fit(min, max, aspect);
                 }
-                if ui.button(Text::ViewPerspective.get(lang)).clicked() {
+                let tilt = button(ui, Icon::Perspective, Text::ViewPerspective, false);
+                if tilt {
                     self.camera.perspective();
                 }
-                if ui.button(Text::ViewFit.get(lang)).clicked() {
+                let fit = button(ui, Icon::Fit, Text::ViewFit, false);
+                if (top || fit)
+                    && let Some((min, max)) = bounds
+                {
                     self.camera.fit(min, max, aspect);
                 }
-                ui.separator();
-                let current = ColorMode::resolve(self.mode, has_color);
-                for (mode, name) in [
+                self.moved |= top || tilt;
+                // back to the automatic view
+                if fit {
+                    self.moved = false;
+                }
+                if button(ui, Icon::Grid, Text::ViewGrid, self.grid) {
+                    self.grid = !self.grid;
+                }
+                let Some(has_color) = has_color else {
+                    return;
+                };
+                let modes = [
                     (ColorMode::Height, Text::ColorHeight),
                     (ColorMode::Intensity, Text::ColorIntensity),
                     (ColorMode::FlightLine, Text::ColorLine),
                     (ColorMode::ReturnNumber, Text::ColorReturn),
                     (ColorMode::Rgb, Text::ColorRgb),
-                ] {
-                    if (has_color || mode != ColorMode::Rgb)
-                        && ui.radio(current == mode, name.get(lang)).clicked()
-                    {
-                        self.mode = Some(mode);
+                ];
+                let current = ColorMode::resolve(self.mode, has_color);
+                let name = modes.iter().find(|m| m.0 == current).map(|m| m.1);
+                let name = name.map_or("", |n| n.get(lang));
+                combo(ui, "colour", Text::ColorBy.get(lang), name, |ui| {
+                    for (mode, name) in modes {
+                        if (has_color || mode != ColorMode::Rgb)
+                            && ui
+                                .selectable_label(current == mode, name.get(lang))
+                                .clicked()
+                        {
+                            self.mode = Some(mode);
+                        }
                     }
-                }
-                ui.separator();
-                ui.radio_value(&mut self.single_pixel, false, Text::PointTwoPx.get(lang));
-                ui.radio_value(&mut self.single_pixel, true, Text::PointOnePx.get(lang));
+                });
+                let sizes = [
+                    (PointSize::Auto, Text::PointAuto),
+                    (PointSize::One, Text::PointOnePx),
+                    (PointSize::Two, Text::PointTwoPx),
+                ];
+                let name = sizes.iter().find(|s| s.0 == self.point_size).map(|s| s.1);
+                let name = name.map_or("", |n| n.get(lang));
+                combo(
+                    ui,
+                    "point size",
+                    Text::PointSizeName.get(lang),
+                    name,
+                    |ui| {
+                        for (size, name) in sizes {
+                            ui.selectable_value(&mut self.point_size, size, name.get(lang));
+                        }
+                    },
+                );
             });
+        })
+    }
+
+    /// Top right, below the view bar where the two would meet.
+    fn info_card(&mut self, ui: &Ui, rect: Rect, bar: Rect, lang: Lang) {
+        let Some(((_, title), rows)) = self.info.split_first() else {
+            return;
+        };
+        let open = self
+            .info_open
+            .unwrap_or(rect.width() >= style::INFO_MIN_VIEW);
+        let width = if open { style::INFO_WIDTH } else { 0.0 };
+        let mut area = rect;
+        if bar.right() + INSET > rect.right() - INSET - width.max(style::INFO_CLOSED) {
+            area.min.y = bar.bottom();
+        }
+        let mut toggle = false;
+        Self::overlay(ui, area, "info", Align2::RIGHT_TOP, |ui| {
+            if !open {
+                toggle = ui.button(Text::InfoOpen.get(lang)).clicked();
+                return;
+            }
+            let margins = style::CARD_MARGIN.sum().x;
+            ui.set_width(style::INFO_WIDTH.min(area.width() - 2.0 * INSET) - margins);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let close = ui.button(Text::InfoClose.get(lang));
+                    toggle = close.clicked();
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
+                    });
+                });
+            });
+            egui::ScrollArea::vertical()
+                .id_salt("info rows")
+                .max_height((area.height() * style::INFO_HEIGHT_SHARE).max(style::FONT_HOME))
+                .show(ui, |ui| {
+                    for (label, value) in rows {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(label).small().color(style::MUTED));
+                            ui.label(RichText::new(value).small());
+                        });
+                    }
+                });
         });
-        bar.bottom()
+        if toggle {
+            self.info_open = Some(!open);
+        }
+    }
+
+    /// Bottom left: the isolated segment of the track.
+    fn active_card(&self, ui: &Ui, rect: Rect, lang: Lang) {
+        let Some((track, i)) = self.track.as_ref().zip(self.selected) else {
+            return;
+        };
+        let Some(s) = track.segments.get(i) else {
+            return;
+        };
+        Self::overlay(ui, rect, "active line", Align2::LEFT_BOTTOM, |ui| {
+            ui.label(RichText::new(text::track_name(s.kind, s.number)).strong());
+            for line in text::track_facts(lang, s, track::seconds(track.start(), s.t0)) {
+                ui.label(RichText::new(line).small());
+            }
+        });
     }
 
     fn legend(&self, ui: &Ui, rect: Rect, bar_bottom: f32, lang: Lang) {
@@ -350,55 +759,71 @@ impl Viewer {
         if height < style::FONT_SECTION {
             return;
         }
-        let contents = |ui: &mut Ui| {
-            match mode {
-                ColorMode::Height => {
-                    ui.label(Text::ColorHeight.get(lang));
-                    let z = |v: f32| format!("{:.1} m", info.origin[2] + f64::from(v));
-                    gradient(ui, &HEIGHT_RAMP, z(info.height.0), z(info.height.1));
+        let contents = |ui: &mut Ui| match mode {
+            ColorMode::Height => {
+                ui.label(Text::ColorHeight.get(lang));
+                let z = |v: f32| format!("{:.1} m", info.origin[2] + f64::from(v));
+                gradient(ui, &HEIGHT_RAMP, z(info.height.0), z(info.height.1));
+            }
+            ColorMode::Intensity => {
+                ui.label(Text::ColorIntensity.get(lang));
+                let (lo, hi) = info.intensity;
+                let stops = INTENSITY_GREY.map(|v| [v; 3]);
+                gradient(ui, &stops, format!("{lo:.0}"), format!("{hi:.0}"));
+            }
+            ColorMode::FlightLine => {
+                ui.label(Text::ColorLine.get(lang));
+                for (i, line) in info.lines.iter().take(LEGEND_LINES).enumerate() {
+                    swatch(ui, i, &line.to_string());
                 }
-                ColorMode::Intensity => {
-                    ui.label(Text::ColorIntensity.get(lang));
-                    let (lo, hi) = info.intensity;
-                    let stops = INTENSITY_GREY.map(|v| [v; 3]);
-                    gradient(ui, &stops, format!("{lo:.0}"), format!("{hi:.0}"));
-                }
-                ColorMode::FlightLine => {
-                    ui.label(Text::ColorLine.get(lang));
-                    for (i, line) in info.lines.iter().take(LEGEND_LINES).enumerate() {
-                        swatch(ui, i, &line.to_string());
-                    }
-                    if info.lines.len() > LEGEND_LINES {
-                        ui.label("...");
-                    }
-                }
-                ColorMode::ReturnNumber => {
-                    ui.label(Text::ColorReturn.get(lang));
-                    for n in 1..=info.max_return {
-                        swatch(ui, usize::from(n) - 1, &n.to_string());
-                    }
-                }
-                ColorMode::Rgb => {
-                    ui.label(Text::ColorRgb.get(lang));
+                if info.lines.len() > LEGEND_LINES {
+                    ui.label("...");
                 }
             }
-            ui.label(
-                RichText::new(format!(
-                    "{}: {} / {}",
-                    Text::PointsShown.get(lang),
-                    info.shown,
-                    info.total
-                ))
-                .small(),
-            );
+            ColorMode::ReturnNumber => {
+                ui.label(Text::ColorReturn.get(lang));
+                for n in 1..=info.max_return {
+                    swatch(ui, usize::from(n) - 1, &n.to_string());
+                }
+            }
+            ColorMode::Rgb => {
+                ui.label(Text::ColorRgb.get(lang));
+            }
         };
-        Self::overlay(ui, rect, "legend", Align2::LEFT_BOTTOM, |ui| {
+        Self::overlay(ui, rect, "legend", Align2::RIGHT_BOTTOM, |ui| {
             egui::ScrollArea::vertical()
                 .max_height(height)
                 .min_scrolled_height(height)
                 .show(ui, contents);
         });
     }
+}
+
+/// The segment nearest to the pointer, within reach.
+fn pick(pieces: &Pieces, at: Pos2) -> Option<usize> {
+    pieces
+        .iter()
+        .enumerate()
+        .flat_map(|(i, p)| {
+            p.iter()
+                .map(move |&(_, line)| (i, overlay::distance(at, line)))
+        })
+        .filter(|&(_, d)| d <= style::TRACK_PICK)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// A combo box with a name for screen readers.
+fn combo(ui: &mut Ui, id: &str, name: &str, current: &str, add: impl FnOnce(&mut Ui)) {
+    let response = egui::ComboBox::from_id_salt(id)
+        .selected_text(current)
+        .width(style::COMBO_WIDTH)
+        .show_ui(ui, add)
+        .response;
+    let enabled = ui.is_enabled();
+    let label = format!("{name}: {current}");
+    response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, enabled, &label));
+    response.on_hover_text(name);
 }
 
 fn color32([r, g, b]: [u8; 3]) -> Color32 {

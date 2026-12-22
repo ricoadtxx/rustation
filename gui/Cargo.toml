@@ -35,5 +35,9 @@ eframe = { version = "0.38.1", default-features = false, features = ["x11"] }
 winit = { version = "0.30", default-features = false, features = ["wayland-dlopen", "wayland-csd-adwaita"] }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }
 
+[dev-dependencies]
+# Sample flights of `data/`, for one track test.
+rustation-testdata = { path = "../testdata" }
+
 # Not a data-path crate: the workspace no-panic lints are not inherited (ADR-001).
 [lints]

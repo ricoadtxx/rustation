@@ -17,6 +17,8 @@ pub struct Found {
     pub files: Files,
     /// [`leftovers`] of the output folder.
     pub leftovers: Vec<String>,
+    /// Number of files in the result folder, by flight folder.
+    pub results: BTreeMap<PathBuf, usize>,
 }
 
 /// Looks at every path of the project's and the flights' settings, and at the output folder.
@@ -42,6 +44,15 @@ pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
         .chain(defaults)
         .collect();
     let output = project.output.clone();
+    let result_folders: Vec<(PathBuf, PathBuf)> = project
+        .flights
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| {
+            let file = project.result_file(i)?;
+            Some((f.folder.clone(), file.parent()?.to_owned()))
+        })
+        .collect();
     let (send, receive) = channel();
     std::thread::spawn(move || {
         let mut files = Files::new();
@@ -50,10 +61,19 @@ pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
                 .entry((field, path))
                 .or_insert_with_key(|(f, p)| options::check_path(*f, p));
         }
+        let results = result_folders
+            .into_iter()
+            .filter_map(|(flight, dir)| {
+                let entries = std::fs::read_dir(dir).ok()?;
+                let files = entries.flatten().filter(|e| e.path().is_file());
+                Some((flight, files.count()))
+            })
+            .collect();
         // the receiver is gone when a newer look replaced this one
         let _ = send.send(Found {
             files,
             leftovers: leftovers(&output),
+            results,
         });
         wake();
     });

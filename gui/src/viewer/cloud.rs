@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustation_lasio::{Cloud, CloudPoint, LasioError, read_cloud};
+use rustation_time::GpsTime;
 
 /// Viridis at 10 equal steps, low to high. By S. van der Walt and N. Smith for matplotlib,
 /// released as CC0 (<https://bids.github.io/colormap/>).
@@ -87,6 +88,8 @@ pub struct Info {
     pub max_return: u8,
     /// In time order. Empty without GPS time or with more than [`MAX_SEGMENTS`].
     pub segments: Vec<Segment>,
+    /// GPS time of `time_s == 0`, see [`Cloud::time_origin`].
+    pub time_origin: Option<GpsTime>,
 }
 
 /// The segment index has 8 bits.
@@ -254,6 +257,7 @@ pub fn pack(cloud: Cloud) -> (Info, Vec<Vertex>) {
             .unwrap_or(0),
         lines,
         segments,
+        time_origin: cloud.time_origin,
     };
     // Some programs store 8-bit colour in the 16-bit LAS fields.
     let wide = cloud.points.iter().any(|p| p.rgb.iter().any(|&c| c > 255));

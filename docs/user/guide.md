@@ -65,6 +65,17 @@ Every path field has a **Browse...** button. You can also type or paste full pat
 7. Choose **Process all**. A progress window shows the step; **Cancel** stops the run. Flights already done are skipped next time.
 8. Click a finished flight to see its cloud in the 3D view. Its figures are under **Result: <name>**.
 
+### The flight before processing
+
+As soon as a flight is selected, its trajectory is drawn in the 3D view, read from the `.sbg` file. No processing is needed.
+
+- Under the flight in the left panel are its survey lines (J01, J02 ...) and a closed group **Transit** (T01 ...: turns and transit). Click a line there, in the 3D view or on the timeline to show it alone; click it again or press Escape to show all. With a point cloud loaded, only the points of that line stay.
+- The **Line timeline** has a time marker: click or drag on the time axis, or use the arrow keys (1 second, 10 seconds with Shift). A red dot shows the position on the trajectory.
+- The card at the top right shows the figures of the flight. The bar at the top centre has the view buttons, the ground grid, the point colour and the point size. The bar at the bottom of the window shows what the program is doing.
+- The **...** menu of a flight opens its result folder or removes the flight from the list. **Output** and **Paste folder paths** are closed sections below the flights.
+
+The trajectory drawn is the real-time solution of the sensor, so a result made with your own trajectory (PPK) can sit slightly beside it.
+
 Calibration settings are under **Settings** (gear icon) > **Calibration**, shown when a project is open. To type values, choose **Typed values (LiDAR and Camera pages)** there. Typed LiDAR values replace the mounting of all beams; fill all six or none.
 
 The settings apply to the whole project. In a dialog, **Settings for** lets you give one flight its own trajectory, calibration or colouring. After a change, **Process again: <name>** appears; the old result is kept.
@@ -150,7 +161,7 @@ Figures under **Result**:
 
 After every run with a GCP file, check `gcp_used` and, with strip adjustment, `adjust_gcp_used`: both must be above 0 and equal the number of points in the file. A GCP with too few points around it is left out without an error. 0 usually means a wrong UTM zone, swapped X and Y columns, or points outside the flown area; with `adjust_gcp_used: 0` the height was **not** tied to any GCP.
 
-In the 3D view: **Top view**, **Perspective**, **Fit**; colour by height, intensity, flight line, return number or RGB. In the **Line timeline** click a segment to show it alone; **Show all** restores.
+In the 3D view the buttons at the top are **Top view**, **Perspective**, **Fit** and **Ground grid**, followed by the point colour (height, intensity, flight line, return number or RGB) and the point size (automatic, 1 px or 2 px). In the **Line timeline** click a segment to show it alone; **Show all** restores.
 
 ## 11. Common problems
 

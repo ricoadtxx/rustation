@@ -11,6 +11,7 @@ use rustation_gui::project::{AddError, FILE_NAME, Project, dropped_folders, safe
 use rustation_gui::settings::Settings;
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
+use rustation_gui::track::Tracks;
 use rustation_gui::viewer::Viewer;
 use rustation_gui::yaml::FileError;
 use std::collections::BTreeMap;
@@ -100,6 +101,10 @@ struct App {
     cards: BTreeMap<String, Card>,
     reading: Option<Receiver<(String, Card)>>,
     viewer: Option<Viewer>,
+    /// Trajectory of each flight of the open project.
+    tracks: Tracks,
+    /// Number of result files, by flight folder.
+    results: BTreeMap<PathBuf, usize>,
     /// The flight whose result the viewer shows, and the file it was given.
     selected: Option<usize>,
     shown: Option<PathBuf>,
@@ -216,7 +221,10 @@ impl App {
         self.confirm_remove = None;
         self.selected = None;
         self.shown = None;
+        self.tracks.clear();
+        self.results.clear();
         if let Some(viewer) = &mut self.viewer {
+            viewer.set_flight(None, None);
             viewer.clear();
         }
     }
@@ -406,6 +414,7 @@ impl eframe::App for App {
             self.looking = None;
             self.files = found.files;
             self.leftovers = found.leftovers;
+            self.results = found.results;
             if !self.stale
                 && let Some(again) = self.pending.take()
             {
@@ -422,6 +431,12 @@ impl eframe::App for App {
                 project,
                 Arc::new(move || ctx.request_repaint()),
             ));
+        }
+        if let Some(project) = &self.project {
+            let ctx = ctx.clone();
+            let wake: Wake = Arc::new(move || ctx.request_repaint());
+            let folders = project.flights.iter().map(|f| f.folder.as_path());
+            self.tracks.sync(folders, &wake);
         }
         let closing = ctx.input(|i| i.viewport().close_requested());
         if closing && self.batch.is_none() && self.project.is_some() && !self.discarded {
@@ -452,6 +467,10 @@ impl eframe::App for App {
             ui.disable();
         }
         let frame = |fill, margin| egui::Frame::new().fill(fill).inner_margin(margin);
+        egui::Panel::bottom("status")
+            .resizable(false)
+            .frame(frame(style::SIDEBAR, style::STATUS_MARGIN))
+            .show(ui, |ui| self.status_bar(ui));
         egui::Panel::left("rail")
             .exact_size(style::RAIL_WIDTH)
             .resizable(false)
@@ -471,6 +490,8 @@ impl eframe::App for App {
                 .show(ui, |ui| self.project_panel(ui));
         }
         // the panel above may have closed or changed what is shown
+        self.sync_selection();
+        self.show_track();
         self.show_result(&ctx);
         if self.project.is_some() {
             if let Some(viewer) = &mut self.viewer

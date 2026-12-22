@@ -8,8 +8,8 @@ struct U {
     lo: f32,
     span: f32,
     grey: vec2<f32>,
-    // Segment to draw, or all bits set.
-    only: u32,
+    // Segments to draw, one bit per segment index.
+    shown: array<vec4<u32>, 2>,
     ramp: array<vec4<f32>, 10>,
     classes: array<vec4<f32>, 8>,
 }
@@ -38,9 +38,10 @@ fn color(z: f32, attr: u32, rgba: vec4<f32>) -> vec3<f32> {
     }
 }
 
-// Points of another segment go behind the far plane, so they are clipped.
+// Points of a hidden segment go behind the far plane, so they are clipped.
 fn place(p: vec3<f32>, attr: u32) -> vec4<f32> {
-    if u.only != 0xffffffffu && ((attr >> 16u) & 0xffu) != u.only {
+    let segment = (attr >> 16u) & 0xffu;
+    if (u.shown[segment >> 7u][(segment >> 5u) & 3u] & (1u << (segment & 31u))) == 0u {
         return vec4(0.0, 0.0, 2.0, 1.0);
     }
     return u.mvp * vec4(p, 1.0);

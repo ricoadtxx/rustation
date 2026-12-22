@@ -2922,6 +2922,7 @@ dependencies = [
  "rustation-geo",
  "rustation-lasio",
  "rustation-parse",
+ "rustation-testdata",
  "rustation-time",
  "wgpu",
  "winit",

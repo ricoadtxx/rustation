@@ -245,6 +245,8 @@ pub struct Project {
     pub output: PathBuf,
     pub options: Values,
     pub flights: Vec<Flight>,
+    /// Name of the flight last looked at; only for the view.
+    pub selected: Option<String>,
 }
 
 fn valid_name(name: &str) -> bool {
@@ -346,6 +348,7 @@ impl Project {
             output: dir.join("output"),
             options: Values::new(),
             flights: Vec::new(),
+            selected: None,
         };
         project.save()?;
         Ok(project)
@@ -437,6 +440,7 @@ impl Project {
                 .map_err(|()| bad("options"))?
                 .unwrap_or_default(),
             flights,
+            selected: text(&h, "selected"),
         })
     }
 
@@ -493,6 +497,9 @@ impl Project {
         yaml::put(&mut h, "output", path(&self.output));
         yaml::put(&mut h, "options", values_yaml(&self.options));
         yaml::put(&mut h, "flights", Yaml::Array(flights.collect()));
+        if let Some(name) = &self.selected {
+            yaml::put(&mut h, "selected", yaml::string(name));
+        }
         h
     }
 

@@ -2,9 +2,11 @@
 
 use crate::flights::Stamp;
 use crate::options::{Field, Problem};
+use crate::track::{Track, TrackSegment, seconds};
 use crate::viewer::SegmentKind;
 use crate::yaml::{FileError, Reason};
 use rustation_geo::GcpError;
+use rustation_time::GpsTime;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -360,6 +362,19 @@ texts! {
     ViewTop => ("Tampak atas", "Top view"),
     ViewPerspective => ("Perspektif", "Perspective"),
     ViewFit => ("Paskan", "Fit"),
+    ViewGrid => ("Grid tanah", "Ground grid"),
+    ColorBy => ("Warna titik", "Point colour"),
+    PointSizeName => ("Ukuran titik", "Point size"),
+    PointAuto => ("Otomatis", "Automatic"),
+    InfoOpen => ("Info", "Info"),
+    InfoClose => ("Ciutkan", "Collapse"),
+    LoadingTrack => ("Memuat trajektori...", "Loading the trajectory..."),
+    TrackError => ("Trajektori tidak bisa dibaca", "Cannot read the trajectory"),
+    OpenResultFolder => ("Buka folder hasil", "Open result folder"),
+    FolderError => ("Folder tidak bisa dibuka", "Cannot open the folder"),
+    OutputSection => ("Keluaran", "Output"),
+    PasteSection => ("Tempel jalur folder", "Paste folder paths"),
+    Ready => ("Siap", "Ready"),
     ColorHeight => ("Tinggi", "Height"),
     ColorIntensity => ("Intensitas", "Intensity"),
     ColorLine => ("Jalur terbang", "Flight line"),
@@ -412,6 +427,204 @@ pub fn segment_name(lang: Lang, kind: SegmentKind, line: Option<u16>) -> String 
         Some(line) => format!("{name} {line}"),
         None => name.to_owned(),
     }
+}
+
+/// "J05" for a survey line, "T02" for a turn or transit.
+pub fn track_name(kind: rustation_geo::SegmentKind, number: u16) -> String {
+    let letter = if kind == rustation_geo::SegmentKind::Survey {
+        'J'
+    } else {
+        'T'
+    };
+    format!("{letter}{number:02}")
+}
+
+pub fn duration_s(seconds: f64) -> String {
+    format!("{seconds:.1} s")
+}
+
+pub fn length_m(metres: f64) -> String {
+    if metres < 1000.0 {
+        format!("{metres:.0} m")
+    } else {
+        format!("{:.2} km", metres / 1000.0)
+    }
+}
+
+/// Hours, minutes and seconds.
+pub fn hms(seconds: f64) -> String {
+    let s = seconds.max(0.0) as u64;
+    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+/// "J05 · 92.0 s · 1.24 km".
+pub fn track_tip(s: &TrackSegment) -> String {
+    format!(
+        "{} \u{b7} {} \u{b7} {}",
+        track_name(s.kind, s.number),
+        duration_s(seconds(s.t0, s.t1)),
+        length_m(s.length_m)
+    )
+}
+
+/// Tooltip and screen reader name of a segment on the timeline; `start` since the flight began.
+pub fn track_detail(lang: Lang, s: &TrackSegment, start: f64) -> String {
+    let kind = match s.kind {
+        rustation_geo::SegmentKind::Survey => SegmentKind::Survey,
+        rustation_geo::SegmentKind::Turn => SegmentKind::Turn,
+        rustation_geo::SegmentKind::Transit => SegmentKind::Transit,
+    };
+    format!(
+        "{} {}, {} {}",
+        segment_name(lang, kind, None),
+        track_tip(s),
+        lang.pick("mulai", "start"),
+        hms(start)
+    )
+}
+
+/// Lines of the card of the active segment.
+pub fn track_facts(lang: Lang, s: &TrackSegment, start: f64) -> [String; 3] {
+    [
+        format!(
+            "{}: {}",
+            lang.pick("Durasi", "Duration"),
+            duration_s(seconds(s.t0, s.t1))
+        ),
+        format!(
+            "{}: {}",
+            lang.pick("Panjang", "Length"),
+            length_m(s.length_m)
+        ),
+        format!("{}: {}", lang.pick("Mulai", "Start"), hms(start)),
+    ]
+}
+
+pub fn playhead(lang: Lang, since_start: f64) -> String {
+    format!(
+        "{}: {}",
+        lang.pick("Penanda waktu, sejak awal", "Time marker, since start"),
+        hms(since_start)
+    )
+}
+
+/// Time of day of the GPS clock, which is ahead of UTC by the leap seconds.
+pub fn gps_time_of_day(lang: Lang, t: GpsTime) -> String {
+    let (_, second_of_week) = t.week_sow();
+    format!(
+        "{} {}",
+        lang.pick("Waktu GPS", "GPS time"),
+        hms(second_of_week % 86_400.0)
+    )
+}
+
+pub fn transit_group(lang: Lang, n: usize) -> String {
+    format!("{} ({n})", lang.pick("Transit", "Transit"))
+}
+
+/// Error of the track of a flight.
+pub fn track_error(lang: Lang, e: &crate::track::TrackError) -> String {
+    use crate::track::TrackError;
+    let why = match e {
+        TrackError::Missing => file_missing(lang, "sbg"),
+        TrackError::Multiple => file_multiple(lang, "sbg"),
+        TrackError::Read(detail) => detail.clone(),
+    };
+    format!("{}: {why}", Text::TrackError.get(lang))
+}
+
+pub fn loading_cloud(lang: Lang, fraction: f32) -> String {
+    format!("{} {:.0}%", Text::ViewerLoading.get(lang), fraction * 100.0)
+}
+
+pub fn processing_of(lang: Lang, i: usize, n: usize, percent: Option<f32>) -> String {
+    let base = format!("{}: {}", Text::Processing.get(lang), flight_of(lang, i, n));
+    match percent {
+        Some(p) => format!("{base}, {p:.0}%"),
+        None => base,
+    }
+}
+
+/// Right end of the status bar.
+pub fn status_points(lang: Lang, epsg: Option<u32>, points: Option<(usize, u64)>) -> String {
+    let mut parts = Vec::new();
+    if let Some(epsg) = epsg {
+        parts.push(format!("EPSG:{epsg}"));
+    }
+    if let Some((shown, total)) = points {
+        parts.push(format!(
+            "{}: {shown} / {total}",
+            Text::PointsShown.get(lang)
+        ));
+    }
+    parts.join("   ")
+}
+
+/// Rows of the info card, the title first. From the track and the report of the flight only:
+/// never coordinates, calibration values or serial numbers.
+pub fn info_rows(
+    lang: Lang,
+    name: &str,
+    track: Option<&Track>,
+    report: &[String],
+    shown: Option<usize>,
+    results: Option<usize>,
+) -> Vec<(String, String)> {
+    let value = |key: &str| {
+        report
+            .iter()
+            .rev()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(": "))
+    };
+    let mut rows = vec![(String::new(), name.to_owned())];
+    let mut row = |id: &str, en: &str, value: String| {
+        rows.push((format!("{}:", lang.pick(id, en)), value));
+    };
+    if let Some(t) = track {
+        row("Durasi", "Duration", hms(t.duration_s()));
+        row("Panjang", "Length", length_m(t.length_m()));
+        let (min, max) = t.bounds();
+        let range = format!("0 .. {:.0} m", max[2] - min[2]);
+        row("Rentang tinggi", "Height range", range);
+        let of = |survey| {
+            t.segments
+                .iter()
+                .filter(|s| (s.kind == rustation_geo::SegmentKind::Survey) == survey)
+                .count()
+        };
+        let counts = format!("{} / {}", of(true), of(false));
+        row(
+            "Jalur / belokan dan transit",
+            "Lines / turns and transits",
+            counts,
+        );
+    }
+    if let Some(n) = value("points_written") {
+        row("Titik diproses", "Points processed", n.to_owned());
+    }
+    if let Some(n) = shown {
+        row("Titik tampil", "Points shown", n.to_string());
+    }
+    if let Some(v) = value("trajectory") {
+        row("Sumber trajektori", "Trajectory source", v.to_owned());
+    }
+    if let Some(v) = value("calibration") {
+        row("Sumber kalibrasi", "Calibration source", v.to_owned());
+    }
+    if let (Some(before), Some(after)) = (value("strip_before_rmse_dz_m"), value("strip_rmse_dz_m"))
+    {
+        let rmse = format!("{before} \u{2192} {after} m");
+        row("RMSE strip", "Strip RMSE", rmse);
+    }
+    match (track, value("crs")) {
+        (Some(t), _) => row("CRS", "CRS", format!("EPSG:{}", t.epsg)),
+        (None, Some(crs)) => row("CRS", "CRS", crs.to_owned()),
+        (None, None) => {}
+    }
+    if let Some(n) = results {
+        row("Berkas hasil", "Result files", n.to_string());
+    }
+    rows
 }
 
 /// Minutes and seconds.
@@ -1037,6 +1250,40 @@ mod tests {
         assert_eq!(elide_middle("abcdefgh", 5), "ab\u{2026}fgh");
         assert_eq!(elide_middle("éééé", 2), "é\u{2026}é");
         assert_eq!(elide_middle("abc", 0), "\u{2026}");
+    }
+
+    #[test]
+    fn track_texts_and_info_rows() {
+        assert_eq!(hms(3725.9), "01:02:05");
+        assert_eq!(length_m(1240.0), "1.24 km");
+        assert_eq!(length_m(850.4), "850 m");
+        assert_eq!(track_name(rustation_geo::SegmentKind::Turn, 3), "T03");
+        let report: Vec<String> = [
+            "trajectory: sbg",
+            "points_written: 10",
+            "strip_before_rmse_dz_m: 0.080",
+            "strip line 1: pairs 3 rmse_m 0.020",
+            "strip_rmse_dz_m: 0.030",
+            "crs: EPSG:32634",
+        ]
+        .map(str::to_owned)
+        .into();
+        for lang in [Lang::Id, Lang::En] {
+            let rows = info_rows(lang, "f", None, &report, Some(5), Some(2));
+            assert_eq!(rows[0].1, "f");
+            let values: Vec<&str> = rows[1..].iter().map(|r| r.1.as_str()).collect();
+            assert_eq!(
+                values,
+                [
+                    "10",
+                    "5",
+                    "sbg",
+                    "0.080 \u{2192} 0.030 m",
+                    "EPSG:32634",
+                    "2"
+                ]
+            );
+        }
     }
 
     #[test]

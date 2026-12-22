@@ -5,6 +5,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ## Unreleased
 
 ### Changed
+- Desktop application: opening a flight draws its trajectory in 3D at once, before any processing, with survey lines and turns/transit in a project tree and on the timeline, a time marker, a ground grid, an info card, a status bar, icon buttons for the view and an automatic point size. A click on a line shows it alone. The project remembers the last selected flight.
 - A GCP file saved with a UTF-8 byte order mark is accepted.
 - `rustation ppk` and `sbet` stop before RTKLIB runs when `--base-llh` is more than 100 km from the flight, and name the sign or latitude/longitude swap that would fix it.
 - Desktop application: every processing run writes into its own result folder `<output>/<name>/` (`<name>_2`, ...) instead of a single `.laz` file.

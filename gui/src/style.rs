@@ -70,6 +70,31 @@ pub const TIMELINE_TURN_HEIGHT: f32 = 0.6;
 pub const TIMELINE_TRANSIT_HEIGHT: f32 = 0.35;
 /// Room per time label of the axis.
 pub const TIMELINE_TICK_SPACE: f32 = 64.0;
+/// Trajectory lines of the 3D view: survey lines, turns and transits, the active one from its
+/// start to its end, and the playhead.
+pub const TRACK_LINE: Color32 = rgb(0x9a, 0xa3, 0xb2);
+pub const TRACK_OTHER: Color32 = rgb(0x5f, 0x68, 0x78);
+pub const TRACK_START: Color32 = ACCENT;
+pub const TRACK_END: Color32 = ACCENT_TEXT;
+pub const PLAYHEAD: Color32 = rgb(0xff, 0x5c, 0x5c);
+pub const GRID: Color32 = rgb(0x39, 0x40, 0x4e);
+pub const TRACK_WIDTH: f32 = 1.5;
+pub const TRACK_ACTIVE_WIDTH: f32 = 3.0;
+/// How near the pointer must be to a line to pick it.
+pub const TRACK_PICK: f32 = 8.0;
+pub const PLAYHEAD_DOT: f32 = 4.5;
+/// Half the width of the playhead's handle on the timeline axis.
+pub const PLAYHEAD_HANDLE: f32 = 5.0;
+pub const VIEW_BUTTON: f32 = 28.0;
+pub const VIEW_ICON: f32 = 18.0;
+pub const COMBO_WIDTH: f32 = 88.0;
+pub const INFO_WIDTH: f32 = 300.0;
+/// Room the closed info card takes.
+pub const INFO_CLOSED: f32 = 70.0;
+/// A narrower view starts with the info card closed.
+pub const INFO_MIN_VIEW: f32 = 600.0;
+pub const INFO_HEIGHT_SHARE: f32 = 0.5;
+pub const STATUS_MARGIN: Margin = Margin::symmetric(8, 2);
 pub const TURN: Color32 = rgb(0xd5, 0xda, 0xe3);
 pub const TRANSIT: Color32 = rgb(0x7c, 0x85, 0x99);
 pub const HOME_MARGIN: Margin = Margin::symmetric(40, 32);
@@ -271,6 +296,10 @@ pub enum Icon {
     Palette,
     Gear,
     Folder,
+    TopView,
+    Perspective,
+    Fit,
+    Grid,
 }
 
 /// Draws `icon` to fill the square `area`.
@@ -280,7 +309,23 @@ pub fn paint_icon(ui: &Ui, icon: Icon, area: egui::Rect, color: Color32) {
 
 /// An icon button of the rail. `name` is both the tooltip and the screen reader name.
 pub fn rail_button(ui: &mut Ui, icon: Icon, name: &str, active: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(RAIL_BUTTON), Sense::click());
+    icon_button(ui, icon, name, active, RAIL_BUTTON, RAIL_ICON)
+}
+
+/// The smaller icon button of the view bar.
+pub fn view_button(ui: &mut Ui, icon: Icon, name: &str, active: bool) -> Response {
+    icon_button(ui, icon, name, active, VIEW_BUTTON, VIEW_ICON)
+}
+
+fn icon_button(
+    ui: &mut Ui,
+    icon: Icon,
+    name: &str,
+    active: bool,
+    side: f32,
+    drawing: f32,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, ui.is_enabled(), active, name));
     let fill = if active {
         SELECTED
@@ -296,7 +341,7 @@ pub fn rail_button(ui: &mut Ui, icon: Icon, name: &str, active: bool) -> Respons
     };
     ui.painter()
         .rect(rect, RADIUS_BUTTON, fill, focus, StrokeKind::Inside);
-    let area = egui::Rect::from_center_size(rect.center(), Vec2::splat(RAIL_ICON));
+    let area = egui::Rect::from_center_size(rect.center(), Vec2::splat(drawing));
     let color = if active { ACCENT_TEXT } else { TEXT };
     ui.painter().extend(icon_shapes(icon, area, color));
     response.on_hover_text(name).on_disabled_hover_text(name)
@@ -321,6 +366,40 @@ fn icon_shapes(icon: Icon, area: egui::Rect, color: Color32) -> Vec<Shape> {
             (2.0, 19.0),
             (2.0, 7.0),
         ])],
+        // a square seen from above, with its centre
+        Icon::TopView => vec![
+            line(&[
+                (4.0, 4.0),
+                (18.0, 4.0),
+                (18.0, 18.0),
+                (4.0, 18.0),
+                (4.0, 4.0),
+            ]),
+            dot(11.0, 11.0, 2.0),
+        ],
+        Icon::Perspective => vec![
+            line(&[
+                (3.0, 8.0),
+                (13.0, 8.0),
+                (13.0, 19.0),
+                (3.0, 19.0),
+                (3.0, 8.0),
+            ]),
+            line(&[(3.0, 8.0), (9.0, 3.0), (19.0, 3.0), (13.0, 8.0)]),
+            line(&[(19.0, 3.0), (19.0, 14.0), (13.0, 19.0)]),
+        ],
+        Icon::Fit => vec![
+            line(&[(3.0, 8.0), (3.0, 3.0), (8.0, 3.0)]),
+            line(&[(14.0, 3.0), (19.0, 3.0), (19.0, 8.0)]),
+            line(&[(19.0, 14.0), (19.0, 19.0), (14.0, 19.0)]),
+            line(&[(8.0, 19.0), (3.0, 19.0), (3.0, 14.0)]),
+        ],
+        Icon::Grid => vec![
+            line(&[(3.0, 8.0), (19.0, 8.0)]),
+            line(&[(3.0, 14.0), (19.0, 14.0)]),
+            line(&[(8.0, 3.0), (8.0, 19.0)]),
+            line(&[(14.0, 3.0), (14.0, 19.0)]),
+        ],
         Icon::Home => vec![
             line(&[(2.0, 11.0), (11.0, 3.0), (20.0, 11.0)]),
             line(&[(5.0, 9.0), (5.0, 19.0), (17.0, 19.0), (17.0, 9.0)]),
