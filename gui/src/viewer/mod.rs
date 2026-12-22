@@ -841,9 +841,12 @@ impl Viewer {
                     });
                 });
             });
+            let height = (area.height() * style::INFO_HEIGHT_SHARE).max(style::FONT_HOME);
             egui::ScrollArea::vertical()
                 .id_salt("info rows")
-                .max_height((area.height() * style::INFO_HEIGHT_SHARE).max(style::FONT_HOME))
+                .max_height(height)
+                // else the card keeps the height it had with fewer rows
+                .min_scrolled_height(height)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = style::INFO_ROW_GAP;
                     ui.spacing_mut().interact_size.y = 0.0;
@@ -927,6 +930,7 @@ impl Viewer {
         Self::overlay(ui, rect, "legend", Align2::RIGHT_BOTTOM, |ui| {
             egui::ScrollArea::vertical()
                 .max_height(height)
+                .min_scrolled_height(height)
                 .min_scrolled_height(height)
                 .show(ui, contents);
         });

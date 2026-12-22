@@ -1,5 +1,7 @@
 # Rencana: GUI setara prototipe ys2las (v0.1 langkah 8)
 
+Status (2026-12-22): langkah 8a sampai 8h selesai ditulis dan diuji di jendela asli dengan data nyata. Tersisa pemeriksaan oleh manusia (lihat `docs/sessions/2026-12-22-gui-alur-penuh.md`).
+
 Keputusan pemilik 2026-12-22: tampilan dan fitur aplikasi desktop dibuat mirip prototipe `ys2las`. Prototipe adalah kode milik pemilik; perilakunya diikuti, kodenya tidak disalin. Warna tetap tema gelap (`docs/design/gui.md`).
 
 ## Selisih dan langkah
