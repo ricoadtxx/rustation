@@ -228,22 +228,24 @@ pub fn canonical(v: &Values) -> Values {
         .collect()
 }
 
+/// The fields that hold a path.
+pub const PATHS: [Field; 7] = [
+    Field::BaseObs,
+    Field::CalibFolder,
+    Field::OverrideFile,
+    Field::Gcp,
+    Field::PhotoFolder,
+    Field::CameraFolder,
+    Field::OrthoFile,
+];
+
 /// The paths among the fields that have an effect.
 pub fn paths(v: &Values) -> impl Iterator<Item = (Field, &str)> {
-    use Field::*;
-    [
-        BaseObs,
-        CalibFolder,
-        OverrideFile,
-        Gcp,
-        PhotoFolder,
-        CameraFolder,
-        OrthoFile,
-    ]
-    .into_iter()
-    .filter(|&f| relevant(v, f))
-    .map(|f| (f, get(v, f)))
-    .filter(|(_, s)| !s.is_empty())
+    PATHS
+        .into_iter()
+        .filter(|&f| relevant(v, f))
+        .map(|f| (f, get(v, f)))
+        .filter(|(_, s)| !s.is_empty())
 }
 
 /// The folders of the flight that stand in for the photo and camera calibration fields left

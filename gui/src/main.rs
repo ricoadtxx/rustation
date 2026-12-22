@@ -7,7 +7,7 @@ use eframe::egui;
 use rustation_gui::job::{self, Batch, Spawner, Wake};
 use rustation_gui::options::{self, Field, Problem};
 use rustation_gui::probe::{self, Card, Files, Found};
-use rustation_gui::project::{AddError, FILE_NAME, Project};
+use rustation_gui::project::{AddError, FILE_NAME, Project, dropped_folders, safe_name};
 use rustation_gui::settings::Settings;
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 use view::dialog::Dialog;
-use view::home::HomeForm;
+use view::pick::Pick;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -50,8 +50,7 @@ fn main() -> eframe::Result {
 #[derive(Default)]
 struct Fields {
     name: String,
-    folder: String,
-    open: String,
+    location: String,
     output: String,
     import: String,
 }
@@ -90,7 +89,10 @@ struct App {
     pending: Option<Option<usize>>,
     /// What the search field of the home screen holds.
     search: String,
-    home_form: Option<HomeForm>,
+    /// Whether the "new project" form of the home screen is open.
+    new_form: bool,
+    /// The file or folder dialog to open next.
+    pick: Option<Pick>,
     /// What was read of each recent project; absent while it is being read.
     cards: BTreeMap<String, Card>,
     reading: Option<Receiver<(String, Card)>>,
@@ -99,7 +101,6 @@ struct App {
     selected: Option<usize>,
     shown: Option<PathBuf>,
     dialog: Option<Dialog>,
-    focus_import: bool,
     /// Gets the focus when the dialog or progress card is gone.
     return_focus: Option<egui::Id>,
     give_focus: Option<egui::Id>,
@@ -162,7 +163,7 @@ impl App {
     fn close_project(&mut self, ctx: &egui::Context) {
         self.forget();
         self.project = None;
-        self.home_form = None;
+        self.new_form = false;
         self.read_recent(ctx);
     }
 
@@ -210,7 +211,6 @@ impl App {
         self.looking = None;
         self.pending = None;
         self.confirm_remove = None;
-        self.focus_import = false;
         self.selected = None;
         self.shown = None;
         if let Some(viewer) = &mut self.viewer {
@@ -262,7 +262,7 @@ impl App {
     }
 
     fn dropped(&mut self, ctx: &egui::Context) {
-        let paths: Vec<PathBuf> = ctx.input(|i| {
+        let mut paths: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
                 .iter()
@@ -272,14 +272,24 @@ impl App {
         if paths.is_empty() || self.batch.is_some() {
             return;
         }
+        paths = dropped_folders(paths);
         if self.project.is_some() {
             self.import(paths);
         } else if let Some(dir) = paths.first() {
             if dir.join(FILE_NAME).is_file() {
                 self.show_project(Project::open(dir));
             } else {
-                self.fields.folder = dir.to_string_lossy().into_owned();
-                self.home_form = Some(HomeForm::New);
+                // the new project form, filled so that it gives this folder; a drive or a name
+                // the form would change leaves the fields as they are
+                let name = dir.file_name().and_then(|n| n.to_str());
+                let parent = dir.parent().and_then(Path::to_str);
+                if let (Some(name), Some(parent)) = (name, parent)
+                    && safe_name(name) == name
+                {
+                    self.fields.name = name.to_owned();
+                    self.fields.location = parent.to_owned();
+                }
+                self.new_form = true;
             }
         }
     }
@@ -357,7 +367,11 @@ impl eframe::App for App {
     }
 
     // Also runs while the window is minimized, so the queue keeps moving.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if let Some(pick) = self.pick.take() {
+            self.run_pick(frame, pick);
+            ctx.request_repaint();
+        }
         if let (Some(batch), Some(project)) = (&mut self.batch, &mut self.project) {
             let running = batch.flight();
             if let Err(e) = batch.tick(project) {

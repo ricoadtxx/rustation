@@ -1,19 +1,15 @@
-//! The home screen: search, open, new, and the recent projects.
+//! The home screen: the header with search, open and new, and the cards of the recent projects.
 
 use crate::view::field;
+use crate::view::pick::{Pick, path_field};
 use crate::{App, typed};
-use eframe::egui::{self, RichText};
-use rustation_gui::project::Project;
-use rustation_gui::style;
-use rustation_gui::text::{self, Text};
+use eframe::egui::text::{LayoutJob, TextWrapping};
+use eframe::egui::{self, Color32, FontId, RichText, Role, Sense, Stroke, StrokeKind, WidgetInfo};
+use rustation_gui::probe::Card;
+use rustation_gui::project::{self, Project};
+use rustation_gui::style::{self, Icon};
+use rustation_gui::text::{self, Lang, Text};
 use std::path::{Path, PathBuf};
-
-/// Which of the two forms of the home screen is open.
-#[derive(Clone, Copy, PartialEq)]
-pub enum HomeForm {
-    Open,
-    New,
-}
 
 /// The last part of a path, which tells the cards apart without repeating the whole of it.
 fn folder_name(dir: &str) -> &str {
@@ -23,85 +19,298 @@ fn folder_name(dir: &str) -> &str {
         .unwrap_or(dir)
 }
 
+/// What was asked of a card.
+enum Action {
+    Open,
+    Remove,
+}
+
+fn menu(ui: &mut egui::Ui, lang: Lang, action: &mut Option<Action>) {
+    if ui.button(Text::Open.get(lang)).clicked() {
+        *action = Some(Action::Open);
+    }
+    if ui.button(text::remove_recent(lang)).clicked() {
+        *action = Some(Action::Remove);
+    }
+}
+
+/// Draws `text` at `pos` within `width`, cut with an ellipsis after `rows` lines.
+fn line(
+    ui: &egui::Ui,
+    pos: egui::Pos2,
+    width: f32,
+    rows: usize,
+    text: &str,
+    size: f32,
+    color: Color32,
+) {
+    let mut job = LayoutJob::simple(text.to_owned(), FontId::proportional(size), color, width);
+    job.wrap = TextWrapping {
+        max_width: width,
+        max_rows: rows,
+        break_anywhere: rows == 1,
+        ..Default::default()
+    };
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(pos, galley, color);
+}
+
+/// The path, with its middle left out as far as needed to fit `width`.
+fn fitted(ui: &egui::Ui, path: &str, width: f32) -> String {
+    let fits = |s: &str| {
+        let font = FontId::proportional(style::FONT_SMALL);
+        let galley = ui
+            .painter()
+            .layout_no_wrap(s.to_owned(), font, style::MUTED);
+        galley.size().x <= width
+    };
+    if fits(path) {
+        return path.to_owned();
+    }
+    // the most characters that fit
+    let (mut low, mut high) = (0, path.chars().count());
+    while low + 1 < high {
+        let mid = usize::midpoint(low, high);
+        if fits(&text::elide_middle(path, mid)) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    text::elide_middle(path, low)
+}
+
+/// One project: the whole card opens it, the menu (right click or "...") also removes it.
+fn card(ui: &mut egui::Ui, lang: Lang, dir: &str, read: Option<&Card>) -> Option<Action> {
+    let size = egui::vec2(style::HOME_CARD_WIDTH, style::HOME_CARD_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let (name, detail, changed) = match read {
+        Some(Ok(s)) => (
+            s.name.clone(),
+            text::flight_count(lang, s.flights),
+            s.changed.map(|at| text::changed(lang, at)),
+        ),
+        Some(Err(e)) => (
+            folder_name(dir).to_owned(),
+            Text::ProjectUnreadable.get(lang).to_owned(),
+            Some(text::file_error(lang, e)),
+        ),
+        None => (
+            folder_name(dir).to_owned(),
+            Text::ReadingProject.get(lang).to_owned(),
+            None,
+        ),
+    };
+    let failed = matches!(read, Some(Err(_)));
+    let spoken = [
+        Some(text::open_named(lang, &name)),
+        Some(detail.clone()),
+        changed.clone(),
+        Some(dir.to_owned()),
+    ];
+    let spoken = spoken.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &spoken));
+
+    let stroke = if response.has_focus() {
+        style::focus_stroke()
+    } else if response.hovered() {
+        Stroke::new(1.0, style::ACCENT_TEXT)
+    } else {
+        Stroke::NONE
+    };
+    let fill = if response.hovered() {
+        style::SELECTED
+    } else {
+        style::RAISED
+    };
+    ui.painter()
+        .rect(rect, style::RADIUS_CARD, fill, stroke, StrokeKind::Inside);
+    let inner = rect - style::CARD_MARGIN;
+    let tile = egui::Rect::from_min_size(inner.min, egui::Vec2::splat(style::CARD_TILE));
+    ui.painter()
+        .rect_filled(tile, style::RADIUS_BUTTON, style::SIDEBAR);
+    let icon = egui::Rect::from_center_size(tile.center(), egui::Vec2::splat(style::RAIL_ICON));
+    style::paint_icon(ui, Icon::Folder, icon, style::ACCENT_TEXT);
+    let left = tile.right() + style::CARD_GAP;
+    let width = inner.right() - left;
+    line(
+        ui,
+        egui::pos2(left, inner.top()),
+        width - style::CARD_MENU.x,
+        1,
+        &name,
+        style::FONT_CARD_TITLE,
+        style::TEXT,
+    );
+    let second = egui::pos2(left, inner.top() + style::CARD_TILE / 2.0 + 2.0);
+    let color = if failed { style::ERROR } else { style::MUTED };
+    line(ui, second, width, 1, &detail, style::FONT_SMALL, color);
+    let rule = tile.bottom() + style::CARD_GAP;
+    ui.painter()
+        .hline(inner.x_range(), rule, Stroke::new(1.0, style::BORDER));
+    let below = egui::pos2(inner.left(), rule + style::CARD_GAP);
+    if let Some(changed) = &changed {
+        let rows = if failed { style::CARD_REASON_ROWS } else { 1 };
+        line(
+            ui,
+            below,
+            inner.width(),
+            rows,
+            changed,
+            style::FONT_SMALL,
+            color,
+        );
+    }
+    // an unreadable project needs the room for its reason, which names the folder
+    if !failed {
+        let bottom = egui::pos2(inner.left(), inner.bottom() - style::FONT_SMALL - 2.0);
+        let path = fitted(ui, dir, inner.width());
+        line(
+            ui,
+            bottom,
+            inner.width(),
+            1,
+            &path,
+            style::FONT_SMALL,
+            style::MUTED,
+        );
+    }
+
+    let mut action = response.clicked().then_some(Action::Open);
+    let response = response.on_hover_text(if failed {
+        changed.as_deref().unwrap_or(dir)
+    } else {
+        dir
+    });
+    response.context_menu(|ui| menu(ui, lang, &mut action));
+    let corner = egui::Rect::from_min_size(
+        egui::pos2(inner.right() - style::CARD_MENU.x, inner.top()),
+        style::CARD_MENU,
+    );
+    let more = ui.put(
+        corner,
+        egui::Button::new("...")
+            .small()
+            .wrap_mode(egui::TextWrapMode::Extend),
+    );
+    more.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, text::menu_of(lang, &name)));
+    egui::Popup::menu(&more).show(|ui| menu(ui, lang, &mut action));
+    action
+}
+
 impl App {
     pub(crate) fn home(&mut self, ui: &mut egui::Ui) {
-        let lang = self.settings.lang;
         ui.spacing_mut().item_spacing.y = style::HOME_GAP;
-        ui.label(RichText::new(Text::AppName.get(lang)).size(style::FONT_HOME));
-        ui.scope(|ui| {
-            ui.set_max_width(style::HOME_FIELD_WIDTH);
-            field(ui, Text::SearchProjects.get(lang), &mut self.search);
-        });
-        ui.horizontal(|ui| {
-            let open = self.home_form == Some(HomeForm::Open);
-            if ui
-                .add(
-                    egui::Button::selectable(open, Text::OpenProject.get(lang))
-                        .frame_when_inactive(true),
-                )
-                .clicked()
-            {
-                self.home_form = (!open).then_some(HomeForm::Open);
-            }
-            if style::primary_button(ui, Text::NewProject.get(lang)).clicked() {
-                self.home_form = (self.home_form != Some(HomeForm::New)).then_some(HomeForm::New);
-            }
-        });
-        if self.home_form.is_some() {
+        self.header(ui);
+        if self.new_form {
             ui.scope(|ui| {
                 ui.set_max_width(style::HOME_FIELD_WIDTH);
                 ui.spacing_mut().item_spacing.y = style::PANEL_GAP;
-                self.home_form(ui);
+                self.new_project(ui);
             });
         }
-        ui.label(Text::DropHint.get(lang));
         ui.separator();
-        self.recent(ui);
+        if self.settings.recent.is_empty() {
+            self.no_projects(ui);
+        } else {
+            self.recent(ui);
+        }
     }
 
-    fn home_form(&mut self, ui: &mut egui::Ui) {
+    fn header(&mut self, ui: &mut egui::Ui) {
         let lang = self.settings.lang;
-        match self.home_form {
-            Some(HomeForm::New) => {
-                field(ui, Text::ProjectName.get(lang), &mut self.fields.name);
-                field(ui, Text::ProjectFolder.get(lang), &mut self.fields.folder);
-                let ready =
-                    !self.fields.name.trim().is_empty() && !typed(&self.fields.folder).is_empty();
-                if ui
-                    .add_enabled(ready, egui::Button::new(Text::Create.get(lang)))
-                    .clicked()
-                {
-                    let dir = Path::new(typed(&self.fields.folder));
-                    self.show_project(Project::create(dir, self.fields.name.trim()));
+        let count = self.settings.recent.len();
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(RichText::new(Text::Projects.get(lang)).size(style::FONT_HOME));
+                ui.label(RichText::new(text::saved_projects(lang, count)).color(style::MUTED));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // one primary button per screen: the empty state has its own
+                let new = if count == 0 {
+                    ui.button(Text::NewProject.get(lang))
+                } else {
+                    style::primary_button(ui, Text::NewProject.get(lang))
+                };
+                if new.clicked() {
+                    self.toggle_new_form();
                 }
-            }
-            Some(HomeForm::Open) => {
-                field(ui, Text::FolderToOpen.get(lang), &mut self.fields.open);
-                if ui.button(Text::Open.get(lang)).clicked() {
-                    let dir = PathBuf::from(typed(&self.fields.open));
-                    self.show_project(Project::open(&dir));
+                if ui.button(Text::OpenProject.get(lang)).clicked() {
+                    self.pick = Some(Pick::OpenProject);
+                    ui.ctx().request_repaint();
                 }
-            }
-            None => {}
+                let label = Text::SearchProjects.get(lang);
+                let search = ui.add(
+                    egui::TextEdit::singleline(&mut self.search)
+                        .hint_text(label)
+                        .desired_width(style::SEARCH_WIDTH),
+                );
+                ui.ctx()
+                    .accesskit_node_builder(search.id, |node| node.set_label(label));
+            });
+        });
+        ui.label(RichText::new(Text::DropHint.get(lang)).color(style::MUTED));
+    }
+
+    fn toggle_new_form(&mut self) {
+        self.new_form = !self.new_form;
+        if self.fields.location.is_empty() {
+            self.fields.location = project::default_location();
         }
+    }
+
+    fn new_project(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.lang;
+        field(ui, Text::ProjectName.get(lang), &mut self.fields.name);
+        let label = Text::ProjectLocation.get(lang);
+        if path_field(ui, lang, label, &mut self.fields.location).1 {
+            self.pick = Some(Pick::Location);
+            ui.ctx().request_repaint();
+        }
+        let name = project::safe_name(&self.fields.name);
+        let location = typed(&self.fields.location);
+        let dir: Option<PathBuf> =
+            (!name.is_empty() && !location.is_empty()).then(|| Path::new(location).join(name));
+        if let Some(dir) = &dir {
+            ui.label(RichText::new(dir.display().to_string()).color(style::MUTED));
+        }
+        if ui
+            .add_enabled(dir.is_some(), egui::Button::new(Text::Create.get(lang)))
+            .clicked()
+            && let Some(dir) = dir
+        {
+            self.show_project(Project::create(&dir, self.fields.name.trim()));
+        }
+    }
+
+    fn no_projects(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.lang;
+        ui.vertical_centered(|ui| {
+            ui.add_space(style::EMPTY_TOP);
+            let size = egui::Vec2::splat(style::EMPTY_ICON);
+            let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+            style::paint_icon(ui, Icon::Folder, area, style::MUTED);
+            ui.label(RichText::new(Text::NoProjects.get(lang)).size(style::FONT_DIALOG));
+            ui.label(RichText::new(Text::NoProjectsHint.get(lang)).color(style::MUTED));
+            if style::primary_button(ui, Text::NewProject.get(lang)).clicked() {
+                self.toggle_new_form();
+            }
+        });
     }
 
     fn recent(&mut self, ui: &mut egui::Ui) {
         let lang = self.settings.lang;
-        ui.label(RichText::new(Text::Recent.get(lang)).size(style::FONT_SECTION));
-        if self.settings.recent.is_empty() {
-            ui.label(Text::NoRecent.get(lang));
-            return;
-        }
         let search = self.search.trim().to_lowercase();
         let shown: Vec<&String> = self
             .settings
             .recent
             .iter()
             .filter(|dir| {
-                let name = self.cards.get(*dir).and_then(Option::as_ref);
+                let read = self.cards.get(*dir).and_then(|c| c.as_ref().ok());
                 dir.to_lowercase().contains(&search)
-                    || name.is_some_and(|(n, _)| n.to_lowercase().contains(&search))
+                    || read.is_some_and(|s| s.name.to_lowercase().contains(&search))
             })
             .collect();
         if shown.is_empty() {
@@ -109,59 +318,27 @@ impl App {
         }
         let outer = style::HOME_CARD_WIDTH + style::HOME_GAP;
         let columns = (((ui.available_width() + style::HOME_GAP) / outer) as usize).max(1);
-        let (mut open, mut remove) = (None, None);
+        let mut chosen = None;
         for row in shown.chunks(columns) {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = style::HOME_GAP;
                 for &dir in row {
                     ui.push_id(dir, |ui| {
-                        style::card().show(ui, |ui| {
-                            ui.vertical(|ui| {
-                                ui.set_width(style::HOME_CARD_WIDTH - style::CARD_MARGIN.sum().x);
-                                ui.spacing_mut().item_spacing.y = style::CARD_GAP;
-                                let title = |text: &str| {
-                                    RichText::new(text).size(style::FONT_CARD_TITLE).strong()
-                                };
-                                let card = self.cards.get(dir);
-                                match card {
-                                    Some(Some((name, flights))) => {
-                                        ui.label(title(name));
-                                        ui.label(text::flight_count(lang, *flights));
-                                    }
-                                    Some(None) => {
-                                        ui.label(
-                                            title(Text::ProjectUnreadable.get(lang))
-                                                .color(style::WARN),
-                                        );
-                                    }
-                                    None => {
-                                        ui.label(title(Text::ReadingProject.get(lang)));
-                                    }
-                                }
-                                ui.label(RichText::new(dir).small().color(style::MUTED));
-                                let read = card.and_then(Option::as_ref);
-                                let name = read.map_or_else(|| folder_name(dir), |(n, _)| n);
-                                if ui.button(text::open_named(lang, name)).clicked() {
-                                    open = Some(PathBuf::from(dir));
-                                }
-                                if read.is_none()
-                                    && ui.button(text::remove_recent(lang, name)).clicked()
-                                {
-                                    remove = Some(dir.clone());
-                                }
-                            });
-                        });
+                        if let Some(action) = card(ui, lang, dir, self.cards.get(dir)) {
+                            chosen = Some((dir.clone(), action));
+                        }
                     });
                 }
             });
         }
-        if let Some(dir) = remove {
+        match chosen {
+            Some((dir, Action::Open)) => self.show_project(Project::open(Path::new(&dir))),
             // only the list entry; nothing on disk is touched
-            self.settings.recent.retain(|d| *d != dir);
-            self.save_settings();
-        }
-        if let Some(dir) = open {
-            self.show_project(Project::open(&dir));
+            Some((dir, Action::Remove)) => {
+                self.settings.recent.retain(|d| *d != dir);
+                self.save_settings();
+            }
+            None => {}
         }
     }
 }

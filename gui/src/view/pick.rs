@@ -1,0 +1,191 @@
+//! Native file and folder dialogs (ADR-015). Drawing only stores a [`Pick`]; `logic` opens the
+//! dialog, so no layout is ever blocked. A cancelled dialog changes nothing.
+
+use crate::{App, typed};
+use eframe::egui::{self, Role, WidgetInfo};
+use rfd::FileDialog;
+use rustation_gui::options::{Field, Group, Values};
+use rustation_gui::project::{Project, default_location};
+use rustation_gui::style;
+use rustation_gui::text::{self, Lang, Text};
+use std::path::{Path, PathBuf};
+
+/// The path a dialog was asked for.
+#[derive(Clone, Copy)]
+pub enum Pick {
+    Import,
+    Output,
+    Location,
+    OpenProject,
+    Rtklib,
+    /// A path option of the project, or of one flight's own settings.
+    Option(Field, Option<usize>),
+}
+
+/// The "Browse..." button; its accessible name says which field it fills.
+pub fn browse_button(ui: &mut egui::Ui, lang: Lang, field: &str) -> bool {
+    let label = Text::Browse.get(lang);
+    let response = ui.add(egui::Button::new(label).min_size(egui::vec2(style::BROWSE_WIDTH, 0.0)));
+    let enabled = ui.is_enabled();
+    response
+        .widget_info(|| WidgetInfo::labeled(Role::Button, enabled, format!("{label}: {field}")));
+    response.clicked()
+}
+
+/// A labelled path field with its "Browse..." button; `true` when that was pressed.
+pub fn path_field(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    label: &str,
+    value: &mut String,
+) -> (egui::Response, bool) {
+    let id = ui.label(label).id;
+    ui.horizontal(|ui| {
+        let width = ui.available_width() - style::BROWSE_WIDTH - ui.spacing().item_spacing.x;
+        let response = ui
+            .add(egui::TextEdit::singleline(value).desired_width(width))
+            .labelled_by(id);
+        (response, browse_button(ui, lang, label))
+    })
+    .inner
+}
+
+/// Where a dialog starts: the typed folder, or the one that holds it. Looks at the file system,
+/// so only for a click.
+fn start_dir(current: &str) -> Option<&Path> {
+    let path = Path::new(typed(current));
+    if !path.is_absolute() {
+        return None;
+    }
+    [Some(path), path.parent()]
+        .into_iter()
+        .flatten()
+        .find(|p| p.is_dir())
+}
+
+fn dialog(frame: &eframe::Frame, current: &str) -> FileDialog {
+    let dialog = FileDialog::new().set_parent(frame);
+    match start_dir(current) {
+        Some(dir) => dialog.set_directory(dir),
+        None => dialog,
+    }
+}
+
+/// Name and extensions of the files a field takes, in both cases: Linux compares them exactly.
+/// `None` for a folder.
+fn filter(lang: Lang, field: Field) -> Option<(&'static str, Vec<String>)> {
+    let list = |l: &[&str]| l.iter().map(|&s| s.to_owned()).collect::<Vec<_>>();
+    let (name, extensions) = match field {
+        // RINEX 2 names end in the year and "o"
+        Field::BaseObs => {
+            let mut all = list(&["obs", "rnx"]);
+            all.extend((20..40).map(|year| format!("{year}o")));
+            (Text::FilterRinex, all)
+        }
+        Field::Gcp => (Text::FilterGcp, list(&["txt", "csv"])),
+        Field::OrthoFile => (Text::FilterTiff, list(&["tif", "tiff"])),
+        Field::OverrideFile => (Text::FilterYaml, list(&["yaml", "yml"])),
+        _ => return None,
+    };
+    let upper: Vec<String> = extensions.iter().map(|e| e.to_uppercase()).collect();
+    Some((name.get(lang), [extensions, upper].concat()))
+}
+
+/// The values `field` belongs to.
+fn target(project: &mut Project, field: Field, scope: Option<usize>) -> Option<&mut Values> {
+    let Some(flight) = scope.and_then(|i| project.flights.get_mut(i)) else {
+        return Some(&mut project.options);
+    };
+    let own = match field.group() {
+        Group::Trajectory => &mut flight.trajectory,
+        Group::Color => &mut flight.color,
+        _ => &mut flight.calib,
+    };
+    own.as_mut().map(|o| &mut o.values)
+}
+
+impl App {
+    pub(crate) fn run_pick(&mut self, frame: &eframe::Frame, pick: Pick) {
+        match pick {
+            Pick::Import => {
+                let current = self.fields.import.lines().next().unwrap_or_default();
+                if let Some(folders) = dialog(frame, current).pick_folders() {
+                    self.import(folders);
+                }
+            }
+            Pick::Output => {
+                if let Some(dir) = self.folder(frame, &self.fields.output.clone()) {
+                    self.fields.output = dir;
+                    self.commit_output();
+                }
+            }
+            Pick::Location => {
+                if let Some(dir) = self.folder(frame, &self.fields.location.clone()) {
+                    self.fields.location = dir;
+                }
+            }
+            Pick::OpenProject => {
+                if let Some(dir) = dialog(frame, &default_location()).pick_folder() {
+                    self.show_project(Project::open(&dir));
+                }
+            }
+            Pick::Rtklib => {
+                if let Some(dir) = self.folder(frame, &self.settings.rtklib.clone()) {
+                    self.settings.rtklib = dir;
+                    self.save_settings();
+                }
+            }
+            Pick::Option(field, scope) => self.pick_option(frame, field, scope),
+        }
+    }
+
+    fn folder(&mut self, frame: &eframe::Frame, current: &str) -> Option<String> {
+        let dir = dialog(frame, current).pick_folder()?;
+        self.as_text(dir)
+    }
+
+    /// Fields hold text: a name that is not Unicode is refused rather than altered.
+    fn as_text(&mut self, path: PathBuf) -> Option<String> {
+        match path.into_os_string().into_string() {
+            Ok(s) => Some(s),
+            Err(s) => {
+                let shown = s.to_string_lossy();
+                let detail = text::not_unicode(self.settings.lang, &shown);
+                self.notice = Some((Text::PathError, detail));
+                None
+            }
+        }
+    }
+
+    fn pick_option(&mut self, frame: &eframe::Frame, field: Field, scope: Option<usize>) {
+        let lang = self.settings.lang;
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        let Some(values) = target(project, field, scope) else {
+            return;
+        };
+        let current = values.get(&field).cloned().unwrap_or_default();
+        let picked = match filter(lang, field) {
+            // macOS merges all filters into one list, where "*" matches nothing
+            Some(_) if cfg!(target_os = "macos") => dialog(frame, &current).pick_file(),
+            Some((name, extensions)) => dialog(frame, &current)
+                .add_filter(name, &extensions)
+                .add_filter(Text::FilterAll.get(lang), &["*"])
+                .pick_file(),
+            None => dialog(frame, &current).pick_folder(),
+        };
+        let Some(picked) = picked.and_then(|p| self.as_text(p)) else {
+            return;
+        };
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        let Some(values) = target(project, field, scope) else {
+            return;
+        };
+        values.insert(field, picked);
+        self.stale = true;
+        self.save_project();
+    }
+}
