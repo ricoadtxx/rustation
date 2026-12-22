@@ -19,9 +19,9 @@ use rustation_gnss::{
 };
 use rustation_ins::tolerance::{
     IMU_FRAME_DEG, IMU_GAP_NS, MAX_REJECT_FRACTION, MEAN_NIS_RANGE, OUTAGE_P95_M, QUIET_GYRO_RADPS,
-    QUIET_WINDOW_S,
+    QUIET_WINDOW_S, SMOOTH_OUTAGE_P95_M,
 };
-use rustation_ins::{ImuSample, InsConfig, forward, read_imu};
+use rustation_ins::{ImuSample, InsConfig, NavSample, Smoothed, forward, read_imu, smooth};
 use rustation_parse::sbg::{FrameReader, Message, decode};
 use rustation_parse::ys::YsHeader;
 use rustation_testdata::{data_file, data_file_with_ext};
@@ -166,6 +166,50 @@ fn imu_frame_angles(imu: &[ImuSample], traj: &Trajectory) -> Vec<f64> {
     out
 }
 
+/// Forward or smoothed trajectory against the SBG EKF on the survey lines; prints the statistics and
+/// returns the horizontal p95 (m).
+fn vs_sbg(
+    sample: &str,
+    label: &str,
+    nav: &[NavSample],
+    traj: &Trajectory,
+    lines: &[rustation_geo::SurveyLine],
+) -> f64 {
+    let (mut horiz, mut vert) = (Vec::new(), Vec::new());
+    let mut att: [Vec<f64>; 3] = Default::default();
+    for l in lines {
+        let a = nav.partition_point(|s| s.t < l.t0);
+        let b = nav.partition_point(|s| s.t <= l.t1);
+        for s in nav.get(a..b).unwrap_or_default() {
+            let Some(p) = traj.pose(s.t) else { continue };
+            let r_ne = p.r_ne.matrix();
+            let d = r_ne.transpose()
+                * (s.r_e - Vector3::new(p.position.x(), p.position.y(), p.position.z()));
+            horiz.push(d.x.hypot(d.y));
+            vert.push(d.z.abs());
+            let (f, e) = (rpy(&(r_ne.transpose() * s.c_eb)), rpy(&p.r_nb.matrix()));
+            for k in 0..3 {
+                att[k].push(wrap(f[k] - e[k]).abs().to_degrees());
+            }
+        }
+    }
+    let hp95 = pct(&mut horiz, 0.95);
+    println!(
+        "{sample}: {label} lines={} vs_sbg_ekf horiz_m median={:.3} p95={hp95:.3} vert_m median={:.3} p95={:.3} roll_deg median={:.3} p95={:.3} pitch_deg median={:.3} p95={:.3} yaw_deg median={:.3} p95={:.3}",
+        lines.len(),
+        pct(&mut horiz, 0.5),
+        pct(&mut vert, 0.5),
+        pct(&mut vert, 0.95),
+        pct(&mut att[0], 0.5),
+        pct(&mut att[0], 0.95),
+        pct(&mut att[1], 0.5),
+        pct(&mut att[1], 0.95),
+        pct(&mut att[2], 0.5),
+        pct(&mut att[2], 0.95),
+    );
+    hp95
+}
+
 fn flight(sample: &str, sbg: &str, base_obs: &str) {
     let (Some(sbg), Some(base), Some(ys)) = (
         data_file(&format!("{sample}/{sbg}")),
@@ -295,40 +339,61 @@ fn flight(sample: &str, sbg: &str, base_obs: &str) {
 
     // forward vs SBG EKF on survey lines
     let lines = survey_lines(&traj);
-    let (mut horiz, mut vert) = (Vec::new(), Vec::new());
-    let mut att: [Vec<f64>; 3] = Default::default();
-    for l in &lines {
-        let a = fw.nav.partition_point(|s| s.t < l.t0);
-        let b = fw.nav.partition_point(|s| s.t <= l.t1);
-        for s in fw.nav.get(a..b).unwrap_or_default() {
-            let Some(p) = traj.pose(s.t) else { continue };
-            let r_ne = p.r_ne.matrix();
-            let d = r_ne.transpose()
-                * (s.r_e - Vector3::new(p.position.x(), p.position.y(), p.position.z()));
-            horiz.push(d.x.hypot(d.y));
-            vert.push(d.z.abs());
-            let (f, e) = (rpy(&(r_ne.transpose() * s.c_eb)), rpy(&p.r_nb.matrix()));
-            for k in 0..3 {
-                att[k].push(wrap(f[k] - e[k]).abs().to_degrees());
-            }
-        }
-    }
-    let hp95 = pct(&mut horiz, 0.95);
-    println!(
-        "{sample}: lines={} vs_sbg_ekf horiz_m median={:.3} p95={hp95:.3} vert_m median={:.3} p95={:.3} roll_deg median={:.3} p95={:.3} pitch_deg median={:.3} p95={:.3} yaw_deg median={:.3} p95={:.3}",
-        lines.len(),
-        pct(&mut horiz, 0.5),
-        pct(&mut vert, 0.5),
-        pct(&mut vert, 0.95),
-        pct(&mut att[0], 0.5),
-        pct(&mut att[0], 0.95),
-        pct(&mut att[1], 0.5),
-        pct(&mut att[1], 0.95),
-        pct(&mut att[2], 0.5),
-        pct(&mut att[2], 0.95),
-    );
+    let hp95 = vs_sbg(sample, "forward", &fw.nav, &traj, &lines);
     // the SBG EKF is a real-time solution with metre-level GNSS error, so this only catches gross errors
     assert!(hp95 < 10.0, "horizontal p95 vs SBG EKF {hp95} m");
+
+    // smoother
+    let t_s = Instant::now();
+    let sm = smooth(&fw).expect("smooth");
+    let smooth_s = t_s.elapsed().as_secs_f64();
+    let sep = sm.separation;
+    let rec = std::mem::size_of::<rustation_ins::UpdateRecord>();
+    let nodes = fw
+        .updates
+        .iter()
+        .filter(|r| r.kind == rustation_ins::RecordKind::Node)
+        .count();
+    println!(
+        "{sample}: records={} (nodes={nodes}) record_bytes={rec} forward_records_mib={:.1}",
+        fw.updates.len(),
+        (fw.updates.len() * rec) as f64 / 1_048_576.0
+    );
+    println!(
+        "{sample}: smooth_s={smooth_s:.2} epochs={} forward_vs_smoothed horiz_m median={:.4} rms={:.4} max={:.4} vert_m median={:.4} rms={:.4} max={:.4} roll_deg rms={:.4} max={:.4} pitch_deg rms={:.4} max={:.4} heading_deg rms={:.4} max={:.4}",
+        sm.epochs.len(),
+        sep.horizontal_m.median_abs,
+        sep.horizontal_m.rms,
+        sep.horizontal_m.max_abs,
+        sep.vertical_m.median_abs,
+        sep.vertical_m.rms,
+        sep.vertical_m.max_abs,
+        sep.att_rad[0].rms.to_degrees(),
+        sep.att_rad[0].max_abs.to_degrees(),
+        sep.att_rad[1].rms.to_degrees(),
+        sep.att_rad[1].max_abs.to_degrees(),
+        sep.att_rad[2].rms.to_degrees(),
+        sep.att_rad[2].max_abs.to_degrees(),
+    );
+    println!(
+        "{sample}: vendor_sbet_sample1 (forward vs backward, not vs smoothed) separation horiz_rms=0.0216 vert_rms=0.019 roll_pitch_rms_deg=0.0183 heading_rms_deg=0.2227"
+    );
+    let mean_sd = |f: fn(&rustation_ins::Sigma) -> f64| {
+        sm.epochs.iter().map(|e| f(&e.sigma)).sum::<f64>() / sm.epochs.len() as f64
+    };
+    println!(
+        "{sample}: smoothed mean sd pos_ned_m=[{:.4}, {:.4}, {:.4}] vel_ned_mps=[{:.5}, {:.5}, {:.5}] roll_pitch_heading_deg=[{:.5}, {:.5}, {:.5}]",
+        mean_sd(|s| s.pos_ned_m[0]),
+        mean_sd(|s| s.pos_ned_m[1]),
+        mean_sd(|s| s.pos_ned_m[2]),
+        mean_sd(|s| s.vel_ned_mps[0]),
+        mean_sd(|s| s.vel_ned_mps[1]),
+        mean_sd(|s| s.vel_ned_mps[2]),
+        mean_sd(|s| s.att_rph_rad[0]).to_degrees(),
+        mean_sd(|s| s.att_rph_rad[1]).to_degrees(),
+        mean_sd(|s| s.att_rph_rad[2]).to_degrees(),
+    );
+    vs_sbg(sample, "smoothed", &sm.nav, &traj, &lines);
 
     // outage: drop 10 s in the middle of every other line, compare the end of it with the full run
     let half = (OUTAGE_S / 2.0 * NS) as i64;
@@ -367,6 +432,56 @@ fn flight(sample: &str, sbg: &str, base_obs: &str) {
         cut.stats.forced
     );
     assert!(op95 < OUTAGE_P95_M, "outage p95 {op95} m");
+
+    // the same outage, smoothed: end and middle of the outage against the full smoothed run
+    let sm_cut = smooth(&cut).expect("smooth with outages");
+    let at =
+        |s: &Smoothed, t: GpsTime| s.nav.get(s.nav.partition_point(|x| x.t < t)).map(|x| x.r_e);
+    let diff = |a: &Smoothed, b: &Smoothed, t: GpsTime| Some((at(a, t)? - at(b, t)?).norm());
+    let mid = |a: GpsTime, b: GpsTime| GpsTime::from_ns((a.as_ns() + b.as_ns()) / 2);
+    let mut s_end: Vec<f64> = windows
+        .iter()
+        .filter_map(|&(_, e)| diff(&sm, &sm_cut, e))
+        .collect();
+    let mut s_mid: Vec<f64> = windows
+        .iter()
+        .filter_map(|&(a, e)| diff(&sm, &sm_cut, mid(a, e)))
+        .collect();
+    let mut f_mid: Vec<f64> = windows
+        .iter()
+        .filter_map(|&(a, e)| {
+            let t = mid(a, e);
+            let (i, j) = (
+                fw.nav.partition_point(|s| s.t < t),
+                cut.nav.partition_point(|s| s.t < t),
+            );
+            Some((fw.nav.get(i)?.r_e - cut.nav.get(j)?.r_e).norm())
+        })
+        .collect();
+    let (se95, sm95) = (pct(&mut s_end, 0.95), pct(&mut s_mid, 0.95));
+    let fm95 = pct(&mut f_mid, 0.95);
+    println!(
+        "{sample}: outage_10s smoothed windows={} end_diff_m median={:.3} p95={se95:.3} max={:.3} mid_diff_m median={:.3} p95={sm95:.3} max={:.3} (forward mid_diff_m median={:.3} p95={:.3})",
+        s_end.len(),
+        pct(&mut s_end, 0.5),
+        pct(&mut s_end, 1.0),
+        pct(&mut s_mid, 0.5),
+        pct(&mut s_mid, 1.0),
+        pct(&mut f_mid, 0.5),
+        fm95,
+    );
+    assert!(
+        sm95 < fm95,
+        "smoothed mid p95 {sm95} not below forward {fm95}"
+    );
+    assert!(
+        se95 < op95,
+        "smoothed end p95 {se95} not below forward {op95}"
+    );
+    assert!(
+        se95 < SMOOTH_OUTAGE_P95_M && sm95 < SMOOTH_OUTAGE_P95_M,
+        "smoothed outage p95 end {se95} mid {sm95} (limit {SMOOTH_OUTAGE_P95_M} m)"
+    );
     let _ = fs::remove_dir_all(&tmp);
 }
 

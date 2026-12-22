@@ -45,3 +45,18 @@ pub const MEAN_NIS_RANGE: (f64, f64) = (0.3, 10.0);
 /// Data test: largest p95 of the position difference at the end of a 10 s GNSS outage between the
 /// run with and without the outage, metres.
 pub const OUTAGE_P95_M: f64 = 2.0;
+
+/// Smallest `cos(pitch)` used to map the attitude error to heading in the smoothed sigma (a pitch
+/// within 1e-6 of vertical is a gimbal singularity; a UAV survey never gets near it).
+pub const GIMBAL_COS_MIN: f64 = 1e-6;
+
+/// Data test: largest p95 of the smoothed position difference (end and middle of a 10 s GNSS outage)
+/// between the run with and without the outage, metres. Asumsi, measured values in the session log.
+pub const SMOOTH_OUTAGE_P95_M: f64 = 0.30;
+
+/// Interval of the periodic smoother nodes of the forward filter, seconds. Linear interpolation of the
+/// smoothed correction runs between nodes, so this bounds its error in GNSS gaps. Asumsi (0.2 s);
+/// memory is about 6 KB per node.
+pub const RTS_NODE_S: f64 = 0.2;
+/// `RTS_NODE_S` in nanoseconds.
+pub const RTS_NODE_NS: i64 = 200_000_000;

@@ -121,6 +121,23 @@ Tanda `F` diuji terhadap propagasi nonlinear (`transition_matrix_matches_the_non
 - **Lever arm `l_b`** dari `.ys`: IMU ke antena, frame badan FRD. [asumsi] sampai langkah 4d.
 - **Frame IMU = frame badan EKF SBG:** [konsisten data 4a]. Sudut antara rata-rata gaya spesifik pada jendela 5 s yang tenang (gyro rata-rata < 1 °/s, norma gaya ≈ g) dan `R_bn · (0, 0, −1)` dari sikap EKF: median 0,96° (sample1, 189 jendela) dan 1,26° (sample2, 124 jendela), maksimum 4,6° dan 4,3°; batas tes 2° pada median. Salah pemetaan sumbu memberi puluhan derajat. Sisa ~1° berasal dari percepatan nyata (angin, manuver) pada jendela yang dipilih, bukan dari kesalahan sumbu; belum dipisahkan.
 
+## Smoother RTS (ins, langkah 4b)
+
+Smoother berjalan di atas epoch pembaruan filter maju, dalam bentuk error-state (Groves 2013 §14.3; Rauch-Tung-Striebel 1965). Filter bersifat closed loop: di epoch `k` keadaan nominal sesudah pembaruan adalah `x_k+ = prior_k + dx_k`, galat `e_k` (benar dikurangi `x_k+`) memiliki rerata 0 dan kovarians `P_k+`. Galat relatif terhadap nominal *prior* epoch `k+1` adalah `e'_{k+1} = Φ e_k + w` (`Φ` = `updates[k+1].phi`, kovarians prior `P_{k+1}-`); taksiran maju untuk `e'_{k+1}` adalah `dx_{k+1}` dan rerata prediksinya 0. Dengan `s_k` = galat terhaluskan relatif terhadap nominal sesudah pembaruan `k`:
+
+```
+A_k   = P_k+ Φᵀ (P_{k+1}-)⁻¹                 (solusi Cholesky)
+s_N   = 0
+s_k   = A_k (s_{k+1} + dx_{k+1})             galat terhaluskan relatif prior k+1 = s_{k+1} + dx_{k+1}
+P_k^s = P_k+ + A_k (P_{k+1}^s − P_{k+1}-) A_kᵀ
+```
+
+Koreksi `s` diterapkan seperti pembaruan filter (`r += δr`, `C = exp([ψ]×) C`, dst.). Filter maju juga menulis catatan *node* periodik tiap `RTS_NODE_S` = 0,2 s bila tidak ada pembaruan (`dx = 0`, `P- = P+`, Φ terakumulasi), sehingga RTS melewati celah GNSS dengan titik rapat. Pada laju IMU, koreksi untuk sampel di `[t_k, t_{k+1})` (catatan berurutan, paling jauh 0,2 s) diinterpolasi linear antara `s_k` (relatif nominal sesudah `k`) dan `s_{k+1} + dx_{k+1}` (relatif prior `k+1`, ujung rantai nominal yang sama). Sampel sebelum epoch pertama memakai `s_0 + dx_0`; sampel dari epoch terakhir tidak berubah. [shortcut: interpolasi linear antar node, bukan propagasi terhaluskan; tingkatkan bila 4d menunjukkan galat di antara node.] Memori: sekitar 5,8 KB per catatan (sample1 8516 catatan = 47 MiB, sample2 9932 = 55 MiB).
+
+**Sigma di NED:** posisi dan kecepatan diputar dengan `R_neᵀ`. Galat sikap `ψ` (ECEF) menjadi rotasi galat badan `ε_b = C_ebᵀ ψ` (dari `C_benar = (I+[ψ]×)C = C(I+[ε_b]×)`), lalu sudut Euler ZYX: `[dφ, dθ, dψ] = T ε_b`, `T = [[1, sinφ tanθ, cosφ tanθ], [0, cosφ, −sinφ], [0, sinφ/cosθ, cosφ/cosθ]]`. Diuji: rotasi murni di sekitar bawah-lokal menjadi galat heading murni.
+
+**Hasil (2026-12-22, `ins/tests/forward_data.rs`)** dicatat di log sesi; separasi maju-vs-terhaluskan tidak setara dengan separasi maju-mundur vendor (0,0216 m horizontal, 0,019 m vertikal, roll/pitch 0,0183°, heading 0,2227°).
+
 ## Frame sensor Hesai
 
 Azimut positif searah jarum jam dilihat dari atas (dari +Y menuju +X), elevasi positif ke atas. `sensor::hesai_point(r, az, el)`:
