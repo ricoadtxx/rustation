@@ -156,7 +156,8 @@ fn segment(points: &[CloudPoint], lines: &[u16]) -> (Vec<Segment>, Vec<u8>) {
         if p.flight_line != 0 {
             usize::from(place[usize::from(p.flight_line)])
         } else {
-            lines.len() + starts.partition_point(|&s| s <= p.time_s)
+            // A line starts at its first point, so one of the same rounded time came before it.
+            lines.len() + starts.partition_point(|&s| s < p.time_s)
         }
     };
     spans.resize(lines.len() + starts.len() + 1, Span::EMPTY);
@@ -452,6 +453,13 @@ mod tests {
         let (info, _) = packed(&[(1, 1.0), (0, 1.0), (1, 2.0)]);
         let kinds: Vec<_> = info.segments.iter().map(|s| s.kind).collect();
         assert_eq!(kinds, [SegmentKind::Survey, SegmentKind::Transit]);
+    }
+
+    #[test]
+    fn a_gap_point_rounded_to_the_line_start_stays_before_the_line() {
+        let (info, _) = packed(&[(0, 1.0), (0, 5.0), (1, 5.0), (1, 9.0), (0, 12.0), (2, 20.0)]);
+        let spans: Vec<_> = info.segments.iter().map(|s| (s.start_s, s.end_s)).collect();
+        assert_eq!(spans, [(1.0, 5.0), (5.0, 9.0), (12.0, 12.0), (20.0, 20.0)]);
     }
 
     #[test]

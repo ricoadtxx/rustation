@@ -25,9 +25,14 @@ fn spans(segments: &[Segment], width: f32, min: f32) -> Vec<(f32, f32)> {
     let mut next = 0.0;
     let mut out: Vec<(f32, f32)> = segments
         .iter()
-        .map(|s| {
+        .enumerate()
+        .map(|(i, s)| {
             let x0 = x(s.start_s).max(next);
-            next = x(s.end_s).max(x0 + min);
+            // Lines of a merged file can overlap in time: the later one starts at its time.
+            let end = segments
+                .get(i + 1)
+                .map_or(s.end_s, |n| s.end_s.min(n.start_s));
+            next = x(end).max(x0 + min);
             (x0, next)
         })
         .collect();
@@ -100,6 +105,8 @@ fn contents(ui: &mut Ui, lang: Lang, info: &Info, selected: &mut Option<usize>) 
         let duration = f64::from(s.end_s - s.start_s);
         text::segment_detail(lang, &name, start(s), duration, s.points)
     };
+    let id = ui.scope_id();
+    let segment_id = |i: usize| id.with(("segment", i));
     ui.horizontal_wrapped(|ui| {
         // Centres the texts on the button.
         ui.set_row_height(ui.spacing().interact_size.y);
@@ -117,7 +124,10 @@ fn contents(ui: &mut Ui, lang: Lang, info: &Info, selected: &mut Option<usize>) 
         ui.label(RichText::new(counts).color(style::MUTED));
         let button = egui::Button::new(Text::ShowAll.get(lang));
         if ui.add_enabled(selected.is_some(), button).clicked() {
-            *selected = None;
+            // The button is disabled now and would drop the keyboard focus.
+            if let Some(i) = selected.take() {
+                ui.memory_mut(|m| m.request_focus(segment_id(i)));
+            }
         }
     });
 
@@ -137,8 +147,10 @@ fn contents(ui: &mut Ui, lang: Lang, info: &Info, selected: &mut Option<usize>) 
     let extents = spans(segments, bar.width(), style::TIMELINE_SEGMENT_MIN);
     for (i, (s, (x0, x1))) in segments.iter().zip(extents).enumerate() {
         let rect = Rect::from_x_y_ranges(bar.left() + x0..=bar.left() + x1, bar.y_range());
-        let response = ui.interact(rect, ui.scope_id().with(("segment", i)), Sense::click());
+        let response = ui.interact(rect, segment_id(i), Sense::click());
         if response.clicked() {
+            // For Escape; a pointer click does not focus by itself.
+            response.request_focus();
             *selected = (*selected != Some(i)).then_some(i);
         }
         if response.has_focus() {
@@ -270,6 +282,9 @@ mod tests {
         // the next one ends where its time says
         assert!((out[2].1 - 800.0).abs() < 1e-3);
         assert_eq!(out[3], (992.0, 1000.0));
+        // overlapping lines of a merged file start at their own times
+        let s = segments(&[(0.0, 90.0), (20.0, 30.0), (100.0, 100.0)]);
+        assert_eq!(spans(&s, 1000.0, 8.0)[1], (200.0, 300.0));
         // more segments than the width can hold at the minimum
         let many: Vec<(f32, f32)> = (0..255).map(|i| (i as f32, i as f32)).collect();
         check(&spans(&segments(&many), 600.0, 8.0), 600.0, 600.0 / 255.0);
