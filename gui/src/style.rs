@@ -1,0 +1,331 @@
+//! The dark theme: every colour, size, spacing and radius of the desktop design.
+//! Screens never write their own values. Sizes are logical pixels.
+
+use eframe::egui::{
+    self, Color32, CornerRadius, FontId, Margin, Response, RichText, Role, Sense, Shape, Stroke,
+    StrokeKind, TextStyle, Theme, Ui, Vec2, WidgetInfo, pos2, vec2,
+};
+
+const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+/// 3D viewer background.
+pub const VIEW: Color32 = rgb(0x1f, 0x23, 0x2b);
+/// Icon rail, dialog navigation and footer.
+pub const SIDEBAR: Color32 = rgb(0x27, 0x2c, 0x36);
+/// Main background, panels, dialogs.
+pub const SURFACE: Color32 = rgb(0x2f, 0x35, 0x41);
+/// Cards, buttons, inputs.
+pub const RAISED: Color32 = rgb(0x3a, 0x41, 0x50);
+/// Selected row or button.
+pub const SELECTED: Color32 = rgb(0x34, 0x48, 0x6b);
+/// Separators (decoration only).
+pub const BORDER: Color32 = rgb(0x4a, 0x52, 0x63);
+/// Input and button outlines.
+pub const FIELD_BORDER: Color32 = rgb(0x7d, 0x87, 0x99);
+pub const TEXT: Color32 = rgb(0xe6, 0xe9, 0xef);
+pub const MUTED: Color32 = rgb(0xae, 0xb7, 0xc5);
+/// Primary buttons, progress bar.
+pub const ACCENT: Color32 = rgb(0x25, 0x63, 0xeb);
+pub const ACCENT_HOVER: Color32 = rgb(0x1d, 0x4e, 0xd8);
+/// Links, focus outline, active page.
+pub const ACCENT_TEXT: Color32 = rgb(0x8a, 0xb8, 0xff);
+pub const ON_ACCENT: Color32 = Color32::WHITE;
+pub const OK: Color32 = rgb(0x6e, 0xe7, 0xa0);
+pub const WARN: Color32 = rgb(0xfb, 0xcf, 0x5a);
+pub const ERROR: Color32 = rgb(0xff, 0x9d, 0x9d);
+
+pub const FONT_BODY: f32 = 12.0;
+pub const FONT_SMALL: f32 = 10.7;
+pub const FONT_CARD_TITLE: f32 = 13.3;
+pub const FONT_SECTION: f32 = 14.7;
+pub const FONT_DIALOG: f32 = 16.0;
+pub const FONT_PAGE: f32 = 20.0;
+pub const FONT_HOME: f32 = 24.0;
+
+pub const RADIUS_BUTTON: u8 = 6;
+pub const RADIUS_PANEL: u8 = 8;
+pub const RADIUS_CARD: u8 = 10;
+pub const RADIUS_PROGRESS_CARD: u8 = 12;
+pub const FOCUS_WIDTH: f32 = 2.0;
+
+pub const RAIL_WIDTH: f32 = 56.0;
+pub const RAIL_MARGIN: Margin = Margin::symmetric(8, 12);
+pub const RAIL_GAP: f32 = 8.0;
+pub const RAIL_BUTTON: f32 = 40.0;
+pub const RAIL_ICON: f32 = 22.0;
+pub const PANEL_WIDTH: f32 = 230.0;
+pub const PANEL_MARGIN: Margin = Margin::same(12);
+pub const PANEL_GAP: f32 = 8.0;
+pub const TIMELINE_HEIGHT: f32 = 150.0;
+pub const HOME_MARGIN: Margin = Margin::symmetric(40, 32);
+pub const HOME_GAP: f32 = 16.0;
+pub const DIALOG_MARGIN: Margin = Margin::symmetric(36, 28);
+pub const DIALOG_NAV_WIDTH: f32 = 230.0;
+pub const WIZARD_SIZE: Vec2 = vec2(1000.0, 620.0);
+pub const SETTINGS_SIZE: Vec2 = vec2(1080.0, 640.0);
+pub const CARD_MARGIN: Margin = Margin::symmetric(14, 12);
+pub const CARD_GAP: f32 = 8.0;
+pub const PROGRESS_CARD_WIDTH: f32 = 420.0;
+pub const PROGRESS_CARD_MARGIN: Margin = Margin::symmetric(24, 20);
+pub const PROGRESS_CARD_GAP: f32 = 10.0;
+pub const BUTTON_PADDING: Vec2 = vec2(10.0, 5.0);
+pub const PRIMARY_PADDING: Vec2 = vec2(18.0, 6.0);
+pub const PROCESS_PADDING: f32 = 10.0;
+pub const WINDOW_SIZE: Vec2 = vec2(1400.0, 850.0);
+pub const WINDOW_MIN_SIZE: Vec2 = vec2(900.0, 700.0);
+
+fn focus_stroke() -> Stroke {
+    Stroke::new(FOCUS_WIDTH, ACCENT_TEXT)
+}
+
+/// Sets the dark theme. There is no light theme.
+pub fn apply(ctx: &egui::Context) {
+    ctx.set_theme(Theme::Dark);
+    ctx.all_styles_mut(|style| {
+        style.text_styles = [
+            (TextStyle::Body, FontId::proportional(FONT_BODY)),
+            (TextStyle::Button, FontId::proportional(FONT_BODY)),
+            (TextStyle::Monospace, FontId::monospace(FONT_BODY)),
+            (TextStyle::Small, FontId::proportional(FONT_SMALL)),
+            (TextStyle::Heading, FontId::proportional(FONT_PAGE)),
+        ]
+        .into();
+        style.spacing.button_padding = BUTTON_PADDING;
+        style.spacing.item_spacing = Vec2::splat(PANEL_GAP);
+
+        let v = &mut style.visuals;
+        v.panel_fill = SURFACE;
+        v.window_fill = SURFACE;
+        v.window_stroke = Stroke::new(1.0, BORDER);
+        v.window_corner_radius = CornerRadius::same(RADIUS_CARD);
+        v.menu_corner_radius = CornerRadius::same(RADIUS_PANEL);
+        v.extreme_bg_color = SIDEBAR;
+        v.faint_bg_color = SIDEBAR;
+        v.text_edit_bg_color = Some(RAISED);
+        v.weak_text_color = Some(MUTED);
+        v.hyperlink_color = ACCENT_TEXT;
+        v.warn_fg_color = WARN;
+        v.error_fg_color = ERROR;
+        v.selection.bg_fill = SELECTED;
+        // Also the outline of a focused text field.
+        v.selection.stroke = focus_stroke();
+
+        let w = &mut v.widgets;
+        for (state, outline) in [
+            (&mut w.noninteractive, Stroke::new(1.0, BORDER)),
+            (&mut w.inactive, Stroke::new(1.0, FIELD_BORDER)),
+            (&mut w.hovered, Stroke::new(1.0, ACCENT_TEXT)),
+            // egui uses `active` for the widget with keyboard focus.
+            (&mut w.active, focus_stroke()),
+            (&mut w.open, Stroke::new(1.0, FIELD_BORDER)),
+        ] {
+            state.bg_fill = RAISED;
+            state.weak_bg_fill = RAISED;
+            state.bg_stroke = outline;
+            state.fg_stroke.color = TEXT;
+            state.corner_radius = CornerRadius::same(RADIUS_BUTTON);
+            state.expansion = 0.0;
+        }
+        w.noninteractive.bg_fill = SURFACE;
+        w.noninteractive.weak_bg_fill = SURFACE;
+    });
+}
+
+fn accent_button(ui: &mut Ui, button: egui::Button<'_>) -> Response {
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        w.inactive.weak_bg_fill = ACCENT;
+        w.hovered.weak_bg_fill = ACCENT_HOVER;
+        w.active.weak_bg_fill = ACCENT;
+        w.inactive.bg_stroke = Stroke::NONE;
+        w.hovered.bg_stroke = Stroke::NONE;
+        for state in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+            state.fg_stroke.color = ON_ACCENT;
+        }
+        ui.add(button)
+    })
+    .inner
+}
+
+/// The one primary button of a screen.
+pub fn primary_button(ui: &mut Ui, label: &str) -> Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = PRIMARY_PADDING;
+        accent_button(ui, egui::Button::new(label))
+    })
+    .inner
+}
+
+/// The full-width "process" button at the bottom of the project panel.
+pub fn process_button(ui: &mut Ui, label: &str) -> Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = Vec2::splat(PROCESS_PADDING);
+        let button = egui::Button::new(RichText::new(label).size(FONT_SECTION))
+            .corner_radius(RADIUS_PANEL)
+            .min_size(vec2(ui.available_width(), 0.0));
+        accent_button(ui, button)
+    })
+    .inner
+}
+
+/// A destructive action.
+pub fn danger_button(ui: &mut Ui, label: &str) -> Response {
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        w.inactive.bg_stroke = Stroke::new(1.0, ERROR);
+        w.hovered.bg_stroke = Stroke::new(1.0, ERROR);
+        for state in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+            state.fg_stroke.color = ERROR;
+        }
+        ui.button(label)
+    })
+    .inner
+}
+
+/// A card: raised background with the card margin and radius.
+pub fn card() -> egui::Frame {
+    egui::Frame::new()
+        .fill(RAISED)
+        .inner_margin(CARD_MARGIN)
+        .corner_radius(RADIUS_CARD)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Home,
+    Import,
+    Trajectory,
+    Strips,
+    Palette,
+    Gear,
+}
+
+/// An icon button of the rail. `name` is both the tooltip and the screen reader name.
+pub fn rail_button(ui: &mut Ui, icon: Icon, name: &str, active: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(RAIL_BUTTON), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, ui.is_enabled(), active, name));
+    let fill = if active {
+        SELECTED
+    } else if response.hovered() {
+        RAISED
+    } else {
+        Color32::TRANSPARENT
+    };
+    let focus = if response.has_focus() {
+        focus_stroke()
+    } else {
+        Stroke::NONE
+    };
+    ui.painter()
+        .rect(rect, RADIUS_BUTTON, fill, focus, StrokeKind::Inside);
+    let area = egui::Rect::from_center_size(rect.center(), Vec2::splat(RAIL_ICON));
+    let color = if active { ACCENT_TEXT } else { TEXT };
+    ui.painter().extend(icon_shapes(icon, area, color));
+    response.on_hover_text(name)
+}
+
+/// Line drawings on a 22 x 22 grid.
+fn icon_shapes(icon: Icon, area: egui::Rect, color: Color32) -> Vec<Shape> {
+    let stroke = Stroke::new(1.6, color);
+    let at = |x: f32, y: f32| area.min + vec2(x, y) * (area.width() / 22.0);
+    let line = |points: &[(f32, f32)]| {
+        Shape::line(points.iter().map(|&(x, y)| at(x, y)).collect(), stroke)
+    };
+    let dot = |x, y, r| Shape::circle_stroke(at(x, y), r, stroke);
+    match icon {
+        Icon::Home => vec![
+            line(&[(2.0, 11.0), (11.0, 3.0), (20.0, 11.0)]),
+            line(&[(5.0, 9.0), (5.0, 19.0), (17.0, 19.0), (17.0, 9.0)]),
+        ],
+        Icon::Import => vec![
+            line(&[
+                (2.0, 7.0),
+                (2.0, 4.0),
+                (9.0, 4.0),
+                (11.0, 7.0),
+                (20.0, 7.0),
+                (20.0, 19.0),
+                (2.0, 19.0),
+                (2.0, 7.0),
+            ]),
+            line(&[(11.0, 9.0), (11.0, 16.0)]),
+            line(&[(8.0, 13.0), (11.0, 16.0), (14.0, 13.0)]),
+        ],
+        Icon::Trajectory => vec![
+            line(&[(5.0, 17.0), (9.0, 8.0), (13.0, 14.0), (17.0, 5.0)]),
+            dot(4.0, 18.0, 2.0),
+            dot(18.0, 4.0, 2.0),
+        ],
+        Icon::Strips => vec![
+            line(&[(4.0, 3.0), (4.0, 19.0)]),
+            line(&[(11.0, 3.0), (11.0, 19.0)]),
+            line(&[(18.0, 3.0), (18.0, 19.0)]),
+            line(&[(4.0, 8.0), (11.0, 8.0)]),
+            line(&[(11.0, 14.0), (18.0, 14.0)]),
+        ],
+        Icon::Palette => vec![
+            dot(11.0, 11.0, 9.0),
+            dot(7.5, 8.5, 1.3),
+            dot(13.5, 7.5, 1.3),
+            dot(15.0, 13.0, 1.3),
+        ],
+        Icon::Gear => {
+            let c = pos2(11.0, 11.0);
+            let mut shapes = vec![dot(c.x, c.y, 5.5), dot(c.x, c.y, 2.0)];
+            for i in 0..8 {
+                let (s, co) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                shapes.push(line(&[
+                    (c.x + 5.5 * co, c.y + 5.5 * s),
+                    (c.x + 9.0 * co, c.y + 9.0 * s),
+                ]));
+            }
+            shapes
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG 2 relative luminance.
+    fn luminance(c: Color32) -> f64 {
+        let lin = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f64 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn text_contrast_is_at_least_wcag_aa() {
+        for bg in [VIEW, SIDEBAR, SURFACE, RAISED, SELECTED] {
+            for fg in [TEXT, MUTED] {
+                assert!(contrast(fg, bg) >= 4.5, "{fg:?} on {bg:?}");
+            }
+        }
+        assert!(contrast(ON_ACCENT, ACCENT) >= 4.5);
+        assert!((contrast(Color32::WHITE, Color32::BLACK) - 21.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn apply_sets_the_documented_sizes() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let style = ctx.global_style();
+        assert_eq!(style.text_styles[&TextStyle::Body].size, FONT_BODY);
+        assert_eq!(style.visuals.widgets.active.bg_stroke, focus_stroke());
+        assert!(style.visuals.dark_mode);
+    }
+}

@@ -217,6 +217,23 @@ texts! {
         "Ada folder yang belum selesai dari proses sebelumnya di folder keluaran. RUSTATION tidak menghapusnya; periksa lalu hapus sendiri bila tidak dipakai.",
         "The output folder holds unfinished folders of earlier runs. RUSTATION does not delete them; check them and delete them yourself if not needed."
     ),
+    View3d => ("Tampilan 3D", "3D view"),
+    ViewTop => ("Tampak atas", "Top view"),
+    ViewPerspective => ("Perspektif", "Perspective"),
+    ViewFit => ("Paskan", "Fit"),
+    ColorHeight => ("Tinggi", "Height"),
+    ColorIntensity => ("Intensitas", "Intensity"),
+    ColorLine => ("Jalur terbang", "Flight line"),
+    ColorReturn => ("Nomor return", "Return number"),
+    ColorRgb => ("RGB", "RGB"),
+    PointTwoPx => ("2 px", "2 px"),
+    PointOnePx => ("1 px", "1 px"),
+    PointsShown => ("Titik tampil / total", "Points shown / total"),
+    ViewerEmpty => ("Belum ada point cloud.", "No point cloud yet."),
+    ViewerNoPoints => ("Berkas tidak berisi titik.", "The file has no points."),
+    ViewerLoading => ("Memuat point cloud", "Loading point cloud"),
+    ViewerError => ("Point cloud tidak bisa dibuka", "Cannot open the point cloud"),
+    ViewerStopped => ("Pemuatan berhenti tak terduga.", "Loading stopped unexpectedly."),
 }
 
 pub fn flight_of(lang: Lang, i: usize, n: usize) -> String {
