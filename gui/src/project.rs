@@ -1,0 +1,678 @@
+//! A project: a folder with `rustation-project.yaml`.
+
+use crate::options::{self, Field, Group, Values};
+use crate::yaml::{self, FileError, Reason};
+use std::path::{Path, PathBuf};
+use yaml_rust2::Yaml;
+use yaml_rust2::yaml::Hash;
+
+pub const FILE_NAME: &str = "rustation-project.yaml";
+/// Prefix of an output that is still being written.
+pub const UNFINISHED: &str = "_unfinished_";
+/// 2 added the processing options; 1 (without them) is still read.
+const VERSION: i64 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    NotStarted,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+    /// Was running when the application stopped.
+    Interrupted,
+}
+
+impl State {
+    const ALL: [(Self, &'static str); 6] = [
+        (Self::NotStarted, "not_started"),
+        (Self::Running, "running"),
+        (Self::Done, "done"),
+        (Self::Failed, "failed"),
+        (Self::Cancelled, "cancelled"),
+        (Self::Interrupted, "interrupted"),
+    ];
+
+    fn code(self) -> &'static str {
+        Self::ALL
+            .iter()
+            .find(|(s, _)| *s == self)
+            .map_or("", |p| p.1)
+    }
+
+    fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.iter().find(|(_, c)| *c == code).map(|p| p.0)
+    }
+}
+
+/// Report line that stands where lines were cut.
+pub const CUT: &str = "report_cut";
+/// Report line that names the folder of a finished result.
+pub const OUTPUT: &str = "output: ";
+
+/// The first and last lines within the limits, with [`CUT`] where the middle was. The end of a
+/// report holds the GCP and strip numbers, so the last line always stays.
+pub(crate) fn cut(lines: &[String], max_lines: usize, max_bytes: usize) -> Vec<String> {
+    let size = |l: &[String]| l.iter().map(String::len).sum::<usize>();
+    if lines.len() <= max_lines && size(lines) <= max_bytes {
+        return lines.to_vec();
+    }
+    let mut used = 0;
+    let mut fits = |l: &&String| {
+        used += l.len();
+        used <= max_bytes / 2
+    };
+    let head = lines
+        .iter()
+        .take(max_lines / 2)
+        .take_while(|l| fits(l))
+        .count();
+    let mut used = 0;
+    let tail = lines[head..]
+        .iter()
+        .rev()
+        .take(max_lines - max_lines / 2)
+        .take_while(|l| {
+            used += l.len();
+            used <= max_bytes / 2
+        })
+        .count()
+        .max(1)
+        .min(lines.len() - head);
+    let mut out = lines[..head].to_vec();
+    out.push(CUT.to_owned());
+    out.extend_from_slice(&lines[lines.len() - tail..]);
+    out
+}
+
+/// Settings of one group that a flight may use instead of the project's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Own {
+    /// Switched off keeps the values for later.
+    pub on: bool,
+    pub values: Values,
+}
+
+/// Why a flight folder cannot be processed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Issue {
+    Unreadable,
+    Missing(&'static str),
+    Multiple(&'static str),
+}
+
+/// Exactly one `.sbg`, `.hesai` and `.ys` in the root of the folder.
+pub fn check_flight(folder: &Path) -> Vec<Issue> {
+    const KINDS: [&str; 3] = ["sbg", "hesai", "ys"];
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return vec![Issue::Unreadable];
+    };
+    let mut count = [0u32; 3];
+    for path in entries.flatten().map(|e| e.path()) {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if let Some(i) = KINDS.iter().position(|k| ext.eq_ignore_ascii_case(k))
+            && path.is_file()
+        {
+            count[i] += 1;
+        }
+    }
+    KINDS
+        .iter()
+        .zip(count)
+        .filter_map(|(&kind, n)| match n {
+            0 => Some(Issue::Missing(kind)),
+            1 => None,
+            _ => Some(Issue::Multiple(kind)),
+        })
+        .collect()
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Flight {
+    /// Unique in the project; the stem of its output file.
+    pub name: String,
+    pub folder: PathBuf,
+    pub state: State,
+    /// `key: value` lines printed by the pipeline.
+    pub report: Vec<String>,
+    /// Error text of the last failed run.
+    pub error: Vec<String>,
+    /// Trajectory settings of this flight instead of the project's.
+    pub trajectory: Option<Own>,
+    /// Calibration settings of this flight instead of the project's.
+    pub calib: Option<Own>,
+    /// The options the last finished result was made with.
+    pub used: Values,
+    /// Not saved: what [`check_flight`] found last.
+    pub issues: Vec<Issue>,
+}
+
+impl Flight {
+    /// The folder name of a finished result that the current state is not about: a later run
+    /// failed, was cancelled or still runs.
+    pub fn earlier_result(&self) -> Option<&str> {
+        (self.state != State::Done)
+            .then(|| self.report.iter().find_map(|l| l.strip_prefix(OUTPUT)))
+            .flatten()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddError {
+    NotAbsolute,
+    NotFolder,
+    NotUnicode,
+    Duplicate,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Project {
+    pub dir: PathBuf,
+    pub name: String,
+    pub output: PathBuf,
+    pub options: Values,
+    pub flights: Vec<Flight>,
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\', ':'])
+        && !is_unfinished(name)
+}
+
+/// Starts with [`UNFINISHED`] in any case (Windows file names ignore case).
+fn is_unfinished(name: &str) -> bool {
+    name.get(..UNFINISHED.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(UNFINISHED))
+}
+
+/// Folders of runs that never finished, or could not be renamed, in the output folder. They are
+/// shown to the user, never removed.
+pub fn leftovers(output: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(output) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| is_unfinished(n))
+        .collect();
+    names.sort();
+    names
+}
+
+/// A missing key is `None`; anything but a mapping of known options to strings is an error.
+fn read_values(h: &Hash, key: &str) -> Result<Option<Values>, ()> {
+    let Some(map) = yaml::get(h, key) else {
+        return Ok(None);
+    };
+    map.as_hash()
+        .ok_or(())?
+        .iter()
+        .map(|(k, v)| {
+            let k = k.as_str().ok_or(())?;
+            let field = *Field::ALL.iter().find(|f| f.key() == k).ok_or(())?;
+            Ok((field, v.as_str().ok_or(())?.to_owned()))
+        })
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
+fn values_yaml(v: &Values) -> Yaml {
+    let mut h = Hash::new();
+    for (field, value) in v {
+        yaml::put(&mut h, field.key(), yaml::string(value));
+    }
+    Yaml::Hash(h)
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+impl Project {
+    /// A new project in `dir` (created if needed). Refuses a folder that already holds one.
+    pub fn create(dir: &Path, name: &str) -> Result<Self, FileError> {
+        let file = dir.join(FILE_NAME);
+        if !dir.is_absolute() {
+            return Err(yaml::fail(dir, Reason::NotFullPath));
+        }
+        if dir.to_str().is_none() {
+            return Err(yaml::fail(dir, Reason::NotUnicode));
+        }
+        if file.exists() {
+            return Err(yaml::fail(&file, Reason::ProjectExists));
+        }
+        let project = Self {
+            dir: dir.to_owned(),
+            name: name.to_owned(),
+            output: dir.join("output"),
+            options: Values::new(),
+            flights: Vec::new(),
+        };
+        project.save()?;
+        Ok(project)
+    }
+
+    /// Loads the project in `dir`; a flight left "running" becomes "interrupted".
+    pub fn open(dir: &Path) -> Result<Self, FileError> {
+        let file = dir.join(FILE_NAME);
+        if !dir.is_absolute() {
+            return Err(yaml::fail(dir, Reason::NotFullPath));
+        }
+        let h = yaml::read(&file)?;
+        let bad = |what: &str| yaml::fail(&file, Reason::BadKey(what.to_owned()));
+        if !matches!(
+            yaml::get(&h, "version").and_then(Yaml::as_i64),
+            Some(1..=VERSION)
+        ) {
+            return Err(yaml::fail(&file, Reason::ProjectVersion));
+        }
+        let text = |h: &Hash, k: &str| yaml::get(h, k).and_then(Yaml::as_str).map(str::to_owned);
+        let name = text(&h, "name").ok_or_else(|| bad("name"))?;
+        let output = PathBuf::from(text(&h, "output").ok_or_else(|| bad("output"))?);
+        if !output.is_absolute() {
+            return Err(bad("output"));
+        }
+        let list = yaml::get(&h, "flights")
+            .and_then(Yaml::as_vec)
+            .ok_or_else(|| bad("flights"))?;
+        let mut flights: Vec<Flight> = Vec::new();
+        for item in list {
+            let f = item.as_hash().ok_or_else(|| bad("flights"))?;
+            let name = text(f, "name").ok_or_else(|| bad("flights.name"))?;
+            // The name becomes a file name in the output folder: nothing may escape it.
+            if !valid_name(&name)
+                || flights
+                    .iter()
+                    .any(|o| o.name.to_lowercase() == name.to_lowercase())
+            {
+                return Err(bad("flights.name"));
+            }
+            let folder = PathBuf::from(text(f, "folder").ok_or_else(|| bad("flights.folder"))?);
+            if !folder.is_absolute() {
+                return Err(bad("flights.folder"));
+            }
+            let state = text(f, "state")
+                .and_then(|s| State::from_code(&s))
+                .ok_or_else(|| bad("flights.state"))?;
+            let values =
+                |key: &str| read_values(f, key).map_err(|()| bad(&format!("flights.{key}")));
+            // without the flag (as first written) the settings are on
+            let own = |key: &str| -> Result<Option<Own>, FileError> {
+                let on = match yaml::get(f, &format!("{key}_on")) {
+                    None => true,
+                    Some(v) => v
+                        .as_bool()
+                        .ok_or_else(|| bad(&format!("flights.{key}_on")))?,
+                };
+                Ok(values(key)?.map(|values| Own { on, values }))
+            };
+            let (trajectory, calib) = (own("trajectory")?, own("calib")?);
+            let used = values("used")?.unwrap_or_default();
+            flights.push(Flight {
+                trajectory,
+                calib,
+                used,
+                name,
+                state: if state == State::Running {
+                    State::Interrupted
+                } else {
+                    state
+                },
+                report: yaml::string_list(f, "report").ok_or_else(|| bad("flights.report"))?,
+                error: yaml::string_list(f, "error").ok_or_else(|| bad("flights.error"))?,
+                issues: check_flight(&folder),
+                folder,
+            });
+        }
+        Ok(Self {
+            dir: dir.to_owned(),
+            name,
+            output,
+            options: read_values(&h, "options")
+                .map_err(|()| bad("options"))?
+                .unwrap_or_default(),
+            flights,
+        })
+    }
+
+    /// Writes the project. Reports are cut as far as needed for the file to stay storable.
+    pub fn save(&self) -> Result<(), FileError> {
+        let file = self.dir.join(FILE_NAME);
+        let mut budget = usize::MAX;
+        loop {
+            match yaml::write(&file, self.to_yaml(budget)) {
+                Err(e) if e.reason == Reason::NotStorable && budget > 0 => {
+                    budget = if budget == usize::MAX {
+                        1 << 20
+                    } else {
+                        budget / 2
+                    };
+                }
+                done => return done,
+            }
+        }
+    }
+
+    /// `budget`: most bytes of each report and error list.
+    fn to_yaml(&self, budget: usize) -> Hash {
+        let list = |l: &[String]| yaml::strings(&cut(l, usize::MAX, budget));
+        let path = |p: &Path| yaml::string(&p.to_string_lossy());
+        let flights = self.flights.iter().map(|f| {
+            let mut h = Hash::new();
+            yaml::put(&mut h, "name", yaml::string(&f.name));
+            yaml::put(&mut h, "folder", path(&f.folder));
+            yaml::put(&mut h, "state", yaml::string(f.state.code()));
+            yaml::put(&mut h, "report", list(&f.report));
+            yaml::put(&mut h, "error", list(&f.error));
+            for (key, v) in [("trajectory", &f.trajectory), ("calib", &f.calib)] {
+                if let Some(own) = v {
+                    yaml::put(&mut h, key, values_yaml(&own.values));
+                    if !own.on {
+                        yaml::put(&mut h, &format!("{key}_on"), Yaml::Boolean(false));
+                    }
+                }
+            }
+            yaml::put(&mut h, "used", values_yaml(&f.used));
+            Yaml::Hash(h)
+        });
+        let mut h = Hash::new();
+        yaml::put(&mut h, "version", Yaml::Integer(VERSION));
+        yaml::put(&mut h, "name", yaml::string(&self.name));
+        yaml::put(&mut h, "output", path(&self.output));
+        yaml::put(&mut h, "options", values_yaml(&self.options));
+        yaml::put(&mut h, "flights", Yaml::Array(flights.collect()));
+        h
+    }
+
+    /// The options that processing flight `i` would use now, canonical.
+    pub fn effective(&self, i: usize) -> Values {
+        let Some(f) = self.flights.get(i) else {
+            return Values::new();
+        };
+        let mut all = self.options.clone();
+        for (group, own) in [
+            (Group::Trajectory, &f.trajectory),
+            (Group::Calibration, &f.calib),
+        ] {
+            if let Some(own) = own.as_ref().filter(|o| o.on) {
+                all.retain(|k, _| k.group() != group);
+                let own = own.values.iter().filter(|(k, _)| k.group() == group);
+                all.extend(own.map(|(k, v)| (*k, v.clone())));
+            }
+        }
+        options::canonical(&all)
+    }
+
+    /// A finished flight whose result was made with other options.
+    pub fn outdated(&self, i: usize) -> bool {
+        self.flights.get(i).is_some_and(|f| {
+            f.state == State::Done && options::canonical(&f.used) != self.effective(i)
+        })
+    }
+
+    /// Adds a flight folder, also one with [`Issue`]s. Does not save.
+    pub fn add_flight(&mut self, folder: &Path) -> Result<(), AddError> {
+        if !folder.is_absolute() {
+            return Err(AddError::NotAbsolute);
+        }
+        if folder.to_str().is_none() {
+            return Err(AddError::NotUnicode);
+        }
+        if !folder.is_dir() {
+            return Err(AddError::NotFolder);
+        }
+        if self.flights.iter().any(|f| same_folder(&f.folder, folder)) {
+            return Err(AddError::Duplicate);
+        }
+        let base = folder
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.trim_start_matches('_'))
+            .filter(|n| valid_name(n))
+            .unwrap_or("flight");
+        let taken = |n: &str| {
+            self.flights
+                .iter()
+                .any(|f| f.name.to_lowercase() == n.to_lowercase())
+        };
+        let mut name = base.to_owned();
+        let mut k = 1;
+        while taken(&name) {
+            k += 1;
+            name = format!("{base}_{k}");
+        }
+        self.flights.push(Flight {
+            name,
+            folder: folder.to_owned(),
+            state: State::NotStarted,
+            report: Vec::new(),
+            error: Vec::new(),
+            trajectory: None,
+            calib: None,
+            used: Values::new(),
+            issues: check_flight(folder),
+        });
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A fresh folder per test, under the system temp folder.
+    pub(crate) fn temp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rustation-gui-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A folder that passes [`check_flight`].
+    pub(crate) fn flight(parent: &Path, name: &str) -> PathBuf {
+        let dir = parent.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["a.sbg", "a.HESAI", "a.ys"] {
+            std::fs::write(dir.join(f), "").unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn round_trip_with_spaces_and_non_ascii_names() {
+        let root = temp("roundtrip");
+        let dir = root.join("Proyek Ünïcode 測量");
+        let mut p = Project::create(&dir, "nama: \"aneh\" #1\n'baris'").unwrap();
+        p.add_flight(&flight(&root, "terbang satu é")).unwrap();
+        p.add_flight(&flight(&root.join("lain"), "terbang satu é"))
+            .unwrap();
+        assert_eq!(p.flights[1].name, "terbang satu é_2");
+        p.flights[0].state = State::Done;
+        p.flights[0].report = vec!["points_written: 10".into(), "crs: EPSG:1".into()];
+        p.flights[1].state = State::Failed;
+        p.flights[1].error = vec![r#"error: C:\x\y "z": no"#.into(), "true".into(), "".into()];
+        p.save().unwrap();
+        assert_eq!(Project::open(&dir).unwrap(), p);
+        assert!(Project::create(&dir, "again").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn options_are_stored_and_version_1_still_opens() {
+        let root = temp("options");
+        let abs = root.to_string_lossy().replace('\\', "/");
+        std::fs::write(
+            root.join(FILE_NAME),
+            format!("version: 1\nname: p\noutput: '{abs}'\nflights:\n- name: f\n  folder: '{abs}'\n  state: done\n"),
+        )
+        .unwrap();
+        let mut p = Project::open(&root).unwrap();
+        assert!(p.options.is_empty() && p.flights[0].used.is_empty());
+        assert!(!p.outdated(0));
+
+        // a field without effect does not make the result old
+        p.options.insert(Field::Lat, "1".into());
+        assert!(!p.outdated(0));
+        p.options.insert(Field::ScanAngle, "30".into());
+        assert!(p.outdated(0));
+        p.flights[0].used = p.effective(0);
+        assert!(!p.outdated(0));
+
+        // the flight's own settings replace the whole group, and only that group
+        p.options.insert(Field::Source, "own".into());
+        let own = |values| Some(Own { on: true, values });
+        p.flights[0].trajectory = own(Values::new());
+        p.flights[0].calib = own(Values::from([(Field::CalibFolder, "c \"x\" #".into())]));
+        assert_eq!(
+            p.effective(0),
+            Values::from([
+                (Field::CalibFolder, "c \"x\" #".into()),
+                (Field::ScanAngle, "30".into())
+            ])
+        );
+        p.save().unwrap();
+        let q = Project::open(&root).unwrap();
+        assert_eq!(q.options, p.options);
+        assert_eq!(q.flights, p.flights);
+
+        let text = std::fs::read_to_string(root.join(FILE_NAME)).unwrap();
+        for bad in ["\"nonsense\": \"x\"", "\"scan_angle_deg\": [1]"] {
+            let changed = text.replacen("\"scan_angle_deg\": \"30\"", bad, 1);
+            assert_ne!(changed, text);
+            std::fs::write(root.join(FILE_NAME), changed).unwrap();
+            assert!(Project::open(&root).is_err(), "{bad}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn settings_switched_off_are_kept() {
+        let root = temp("off");
+        let abs = root.to_string_lossy().replace('\\', "/");
+        // version 2 as first written: no flag means on
+        std::fs::write(
+            root.join(FILE_NAME),
+            format!("version: 2\nname: p\noutput: '{abs}'\nflights:\n- name: f\n  folder: '{abs}'\n  state: done\n  calib: {{scan_angle_deg: '1', calib_folder: c}}\n"),
+        )
+        .unwrap();
+        let mut p = Project::open(&root).unwrap();
+        assert!(p.flights[0].calib.as_ref().is_some_and(|o| o.on));
+        assert_eq!(p.effective(0).get(&Field::CalibFolder).unwrap(), "c");
+        p.flights[0].calib.as_mut().unwrap().on = false;
+        assert!(p.effective(0).is_empty());
+        p.save().unwrap();
+        let q = Project::open(&root).unwrap();
+        assert_eq!(q.flights, p.flights);
+        assert_eq!(q.flights[0].calib.as_ref().unwrap().values.len(), 2);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn long_reports_are_cut_and_never_make_the_project_unsavable() {
+        let lines: Vec<String> = (0..10).map(|i| format!("k{i}: v")).collect();
+        assert_eq!(cut(&lines, 10, 1000), lines);
+        assert_eq!(
+            cut(&lines, 4, 1000),
+            ["k0: v", "k1: v", CUT, "k8: v", "k9: v"]
+        );
+        assert_eq!(cut(&lines, 10, 0), [CUT, "k9: v"]);
+
+        let root = temp("big");
+        let mut p = Project::create(&root, "p").unwrap();
+        for i in 0..20 {
+            p.add_flight(&flight(&root, &format!("f{i}"))).unwrap();
+            p.flights[i].report = (0..2000)
+                .map(|k| format!("k{k}: {}", "é".repeat(200)))
+                .collect();
+        }
+        p.save().unwrap();
+        let q = Project::open(&root).unwrap();
+        for f in &q.flights {
+            assert!(f.report.contains(&CUT.to_owned()));
+            assert!(f.report.last().unwrap().starts_with("k1999: "));
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn running_becomes_interrupted_on_open() {
+        let root = temp("interrupted");
+        let mut p = Project::create(&root, "p").unwrap();
+        p.add_flight(&flight(&root, "f")).unwrap();
+        p.flights[0].state = State::Running;
+        p.save().unwrap();
+        let q = Project::open(&root).unwrap();
+        assert_eq!(q.flights[0].state, State::Interrupted);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn flight_problems_and_refused_folders() {
+        let root = temp("import");
+        let mut p = Project::create(&root, "p").unwrap();
+        let f = flight(&root, "f");
+        std::fs::write(f.join("b.sbg"), "").unwrap();
+        std::fs::remove_file(f.join("a.ys")).unwrap();
+        p.add_flight(&f).unwrap();
+        assert_eq!(
+            p.flights[0].issues,
+            [Issue::Multiple("sbg"), Issue::Missing("ys")]
+        );
+        assert_eq!(p.add_flight(&f.join(".")), Err(AddError::Duplicate));
+        assert_eq!(p.add_flight(&root.join("none")), Err(AddError::NotFolder));
+        assert_eq!(
+            p.add_flight(Path::new("relative")),
+            Err(AddError::NotAbsolute)
+        );
+        assert_eq!(check_flight(&root.join("none")), [Issue::Unreadable]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn malformed_files_are_errors() {
+        let root = temp("malformed");
+        let file = root.join(FILE_NAME);
+        let abs = root.to_string_lossy().replace('\\', "/");
+        let head = format!("version: 1\nname: p\noutput: '{abs}'\n");
+        let flight = |name: &str, state: &str| {
+            format!("{head}flights:\n- name: '{name}'\n  folder: '{abs}'\n  state: {state}\n")
+        };
+        std::fs::write(&file, flight("ok", "done")).unwrap();
+        assert!(Project::open(&root).is_ok());
+        let deep = "[".repeat(100_000);
+        let bad = [
+            String::new(),
+            "[".into(),
+            "just text".into(),
+            "a: &x [1]\nb: *x\n".into(),
+            deep,
+            "version: 3\n".into(),
+            head.clone(),
+            format!("{head}flights: 3\n"),
+            format!("{head}flights: [3]\n"),
+            format!("{head}flights: []\n---\nb: 2\n"),
+            "version: 1\nname: p\noutput: rel\nflights: []\n".into(),
+            flight("../evil", "done"),
+            flight("a\\b", "done"),
+            flight("..", "done"),
+            flight("_UnFinished_x", "done"),
+            flight("ok", "finished"),
+            format!("{}  report: [1]\n", flight("ok", "done")),
+        ];
+        for src in bad {
+            std::fs::write(&file, &src).unwrap();
+            let head: String = src.chars().take(60).collect();
+            assert!(Project::open(&root).is_err(), "{head}");
+        }
+        std::fs::write(&file, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(Project::open(&root).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

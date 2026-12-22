@@ -1,0 +1,89 @@
+//! The settings screens: one function per page, all working on a [`Form`].
+
+pub mod calibration;
+pub mod processing;
+pub mod trajectory;
+
+use eframe::egui;
+use rustation_gui::options::{self, Field, Problem, Values};
+use rustation_gui::probe::{self, Files};
+use rustation_gui::text::{self, Lang, Text};
+
+/// A text field with its label, also for screen readers.
+pub fn field(ui: &mut egui::Ui, label: &str, value: &mut String) -> egui::Response {
+    let id = ui.label(label).id;
+    ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY))
+        .labelled_by(id)
+}
+
+/// The state of one set of options while its pages are drawn.
+pub struct Form<'a> {
+    pub lang: Lang,
+    pub values: &'a mut Values,
+    pub problems: Vec<(Field, Problem)>,
+    /// A field was left or a choice was made: time to save.
+    pub save: bool,
+}
+
+impl<'a> Form<'a> {
+    /// `files` is what was last found on disk; drawing never looks itself.
+    pub fn new(lang: Lang, values: &'a mut Values, files: &Files) -> Self {
+        let mut problems = options::check(values);
+        problems.extend(probe::problems(values, files).unwrap_or_default());
+        Self {
+            lang,
+            problems,
+            values,
+            save: false,
+        }
+    }
+
+    pub fn get(&self, f: Field) -> &str {
+        options::get(self.values, f)
+    }
+
+    pub fn relevant(&self, f: Field) -> bool {
+        options::relevant(self.values, f)
+    }
+
+    /// The problem of the field, in words, right below it.
+    pub fn problem(&self, ui: &mut egui::Ui, f: Field) {
+        for &(_, why) in self.problems.iter().filter(|p| p.0 == f) {
+            ui.strong(text::field_problem(self.lang, f, why));
+        }
+    }
+
+    pub fn note(&self, ui: &mut egui::Ui, note: Text) {
+        ui.small(note.get(self.lang));
+    }
+
+    /// A text field, if it has any effect.
+    pub fn input(&mut self, ui: &mut egui::Ui, f: Field) {
+        if !self.relevant(f) {
+            return;
+        }
+        let mut s = self.values.get(&f).cloned().unwrap_or_default();
+        let response = field(ui, text::field_label(self.lang, f), &mut s);
+        if response.changed() {
+            self.values.insert(f, s);
+        }
+        self.save |= response.lost_focus();
+        self.problem(ui, f);
+    }
+
+    /// Radio buttons; the empty string is the default choice.
+    pub fn choice(&mut self, ui: &mut egui::Ui, f: Field, choices: &[(&str, Text)]) {
+        if !self.relevant(f) {
+            return;
+        }
+        ui.label(text::field_label(self.lang, f));
+        for &(value, label) in choices {
+            let on = self.get(f) == value;
+            if ui.radio(on, label.get(self.lang)).clicked() && !on {
+                self.values.insert(f, value.to_owned());
+                self.save = true;
+            }
+        }
+        self.problem(ui, f);
+    }
+}

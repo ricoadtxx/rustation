@@ -5,11 +5,15 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ## Unreleased
 
 ### Changed
+- `rustation ppk` and `sbet` stop before RTKLIB runs when `--base-llh` is more than 100 km from the flight, and name the sign or latitude/longitude swap that would fix it.
+- Desktop application: every processing run writes into its own result folder `<output>/<name>/` (`<name>_2`, ...) instead of a single `.laz` file.
 - Survey line detection keeps only lines parallel to the flight's main axis (within 5 degrees; the axis with the most parallel flight time): transit, turn and cross legs are no longer survey lines. sample1 now gives 14 lines, matching the flight plan (was 19). Changes the per-line output of `rustation ppk` and `point_source_id` in `rustation process`.
 - The scanner model is the YellowScan Qube 640 (was written Qube 240). `geo::QUBE240_AXIS_MAP` is renamed `QUBE640_AXIS_MAP`; its value, measured from flight data, is unchanged.
 
 ### Added
+- Desktop application: trajectory wizard (real-time EKF, or own PPK + INS trajectory), calibration settings with typed or file overrides, GCP file, strip adjustment and scan angle limit, per project and per flight; "Process again" after a change. Paths can be pasted, removing a flight asks first, and cancel also stops the RTKLIB programs.
 - Photo time, camera mounting, projection and JPEG decoding (library `rustation-camera`, no command yet), with `rustation_parse::summary::sbg_event_times` and `rustation_geo::AxisMap::to_rot_from`. Conventions and the 0.25 s photo latency are measured on two flights (`docs/research/kamera.md`).
+- Desktop application `rustation-gui` (first part): Indonesian and English, project folders, import of several flights with a check of their files, "Process all" that resumes after a cancel or crash, a progress window with cancel, and the result of every flight. It runs the `rustation` program beside it.
 - `rustation process --adjust` also writes `<out_stem>_report.html`: a self-contained page (printable to PDF) with the strip statistics before and after, per survey line, the GCP residuals and the solver figures. No correction values, positions or file names.
 - `rustation process` prints which calibration it used (`calibration: flight|user`, `overrides: applied|none`); the report repeats it.
 - `rustation process --apply-adjust <file>` reprocesses in one pass with the corrections of an earlier `<out_stem>_adjust.txt` (same flight, `--trajectory`, `--calib` and `--overrides`; the file records the kind of each input and is refused on a mismatch; cannot be combined with `--adjust`). The summary shows `adjust: solved|applied|none`.
