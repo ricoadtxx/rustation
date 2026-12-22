@@ -150,7 +150,8 @@ impl App {
         });
 
         // a clicked row stays in the list when the choice moves on
-        let choice = clicked.and_then(|i| {
+        // the row in use stays as it is stored: another path to the same file outdates results
+        let choice = clicked.filter(|&i| row != Some(i)).and_then(|i| {
             let file = files.get(i)?;
             Some((
                 i,
@@ -186,7 +187,8 @@ impl App {
                     project.options.insert(field, path);
                 }
                 Err(path) => {
-                    let detail = text::not_unicode(self.settings.lang, &path.to_string_lossy());
+                    let detail =
+                        text::not_unicode(self.settings.lang, &mask_path(&path.to_string_lossy()));
                     self.notice = Some((Text::PathError, detail));
                     return;
                 }
@@ -238,7 +240,7 @@ impl App {
         let mut form = Form::new(lang, &mut project.options, &self.files);
         form.problem(ui, calibration_field(kind));
         egui::CollapsingHeader::new(Text::ChangeByHand.get(lang))
-            .id_salt(("by hand", kind.extension()))
+            .id_salt(("by hand", kind.extension(), &project.dir))
             .default_open(on)
             .show(ui, |ui| {
                 form.note(ui, Text::NoteByHand);

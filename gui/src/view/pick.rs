@@ -5,7 +5,7 @@ use crate::view::calibration::{calibration_field, default_calibration};
 use crate::{App, typed};
 use eframe::egui::{self, Role, WidgetInfo};
 use rfd::FileDialog;
-use rustation_gui::calib_view::{Kind, to_store};
+use rustation_gui::calib_view::{Kind, mask_path, to_store};
 use rustation_gui::options::{self, Field, Group, Values};
 use rustation_gui::project::{Project, default_location};
 use rustation_gui::strip_report;
@@ -205,7 +205,7 @@ impl App {
         match path.into_os_string().into_string() {
             Ok(s) => Some(s),
             Err(s) => {
-                let shown = s.to_string_lossy();
+                let shown = mask_path(&s.to_string_lossy());
                 let detail = text::not_unicode(self.settings.lang, &shown);
                 self.notice = Some((Text::PathError, detail));
                 None

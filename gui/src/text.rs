@@ -75,6 +75,7 @@ texts! {
     ProjectName => ("Nama proyek", "Project name"),
     ProjectLocation => ("Lokasi", "Location"),
     Browse => ("Pilih...", "Browse..."),
+    ClearField => ("Kosongkan", "Clear"),
     FilterRinex => ("Observasi RINEX", "RINEX observation"),
     FilterGcp => ("Berkas GCP", "GCP file"),
     FilterTiff => ("GeoTIFF", "GeoTIFF"),

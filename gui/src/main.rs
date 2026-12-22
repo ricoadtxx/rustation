@@ -299,7 +299,8 @@ impl App {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        if paths.is_empty() || self.busy() {
+        // the settings can only take back what was there when they opened
+        if paths.is_empty() || self.busy() || self.before.is_some() {
             return;
         }
         paths = dropped_folders(paths);
@@ -547,6 +548,11 @@ impl eframe::App for App {
         }
         let closing = ctx.input(|i| i.viewport().close_requested());
         if closing && !self.busy() && self.project.is_some() && !self.discarded {
+            // unsaved settings go first: while they are open nothing is written, nor its failure seen
+            if self.before.is_some() {
+                self.restore_settings();
+                self.dialog = None;
+            }
             self.commit_output();
             if !self.save_project() {
                 self.leaving = Some(Leave::App);
