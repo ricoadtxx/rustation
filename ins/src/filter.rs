@@ -22,16 +22,16 @@ use rustation_time::GpsTime;
 use crate::error::InsError;
 use crate::imu::ImuSample;
 use crate::mech::{NavSample, exp_so3, gravity_gradient, omega_ie, skew, step};
-use crate::tolerance::{GATE_RESET_EPOCHS, IMU_GAP_NS};
+use crate::tolerance::{GATE_RESET_EPOCHS, IMU_GAP_NS, RTS_NODE_NS};
 
-type M15 = SMatrix<f64, 15, 15>;
-type V15 = SVector<f64, 15>;
+pub(crate) type M15 = SMatrix<f64, 15, 15>;
+pub(crate) type V15 = SVector<f64, 15>;
 
-const IR: usize = 0;
-const IV: usize = 3;
-const IP: usize = 6;
-const IBA: usize = 9;
-const IBG: usize = 12;
+pub(crate) const IR: usize = 0;
+pub(crate) const IV: usize = 3;
+pub(crate) const IP: usize = 6;
+pub(crate) const IBA: usize = 9;
+pub(crate) const IBG: usize = 12;
 
 const NS_PER_S: f64 = 1e9;
 /// Half the base of the initial velocity difference (central difference over 1 s).
@@ -93,22 +93,33 @@ impl Default for InsConfig {
     }
 }
 
-/// One accepted position update, for the RTS smoother of step 4b.
+/// Kind of a smoother record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordKind {
+    /// An accepted position update.
+    Update,
+    /// A periodic node (`RTS_NODE_NS`) emitted when no update happened since the last record:
+    /// `dx = 0`, `p_prior = p_post`. It only gives the smoother a point to interpolate between.
+    Node,
+}
+
+/// One smoother record (an accepted position update or a periodic node), for the RTS of step 4b.
 ///
-/// Closed loop: after the update the error state is zero. `dx` is the correction applied to the
-/// nominal state at `t`; `prior` is the nominal state before it. `phi` maps the error state from
-/// the previous accepted update (or the start) to this update: `x_k = phi x_{k-1} + w`.
+/// Closed loop: after an update the error state is zero. `dx` is the correction applied to the
+/// nominal state at `t` (zero for a node); `prior` is the nominal state before it. `phi` maps the
+/// error state from the previous record (or the start) to this one: `x_k = phi x_{k-1} + w`.
 #[derive(Debug, Clone, Copy)]
 pub struct UpdateRecord {
+    pub kind: RecordKind,
     pub t: GpsTime,
     pub prior: NavSample,
     pub p_prior: SMatrix<f64, 15, 15>,
     pub p_post: SMatrix<f64, 15, 15>,
     pub phi: SMatrix<f64, 15, 15>,
     pub dx: SVector<f64, 15>,
-    /// Innovation (measurement minus prediction), east, north, up, metres.
-    pub innov_enu: [f64; 3],
-    pub nis: f64,
+    /// Innovation (measurement minus prediction), east, north, up, metres; `None` for a node.
+    pub innov_enu: Option<[f64; 3]>,
+    pub nis: Option<f64>,
 }
 
 /// Counts of one `forward` run.
@@ -153,16 +164,20 @@ impl Forward {
 
     /// Mean NIS of the applied updates; `NaN` when there are none.
     pub fn mean_nis(&self) -> f64 {
-        self.updates.iter().map(|u| u.nis).sum::<f64>() / self.updates.len() as f64
+        let n: Vec<f64> = self.updates.iter().filter_map(|u| u.nis).collect();
+        n.iter().sum::<f64>() / n.len() as f64
     }
 
     /// RMS of the innovations of the applied updates, east, north, up, metres.
     pub fn innovation_rms_enu(&self) -> [f64; 3] {
-        let n = self.updates.len() as f64;
+        let mut n = 0.0;
         let mut s = [0.0; 3];
-        for u in &self.updates {
-            for (a, v) in s.iter_mut().zip(u.innov_enu) {
-                *a += v * v;
+        for u in self.updates.iter().filter_map(|u| u.innov_enu) {
+            n += 1.0;
+            {
+                for (a, v) in s.iter_mut().zip(u) {
+                    *a += v * v;
+                }
             }
         }
         s.map(|v| (v / n).sqrt())
@@ -272,13 +287,7 @@ impl Ekf<'_> {
         self.p = (p + p.transpose()) * 0.5;
 
         let prior = self.s;
-        let s = &mut self.s;
-        s.r_e += dx.fixed_rows::<3>(IR);
-        s.v_e += dx.fixed_rows::<3>(IV);
-        let psi: Vector3<f64> = dx.fixed_rows::<3>(IP).into_owned();
-        s.c_eb = orthonormal(&(exp_so3(&psi) * s.c_eb));
-        s.ba += dx.fixed_rows::<3>(IBA);
-        s.bg += dx.fixed_rows::<3>(IBG);
+        self.s = correct(&prior, &dx);
 
         // ENU innovation: rotate to NED, then down -> up
         let n = r_ne.transpose() * y;
@@ -286,16 +295,31 @@ impl Ekf<'_> {
         Ok((
             Some(nis),
             Some(UpdateRecord {
+                kind: RecordKind::Update,
                 t,
                 prior,
                 p_prior,
                 p_post: self.p,
                 phi,
                 dx,
-                innov_enu: [n.y, n.x, -n.z],
-                nis,
+                innov_enu: Some([n.y, n.x, -n.z]),
+                nis: Some(nis),
             }),
         ))
+    }
+}
+
+/// Apply an error-state correction (truth minus estimate) to a nominal state, closed loop:
+/// `r += dr`, `v += dv`, `C = exp([psi]x) C`, biases added.
+pub(crate) fn correct(s: &NavSample, dx: &V15) -> NavSample {
+    let psi: Vector3<f64> = dx.fixed_rows::<3>(IP).into_owned();
+    NavSample {
+        t: s.t,
+        r_e: s.r_e + dx.fixed_rows::<3>(IR),
+        v_e: s.v_e + dx.fixed_rows::<3>(IV),
+        c_eb: orthonormal(&(exp_so3(&psi) * s.c_eb)),
+        ba: s.ba + dx.fixed_rows::<3>(IBA),
+        bg: s.bg + dx.fixed_rows::<3>(IBG),
     }
 }
 
@@ -451,6 +475,7 @@ pub fn forward(
     };
     let p0 = ekf.p;
     let mut streak = 0;
+    let mut last_rec = start.t;
     let i0 = imu.partition_point(|s| s.t <= start.t);
     let mut nav = Vec::with_capacity(imu.len() - i0);
     let mut updates = Vec::new();
@@ -483,6 +508,7 @@ pub fn forward(
                     stats.used += 1;
                     stats.forced += usize::from(force);
                     streak = 0;
+                    last_rec = u.t;
                     updates.push(u);
                 }
                 None => {
@@ -493,6 +519,20 @@ pub fn forward(
         }
         ekf.predict(s, s.t);
         nav.push(ekf.s);
+        if s.t.as_ns() - last_rec.as_ns() >= RTS_NODE_NS {
+            last_rec = s.t;
+            updates.push(UpdateRecord {
+                kind: RecordKind::Node,
+                t: s.t,
+                prior: ekf.s,
+                p_prior: ekf.p,
+                p_post: ekf.p,
+                phi: std::mem::replace(&mut ekf.phi_acc, M15::identity()),
+                dx: V15::zeros(),
+                innov_enu: None,
+                nis: None,
+            });
+        }
     }
     Ok(Forward {
         nav,
@@ -503,32 +543,32 @@ pub fn forward(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::mech::gravity;
     use rustation_geo::wgs84::ecef_to_geodetic;
     use rustation_geo::{Sample, Trajectory};
 
-    const T0: i64 = 1_000_000_000_000_000_000;
+    pub(crate) const T0: i64 = 1_000_000_000_000_000_000;
 
-    fn tn(ms: i64) -> GpsTime {
+    pub(crate) fn tn(ms: i64) -> GpsTime {
         GpsTime::from_ns(T0 + ms * 1_000_000)
     }
 
-    struct Sim {
-        imu: Vec<ImuSample>,
-        pos: Vec<PosEpoch>,
-        traj: Trajectory,
-        truth: Vec<NavSample>, // at imu[i].t
-        lever: Vec3<Body>,
+    pub(crate) struct Sim {
+        pub imu: Vec<ImuSample>,
+        pub pos: Vec<PosEpoch>,
+        pub traj: Trajectory,
+        pub truth: Vec<NavSample>, // at imu[i].t
+        pub lever: Vec3<Body>,
     }
 
-    type Inputs = ([f64; 3], [f64; 3]);
+    pub(crate) type Inputs = ([f64; 3], [f64; 3]);
 
     /// Synthetic flight at a made-up place. The truth is integrated with the filter's own
     /// mechanization from prescribed body-frame inputs, so these tests check the EKF (linearisation,
     /// bias estimation, gating), not the integrator.
-    fn sim(
+    pub(crate) fn sim(
         secs: i64,
         speed_north: f64,
         profile: impl Fn(f64, &NavSample) -> Inputs,
@@ -601,14 +641,14 @@ mod tests {
         }
     }
 
-    fn still(_: f64, s: &NavSample) -> Inputs {
+    pub(crate) fn still(_: f64, s: &NavSample) -> Inputs {
         let f = s.c_eb.transpose() * (-gravity(&s.r_e) + 2.0 * omega_ie().cross(&s.v_e));
         let w = s.c_eb.transpose() * omega_ie();
         ([f.x, f.y, f.z], [w.x, w.y, w.z])
     }
 
     /// Level turn at 0.1 rad/s from t = 5 s.
-    fn turn(t: f64, s: &NavSample) -> Inputs {
+    pub(crate) fn turn(t: f64, s: &NavSample) -> Inputs {
         let (mut f, mut w) = still(t, s);
         if t >= 5.0 {
             w[2] += 0.1;
