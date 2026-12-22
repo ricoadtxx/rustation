@@ -51,3 +51,13 @@ Per jalur (SBET): dz −0,15 sampai −0,44 m. Sebaran antar-GCP kecil (std seki
 - Sebelum dan sesudah tidak dihitung pada sel yang sama: sesudah koreksi lebih banyak sel lolos saring std (467 ribu → 1,53 juta pasangan).
 - Batas model: hanya efek vertikal; yaw praktis tidak teramati dan ditahan prior. Peningkatan berikut: bidang per sel (efek horizontal, yaw) bila jalur 7–9 perlu diperbaiki.
 - Ambang tes (`cli/tests/gcp_data.rs`, diabaikan bawaan): strip sesudah < sebelum, strip ≤ 1,5 × vendor akhir, GCP ≤ 1,5 × vendor akhir.
+
+## Penelusuran bias tinggi −0,22 m (2026-12-22, belum terpecahkan)
+
+Dibandingkan lewat skrip yang hanya mencetak norma, kecocokan, dan sisa bias:
+- JSON misi memuat `settings.imu.refPoint` = `custom` dan `settings.imu.customRefPoint` (sama di kedua penerbangan, norma 0,07 m). Nilainya sama dengan "Reference Point Offset" di laporan SBET vendor. Pipeline kita belum memakainya.
+- Di laporan vendor lever arm antena yang dipakai nol, sedangkan JSON misi dan `.ys` memuat lever arm antena yang tidak nol. Arti fisiknya belum jelas.
+- Menggeser titik acuan LiDAR dengan `customRefPoint` mengecilkan bias menjadi −0,153 m, tidak menghapusnya. Tidak ada kombinasi ±lever arm dan ±`customRefPoint` yang sekaligus menghapus bias dan cocok dengan jarak 27,8 cm yang dicatat prototipe.
+- Bias awal vendor pada GCP yang sama 0,174 m (tanda tidak tertulis), jadi sebagian bias mungkin berasal dari base atau GCP, bukan dari rantai kita.
+
+Keputusan: frame dan lever arm tidak diubah berdasarkan satu angka bias. Bukti yang bisa memutuskan: SBET per epoch dari CloudStation, atau pergeseran horizontal antar-jalur berlawanan arah. Sampai itu ada, penerbangan tanpa GCP (sample2) bisa menyimpan bias tinggi sekitar 0,2 m; pengguna perlu GCP untuk tinggi absolut.
