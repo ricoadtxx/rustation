@@ -1,0 +1,199 @@
+# Panduan pengguna RUSTATION
+
+Versi bahasa Inggris: [guide.md](guide.md).
+
+## 1. Apa yang dikerjakan RUSTATION
+
+RUSTATION mengubah berkas mentah penerbangan LiDAR UAV YellowScan menjadi point cloud (LAS atau LAZ): menghitung trajektori, melakukan georeferensi titik, bila diminta menyesuaikan jalur terbang satu sama lain dan terhadap titik kontrol (GCP), dan bila diminta mewarnai titik dari foto udara atau ortomosaik.
+
+Perangkat yang didukung: YellowScan Qube 640 dengan pemindai Hesai XT32M2X. Sensor lain belum didukung.
+
+Aplikasi ini belum menjamin akurasi. Periksa setiap hasil terhadap titik kontrol Anda sendiri.
+
+## 2. Yang dibutuhkan
+
+- Windows 10 atau 11, 64-bit (x86_64).
+- Kartu grafis yang mendukung DirectX 12 atau Vulkan, untuk tampilan 3D.
+- Ruang disk kosong untuk berkas penerbangan dan hasil. Satu penerbangan mentah bisa beberapa gigabyte.
+- Memori: pewarnaan dari foto butuh sekitar 2 GB.
+- Untuk pekerjaan survei: data observasi GNSS base station (RINEX) dan koordinat base station.
+
+## 3. Unduh, periksa, ekstrak
+
+1. Dari https://github.com/ricoadtxx/rustation/releases unduh `rustation-<versi>-x86_64-pc-windows-msvc.zip` dan berkas bernama sama berakhiran `.zip.sha256`.
+2. Buka PowerShell di folder unduhan, jalankan dengan nama berkas yang sebenarnya:
+   ```powershell
+   Get-FileHash .\rustation-<versi>-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+   Get-Content .\rustation-<versi>-x86_64-pc-windows-msvc.zip.sha256
+   ```
+   Kedua kode panjang itu harus sama (huruf besar atau kecil tidak masalah). Bila berbeda, hapus zip dan jangan dipakai.
+3. Klik kanan zip, pilih **Extract All** (Ekstrak Semua). Biarkan semua berkas tetap bersama: `rustation-gui.exe` membutuhkan `rustation.exe` dan folder `rtklib` di sampingnya.
+4. Jalankan `rustation-gui.exe`.
+
+Program ini tidak bertanda tangan digital. Windows SmartScreen bisa menampilkan "Windows protected your PC": pilih **More info**, lalu **Run anyway**, hanya setelah kedua kode sama. Di Windows 11, **Smart App Control** bisa memblokir program sama sekali, tanpa pilihan "Run anyway". Beri tahu kami bila itu terjadi.
+
+## 4. Folder penerbangan
+
+Satu penerbangan adalah satu folder:
+
+| Isi folder | Perlu |
+|---|---|
+| tepat satu berkas `.sbg`, satu `.hesai`, dan satu `.ys` | ya |
+| `calibration\LiDAR\` berisi satu berkas `.profile` | ya, kecuali Anda memberi folder kalibrasi sendiri |
+| `calibration\Camera\` berisi satu berkas `.camera` | untuk warna dari foto |
+| `EmbeddedCameraPhotos\` berisi foto `.jpg` | untuk warna dari foto |
+| satu berkas observasi base station (`.obs`, atau RINEX seperti `.26o`) | untuk trajektori sendiri, kecuali berkasnya dipilih di aplikasi |
+
+Jangan ganti nama atau ubah berkas mentah.
+
+## 5. Proyek pertama
+
+Aplikasi terbuka dalam bahasa Indonesia. Bahasa diganti di **Pengaturan** (ikon roda gigi, kiri bawah) > **Umum** > **Bahasa**. Biarkan **Folder alat RTKLIB (opsional)** kosong.
+
+Belum ada jendela pemilih folder: ketik atau tempel jalur lengkap folder (di Explorer, tahan Shift, klik kanan folder, **Copy as path**), atau seret folder ke jendela.
+
+1. Di beranda pilih **Proyek baru**. Isi **Nama proyek** dan **Folder proyek (jalur lengkap)**, lalu **Buat proyek**. Lain kali pakai **Buka proyek**, atau kartu di **Proyek terakhir**.
+2. **Folder keluaran (jalur lengkap)**: bawaannya folder `output` di dalam folder proyek.
+3. Di **Folder penerbangan, satu jalur lengkap per baris**, isi penerbangan lalu pilih **Tambah**. Peringatan berawalan "Masalah:" berarti ada berkas yang tidak ada atau ganda.
+4. Buka **Trajektori** (ikon di kiri), halaman **Sumber trajektori**:
+   - **EKF real-time dari berkas .sbg**: bawaan, hanya untuk melihat cepat, bukan untuk pekerjaan survei (sekitar 1,7 m RMSE tinggi pada satu penerbangan uji).
+   - **Trajektori sendiri (PPK dengan base station, lalu INS)**: pakai ini untuk survei.
+     Dengan trajektori ini, pada satu penerbangan uji terukur selisih tinggi tetap sekitar 0,2 m; penyebabnya belum diketahui. Karena itu tinggi untuk survei memerlukan titik kontrol (strip adjustment plus berkas GCP, bagian 8) dan titik cek yang independen.
+     Di halaman yang sama, **SNR mask**: biarkan bawaan kecuali Anda tahu alasannya. Ia membuang sinyal satelit yang lemah, misalnya di bawah pohon.
+5. Untuk trajektori sendiri, isi halaman **Base station** (bagian 6). Halaman **Ringkasan** menunjukkan yang masih kurang. **Tutup**.
+6. Bila perlu: **Strip adjustment** (bagian 8) dan **Pewarnaan** (bagian 9).
+7. Pilih **Proses semua**. Jendela progres menampilkan langkahnya; **Batalkan** menghentikan proses. Penerbangan yang sudah selesai dilewati lain kali.
+8. Klik penerbangan yang selesai untuk melihat point cloud di tampilan 3D. Angka-angkanya ada di **Hasil: <nama>**.
+
+Pengaturan kalibrasi ada di **Pengaturan** (ikon roda gigi) > **Kalibrasi**, tampil bila ada proyek yang terbuka. Untuk mengetik nilai, pilih **Ketik nilai (halaman LiDAR dan Kamera)** di sana. Nilai LiDAR yang diketik menggantikan pemasangan semua beam; isi keenamnya atau kosongkan semua.
+
+Pengaturan berlaku untuk seluruh proyek. Di dalam dialog, **Pengaturan untuk** memberi satu penerbangan pengaturan trajektori, kalibrasi, atau pewarnaan sendiri. Setelah ada perubahan, muncul **Proses lagi: <nama>**; hasil lama tetap disimpan.
+
+## 6. Koordinat base station
+
+Nilai yang salah di sini menggeser seluruh hasil. Periksa setiap kolom.
+
+- **Lintang base** dan **Bujur base** (WGS84): derajat desimal, atau derajat, menit, detik. Lintang selatan dan bujur barat bernilai negatif, atau diakhiri huruf S atau B (huruf yang diterima: N/S/E/W atau U/S/T/B). Desimal memakai titik. Aplikasi menampilkan **Dibaca sebagai** di bawah kolom: periksa tandanya.
+- **Tinggi base (meter)** dan jenisnya:
+  - **Tinggi elipsoid**: tinggi dari GNSS.
+  - **Tinggi ortometrik**: tinggi dari muka laut rata-rata. Anda juga perlu geoid N: **Ambil geoid N dari berkas .sbg**, atau **Ketik geoid N** (tinggi elipsoid dikurangi tinggi ortometrik).
+    Pakai N dari model geoid yang sama dengan yang dipakai membuat tinggi ortometrik Anda. Nilai di berkas `.sbg` adalah model bawaan sensor di area terbang: pakai hanya bila base berjarak paling jauh beberapa kilometer dari penerbangan.
+- Posisi yang dimaksud adalah **titik di tanah**.
+- **Tinggi antena**: jarak tegak dari titik di tanah ke antena. Pilih **Tinggi antena dari header RINEX**, atau **Ketik tinggi antena**. Isi 0 hanya bila koordinat Anda sudah di antena.
+- **Berkas observasi base**: kosongkan untuk memakai satu-satunya berkas di folder penerbangan.
+
+Bila base lebih dari 100 km dari penerbangan, proses berhenti dan menyebut kesalahan yang mungkin (tanda lintang atau bujur, atau keduanya tertukar).
+
+## 7. Berkas GCP
+
+Berkas teks biasa, paling besar 1 MiB. Baris pertama `ID X Y Z`. Lalu satu titik per baris, dipisah spasi atau tab, desimal memakai titik. Nama titik tidak boleh mengandung spasi:
+
+```text
+ID X Y Z
+<nama> <easting> <northing> <tinggi elipsoid>
+```
+
+X dan Y adalah easting dan northing UTM (WGS84) di zona yang sama dengan keluaran. Z adalah tinggi **elipsoid**, bukan tinggi dari muka laut.
+
+## 8. Strip adjustment dan GCP
+
+Buka **Strip adjustment**.
+
+- **Jalankan strip adjustment**: menyamakan tinggi antar jalur terbang yang bertumpang dan mengoreksi boresight sensor. Waktu proses sekitar dua kali lipat. Hanya efek tinggi yang dimodelkan.
+- **Berkas GCP**, tanpa strip adjustment: GCP hanya memeriksa point cloud.
+- **Berkas GCP**, dengan strip adjustment: GCP juga menggeser tinggi point cloud. RMSE GCP menjadi **bukan** uji akurasi yang independen. Sisihkan beberapa titik cek di luar berkas dan periksa sendiri di perangkat lunak GIS atau CAD.
+- **Batas sudut pindai**: hanya titik sampai sudut ini yang ditulis. Kosongkan untuk semua.
+
+## 9. Pewarnaan
+
+Buka **Pewarnaan** dan pilih **Sumber warna point cloud**.
+
+- **Tanpa warna** (bawaan).
+- **Foto udara dari penerbangan**: butuh foto dan satu berkas kalibrasi kamera (`.camera`). Kosongkan kolom folder untuk memakai `EmbeddedCameraPhotos` dan `calibration\Camera` milik penerbangan. **Latensi foto** 0.25 detik bila kosong. Ukuran foto harus sama dengan ukuran citra di kalibrasi. Pakai set `.jpg` asli yang lengkap, tanpa ada yang dihapus. Bila foto disimpan di luar folder penerbangan, isi foldernya di pengaturan pewarnaan sendiri tiap penerbangan.
+- **Ortomosaik (GeoTIFF)**: GeoTIFF RGB, 8 atau 16 bit, di **zona UTM (WGS84) yang sama** dengan keluaran, mencakup seluruh area survei.
+
+Batasan:
+
+- Halangan belum ditangani: atap dan tajuk pohon bisa mewarnai tanah di bawahnya.
+- Tidak ada pencampuran atau koreksi warna antar foto.
+- Titik yang tidak terlihat foto mana pun, atau di luar ortomosaik, berwarna hitam.
+- Seluruh ortomosaik ditampung di memori; batasnya 4 GiB setelah didekompresi. Turunkan resolusi atau potong berkasnya bila lebih besar.
+- Pemrosesan berwarna jelas lebih lama.
+
+## 10. Membaca hasil
+
+Tiap proses membuat folder baru `<keluaran>\<nama penerbangan>\` (lalu `<nama>_2`, dan seterusnya); hasil lama tidak pernah ditimpa. Isinya `<nama>.laz`. Dengan trajektori sendiri juga `<nama>.sbet`, berkas akurasi `<nama>_smrmsg.out`, dan folder kerja `<nama>_ppk` (memuat posisi base). Dengan nilai kalibrasi yang diketik juga `<nama>_overrides.yaml` (nilai kalibrasi). Dengan strip adjustment juga `<nama>_adjust.txt` (koreksi, yang merupakan nilai kalibrasi) dan `<nama>_report.html` (buka di peramban; cetak ke PDF bila perlu). Jangan bagikan `<nama>_ppk`, `<nama>_overrides.yaml`, atau `<nama>_adjust.txt`.
+
+Sistem koordinat point cloud: **UTM WGS84**, zona dipilih dari penerbangan, tinggi adalah tinggi **elipsoid**. Bila proyek Anda memakai tinggi ortometrik atau datum lain, konversikan di perangkat lunak GIS atau CAD.
+
+Angka di **Hasil** (nama angka berbahasa Inggris):
+
+| Angka | Arti |
+|---|---|
+| `points_written`, `crs` | jumlah titik dan kode EPSG |
+| `rover_l1_obs_masked_pct` | bagian pengamatan L1 rover dengan SNR di bawah mask, termasuk satelit rendah yang memang tidak dipakai |
+| `ppk_fix_pct` | persentase epoch GNSS dengan solusi fix; nilai rendah berarti trajektori lemah |
+| `sep_h_rms_m`, `sep_v_rms_m` | selisih solusi maju dan solusi terhaluskan; makin kecil makin baik |
+| `sigma_h_mean_m`, `sigma_v_mean_m` | perkiraan ketidakpastian posisi menurut filter, bukan akurasi terukur |
+| `strip_before_rmse_dz_m`, `strip_rmse_dz_m` | ketidakcocokan tinggi antar jalur sebelum dan sesudah adjustment |
+| `gcp <n>: points ... dz_m`, `gcp_rmse_dz_m` | tinggi point cloud dikurangi tinggi GCP; `none` berarti titik di dekat GCP terlalu sedikit |
+| `gcp_used`, `adjust_gcp_used` | jumlah GCP yang punya cukup titik (minimal 5 dalam 0,5 m) untuk pemeriksaan, dan untuk ikatan tinggi strip adjustment |
+| `points_colored`, `points_uncolored` | dengan pewarnaan: banyaknya titik yang mendapat warna |
+
+Setelah setiap proses dengan berkas GCP, periksa `gcp_used` dan, dengan strip adjustment, `adjust_gcp_used`: keduanya harus di atas 0 dan sama dengan jumlah titik di berkas. GCP yang titik di sekitarnya terlalu sedikit dilewati tanpa galat. Angka 0 biasanya berarti zona UTM salah, kolom X dan Y tertukar, atau titik di luar area terbang; dengan `adjust_gcp_used: 0` tinggi **tidak** diikat ke GCP mana pun.
+
+Di tampilan 3D: **Tampak atas**, **Perspektif**, **Paskan**; warna menurut tinggi, intensitas, jalur terbang, nomor return, atau RGB. Di **Timeline jalur** klik satu segmen untuk menampilkannya sendiri; **Tampilkan semua** mengembalikan.
+
+## 11. Masalah yang sering terjadi
+
+| Yang terlihat | Tindakan |
+|---|---|
+| "Masalah: berkas .ys tidak ada" (atau `.sbg`, `.hesai`), atau "ada lebih dari satu berkas" | Folder penerbangan harus berisi tepat satu dari tiap jenis. |
+| "Program pemroses tidak ditemukan" | `rustation.exe` harus di samping `rustation-gui.exe`. Ekstrak ulang seluruh zip. |
+| Alat RTKLIB tidak ditemukan | Biarkan folder `rtklib` di samping program, dan kosongkan pengaturan folder RTKLIB. |
+| "Lengkapi pengaturan dulu" | Lihat halaman **Ringkasan** dan pesan di bawah kolom. |
+| Posisi base lebih dari 100 km dari penerbangan | Periksa tanda lintang dan bujur, dan apakah keduanya tertukar. |
+| Tinggi antena tidak ada di header RINEX | Pilih **Ketik tinggi antena**. |
+| Berkas observasi base tidak ada, atau lebih dari satu | Pilih berkasnya di **Berkas observasi base**. |
+| "baris pertama harus persis: ID X Y Z" | Perbaiki berkas GCP (bagian 7). |
+| Ortomosaik ditolak karena sistem koordinatnya | Ekspor ulang di zona UTM WGS84 keluaran (pesannya menyebut kedua kode EPSG). |
+| Pewarnaan foto berhenti karena jumlah event dan foto | Jumlah foto tidak cocok dengan event kamera di berkas `.sbg`. Periksa apakah ada foto yang dihapus atau ditambah. |
+| "terputus, jalankan lagi" | Proses terpotong. Pilih **Proses semua**. |
+| Aplikasi melaporkan folder yang belum selesai di folder keluaran | RUSTATION tidak menghapusnya. Periksa, lalu hapus sendiri. Folder itu bisa memuat posisi base. |
+
+## 12. Baris perintah
+
+`rustation.exe` mengerjakan hal yang sama tanpa jendela. Di PowerShell, di folder hasil ekstrak:
+
+```powershell
+.\rustation.exe --help
+.\rustation.exe info <folder_penerbangan>
+.\rustation.exe ppk <folder_penerbangan> -o out.pos --base-llh <lat,lon,h>
+.\rustation.exe sbet <folder_penerbangan> -o out.sbet --base-llh <lat,lon,h>
+.\rustation.exe process <folder_penerbangan> -o out.laz --trajectory out.sbet
+```
+
+Opsi `process` yang berguna: `--gcp <berkas>`, `--adjust`, `--strips`, `--zone <misalnya 48S>`, `--scan-angle <derajat>`, `--calib <folder>`, `--overrides <yaml>`, `--color` (dengan `--photos`, `--camera-calib`, `--photo-latency`), `--ortho <berkas.tif>`, `--progress`. Opsi `ppk` dan `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` dengan `--geoid-n <meter>|sbg`, `--base-ant-h <meter>|header`, `--snr-mask <dB-Hz>|off`. Beri tanda kutip pada jalur yang memuat spasi.
+
+## 13. Batasan yang diketahui
+
+- Hanya Windows. Hanya Qube 640 dengan XT32M2X.
+- Ambang akurasi terhadap perangkat lunak acuan dan titik kontrol belum ditetapkan; tidak ada angka yang dijanjikan.
+- Di bawah hutan lebat persentase fix PPK bisa turun.
+- Dengan trajektori sendiri, pada satu penerbangan uji terukur selisih tinggi tetap sekitar 0,2 m, penyebabnya belum diketahui. Tinggi untuk survei memerlukan GCP (strip adjustment plus berkas GCP) dan titik cek yang independen.
+- Pusat fase antena base dan rover tidak dimodelkan; ini bisa menggeser tinggi sekitar 5 sampai 15 cm.
+- Satu zona UTM per penerbangan; pengecualian zona Norwegia dan Svalbard tidak diterapkan.
+- Trajektori sendiri untuk penerbangan yang melewati batas minggu GPS belum didukung.
+- Jangan membuka proyek yang sama di dua jendela.
+
+## 14. Melaporkan masalah
+
+Buat issue di https://github.com/ricoadtxx/rustation/issues (judul dan isi dalam bahasa Inggris bila bisa). Issue bersifat **publik**.
+
+Kirim: versi (`.\rustation.exe --version`), versi Windows, langkah yang dilakukan, dan teks galatnya.
+
+**Jangan** kirim: berkas penerbangan, foto, ortomosaik, berkas kalibrasi atau namanya, berkas GCP, berkas proyek `rustation-project.yaml` (memuat koordinat base dan nilai kalibrasi), folder hasil (termasuk `_ppk`, yang memuat posisi base), `_adjust.txt`, `_overrides.yaml`, atau tangkapan layar yang menampilkan peta, koordinat, nama klien, atau jalur folder. Hapus jalur folder, nama klien, tanggal, dan kode EPSG dari teks yang Anda salin.
+
+## Lisensi
+
+RUSTATION adalah perangkat lunak bebas berlisensi GPL-3.0 (`LICENSE`). Kode sumber: https://github.com/ricoadtxx/rustation, pada tag versi Anda. Folder `rtklib` berisi RTKLIB-EX 2.5.1 (BSD 2-clause, `LICENSE-RTKLIB.txt`). Lisensi komponen lain: `THIRD-PARTY.html`.

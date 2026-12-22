@@ -4,7 +4,7 @@ RUSTATION is built in milestones. A milestone is done when its exit criteria are
 
 ## Where we are
 
-- **Rust: starting from zero.** No code yet. Stage 0 (research and ADRs) comes first.
+- **v0.1 is in preparation; nothing is released yet.** The parsers, PPK through RTKLIB, the INS filter and smoother, georeferencing, strip adjustment with GCP, colouring from photos or an orthomosaic, the CLI and the desktop app are in the code. The Windows package and the user guide exist. The exit criteria below are still open.
 - **v0.1 is the whole pipeline, up to colorization.** The first release is an application (CLI and desktop app) that takes raw flight files to a corrected, colored LAS. It is built in the internal steps listed under v0.1, each one measured against the result of the step before it.
 - This is a new design, not a port. An earlier Python prototype exists outside this repository; it is prior art and a source of lessons, nothing more. There is no parity target, no golden files from it, and no promise to carry its features over. A feature enters this project only through a milestone below.
 - Ground truth is external: CloudStation output on the same flights, survey control points (GCP), and the sensor vendor's documented formats.
@@ -41,17 +41,17 @@ Research questions to settle inside step 6, because they decide whether the geom
 - [x] Whether the photo↔EVENT_C pairing holds on flights other than the first one. It holds on both: one event more than photos, photo i = event i+1.
 
 Exit criteria:
-- Open: every format decodes the test flights without errors; counts and time spans match the file headers.
-- Open: user-supplied LiDAR and camera calibration replaces the flight's files, changes the output as expected, and is recorded in every run report (tested).
-- Open: unit and property-based tests (e.g. `proptest`) and parser fuzzing run in CI without field data.
-- Open: the step 2 LAS opens in CloudStation and in the third-party tools the team uses; its geometry against the CloudStation LAS is recorded as the baseline (`TODO`: thresholds).
-- Open: fix rate on survey lines is measured on the open-sky and the forest flight separately (`TODO`: thresholds); every run report records the base station information used, the satellites dropped by the SNR mask, and the fix percentage. A test covers the base RINEX without SNR.
+- Met (2026-12-22, two flights): every format decodes the test flights without errors; counts and time spans match the file headers.
+- Met: user-supplied LiDAR and camera calibration replaces the flight's files, changes the output as expected, and is recorded in every run report (tested, `cli/tests/color_data.rs`).
+- Met: unit and property-based tests (e.g. `proptest`) and parser fuzzing run in CI without field data.
+- Open: the step 2 LAS opens in CloudStation and in the third-party tools the team uses; its geometry against the CloudStation LAS is recorded as the baseline (`TODO`: thresholds). The owner replaced the CloudStation LAS by the vendor reports (2026-12-22); opening the file in CloudStation and other tools is a check by a person, still to do.
+- Open: fix rate on survey lines is measured on the open-sky and the forest flight separately (`TODO`: thresholds); every run report records the base station information used, the satellites dropped by the SNR mask, and the fix percentage. A test covers the base RINEX without SNR. Measured on both flights ([results](docs/research/rtklib-verifikasi.md)) and reported by `ppk` and `sbet`, with the rover L1 observations below the mask (11 % and 14 %, including low satellites that the elevation mask drops anyway); thresholds are still open.
 - Open: trajectory difference against CloudStation SBET is measured and a threshold is set from it (`TODO`); tests cover GNSS gaps and turns; the point cloud from the own trajectory is better than the step 2 baseline against CloudStation and GCP.
-- Open: strip-to-strip residuals before and after adjustment are reported and improve on the step 4 result (`TODO`: threshold); GCP residuals are reported per point.
-- Open: colored output geometry and orthomosaic colors match CloudStation; photo color shift threshold per line `TODO`; verified on more than one flight.
-- Open: parallel processing (e.g. `rayon`) gives deterministic results.
-- Open: parsing a 7 GB flight and the full pipeline stay within a time and memory baseline that is recorded first (`TODO`).
-- Open: a beta tester (a surveyor) runs the full path from raw files to a colored LAS in the app without errors or UI freezes; long jobs run off the UI thread and never block it (tested).
+- Met on sample1 (0.143 to 0.109 m RMSE), threshold open: strip-to-strip residuals before and after adjustment are reported and improve on the step 4 result (`TODO`: threshold); GCP residuals are reported per point ([results](docs/research/validasi-gcp.md)). The own trajectory is about 0.2 m low on that flight without GCP, cause unknown ([issue 32](https://github.com/ricoadtxx/rustation/issues/32)).
+- Open: colored output geometry and orthomosaic colors match CloudStation; photo color shift threshold per line `TODO`; verified on more than one flight. So far 98.7 % and 98.9 % of the points of two flights get a colour; how the colours look is still to be judged by a person, and no real orthomosaic has been tried.
+- Met: parallel processing (e.g. `rayon`) gives deterministic results (tested with different thread counts for LAZ compression and colouring, and repeated runs).
+- Open: parsing a 7 GB flight and the full pipeline stay within a time and memory baseline that is recorded first (`TODO`). Baseline recorded on one busy 64-thread PC: 7 GB flight, own trajectory, strip adjustment and photo colours through the app layer in 39 min; peak memory 1.8 GB with photo colours. An ordinary PC is not measured.
+- Open, needs a person: a beta tester (a surveyor) runs the full path from raw files to a colored LAS in the app without errors or UI freezes; long jobs run off the UI thread and never block it (tested).
 
 ### v0.2 — Colorization quality and speed
 Refinements that v0.1 deliberately leaves out:
@@ -95,6 +95,6 @@ Open tasks will be GitHub issues labelled `help wanted`; the smaller ones will a
 | Application | `cli`, `gui` | CLI commands, GUI, background jobs |
 | Validation | `validate` | Comparison and reports against CloudStation and GCP |
 | Performance | all | Benchmark harness and a regression threshold (the project has none yet) |
-| Packaging | `dist`, CI | Windows installer, release workflow |
+| Packaging | `dist`, CI | Windows zip package, release workflow |
 
 Work that touches the INS filter numerics, the time system (GPST), CRS handling or tolerances is reviewed with extra care: see [CONTRIBUTING.md](CONTRIBUTING.md).

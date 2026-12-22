@@ -5,12 +5,15 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ## Unreleased
 
 ### Changed
+- A GCP file saved with a UTF-8 byte order mark is accepted.
 - `rustation ppk` and `sbet` stop before RTKLIB runs when `--base-llh` is more than 100 km from the flight, and name the sign or latitude/longitude swap that would fix it.
 - Desktop application: every processing run writes into its own result folder `<output>/<name>/` (`<name>_2`, ...) instead of a single `.laz` file.
 - Survey line detection keeps only lines parallel to the flight's main axis (within 5 degrees; the axis with the most parallel flight time): transit, turn and cross legs are no longer survey lines. sample1 now gives 14 lines, matching the flight plan (was 19). Changes the per-line output of `rustation ppk` and `point_source_id` in `rustation process`.
 - The scanner model is the YellowScan Qube 640 (was written Qube 240). `geo::QUBE240_AXIS_MAP` is renamed `QUBE640_AXIS_MAP`; its value, measured from flight data, is unchanged.
 
 ### Added
+- `rustation ppk` and `sbet` report the SNR mask and how many rover L1 observations lie below it (low satellites included); `sbet` also reports the base height type and antenna height used.
+- Windows release package: a zip with `rustation`, the desktop application, the RTKLIB-EX tools and the licence notices, with a `.sha256` file; no Visual C++ Redistributable needed. User guide in English and Indonesian (`docs/user/`).
 - Desktop application: a Colouring dialog that colours the point cloud from the flight's aerial photos or from a GeoTIFF orthomosaic, per project or per flight; typed camera calibration values now take effect with aerial photos, and the progress card shows a percentage.
 - `rustation process --ortho <file.tif>` colours the points from a GeoTIFF orthomosaic (nearest pixel) instead of the photos and writes LAS 1.4 point format 7. The orthomosaic must be in the UTM zone of the output (no reprojection), 8 or 16 bit RGB(A), and is held in memory (at most 4 GiB decoded). Library: `camera::Orthomosaic`.
 - `rustation process --color` colours the points from the aerial photos (the most central photo of each point, nearest pixel, no occlusion handling yet) and writes LAS 1.4 point format 7 with 16-bit RGB; `--photos`, `--camera-calib` and `--photo-latency` override the defaults, and `--overrides` applies to the camera calibration too. Decoded photos use about 1.6 GB of memory. Library: `camera::Colorizer`.

@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use rustation_geo::wgs84::{Geodetic, ecef_to_geodetic};
 use rustation_geo::{Trajectory, survey_lines, trajectory_from_sbg};
 use rustation_gnss::{
-    BasePosition, PpkConfig, Quality, Rtklib, antenna_delta, convbin, extract_ubx, read_pos,
-    rnx2rtkp, summarize, summarize_window,
+    BasePosition, PpkConfig, Quality, Rtklib, antenna_delta, convbin, extract_ubx, has_snr,
+    l1_snr_below, read_pos, rnx2rtkp, summarize, summarize_window,
 };
 use rustation_parse::summary::sbg_undulation_m;
 
@@ -132,7 +132,8 @@ fn parse_snr(s: &str) -> Result<Option<f64>, CliError> {
     if s == "off" {
         return Ok(None);
     }
-    let v = parse_f64(s, "--snr-mask")?;
+    // one decimal, as in the RTKLIB configuration
+    let v = (parse_f64(s, "--snr-mask")? * 10.0).round() / 10.0;
     if v <= 0.0 || v >= SNR_MAX_DBHZ {
         return Err(usage("--snr-mask must be above 0 and below 100, or off"));
     }
@@ -289,10 +290,8 @@ pub(crate) fn pct(n: usize, of: usize) -> f64 {
 pub(crate) struct Solved {
     pub(crate) sbg: PathBuf,
     pub(crate) epochs: Vec<rustation_gnss::PosEpoch>,
-    geoid_n: Option<f64>,
-    geoid_source: &'static str,
-    ant_h: f64,
-    ant_source: &'static str,
+    /// Summary lines about the base station and the SNR mask; no position.
+    pub(crate) inputs: String,
     /// The `.sbg` EKF trajectory, or why there is none.
     pub(crate) traj: Result<Trajectory, String>,
 }
@@ -389,15 +388,39 @@ pub(crate) fn solve(a: &Args<'_>, copy_to: Option<&Path>) -> Result<Solved, CliE
     if let Some(out) = copy_to {
         fs::copy(&solution, out).map_err(|e| fail(format!("cannot write the output file: {e}")))?;
     }
+    let height_type = if geoid_n.is_some() {
+        "orthometric"
+    } else {
+        "ellipsoid"
+    };
+    let geoid_line = geoid_n.map_or(String::new(), |n| {
+        format!("geoid_n_source: {geoid_source}\ngeoid_n_m: {n:.3}\n")
+    });
+    let has = |p: &Path| has_snr(p).map_err(|e| fail(e.to_string()));
+    // like `rnx2rtkp`: no mask when one side has no SNR
+    let mask = match config.snr_mask_l1_dbhz {
+        Some(m) if has(&rinex.obs)? && has(&base_obs)? => {
+            let n = l1_snr_below(&rinex.obs, m).map_err(|e| fail(e.to_string()))?;
+            format!(
+                "snr_mask_l1_dbhz: {m:.1}\nrover_l1_obs: {}\nrover_l1_obs_masked: {}\nrover_l1_obs_masked_pct: {:.2}\n",
+                n.total,
+                n.below,
+                pct(n.below, n.total)
+            )
+        }
+        Some(_) => "snr_mask_l1_dbhz: off (no SNR in the base or rover RINEX)\n".to_owned(),
+        None => "snr_mask_l1_dbhz: off\n".to_owned(),
+    };
+    let inputs = format!(
+        "base_height_type: {height_type}\n{geoid_line}base_antenna_h_m: {:.3}\nbase_antenna_source: {ant_source}\n{mask}",
+        ant_enu[2]
+    );
     let epochs =
         read_pos(BufReader::new(open(&solution, "pos")?)).map_err(|e| fail(e.to_string()))?;
     Ok(Solved {
         sbg,
         epochs,
-        geoid_n,
-        geoid_source,
-        ant_h: ant_enu[2],
-        ant_source,
+        inputs,
         traj,
     })
 }
@@ -407,10 +430,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let start = Instant::now();
     let Solved {
         epochs,
-        geoid_n,
-        geoid_source,
-        ant_h,
-        ant_source,
+        inputs,
         traj,
         ..
     } = solve(&a, Some(a.out))?;
@@ -421,18 +441,9 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
 
     let all = summarize(&epochs);
     let count = |q| all.by_quality.get(&q).copied().unwrap_or(0);
-    let height_type = if geoid_n.is_some() {
-        "orthometric"
-    } else {
-        "ellipsoid"
-    };
-    let geoid_line = geoid_n.map_or(String::new(), |n| {
-        format!("geoid_n_source: {geoid_source}\ngeoid_n_m: {n:.3}\n")
-    });
     let mut out = format!(
-        "epochs: {}\nbase_height_type: {height_type}\n{geoid_line}base_antenna_h_m: {:.3}\nbase_antenna_source: {ant_source}\nfix_pct: {:.2}\nfloat_pct: {:.2}\nsingle_pct: {:.2}\nlines: {}\n",
+        "epochs: {}\n{inputs}fix_pct: {:.2}\nfloat_pct: {:.2}\nsingle_pct: {:.2}\nlines: {}\n",
         all.epochs,
-        ant_h,
         all.fix_pct,
         pct(count(Quality::Float), all.epochs),
         pct(count(Quality::Single), all.epochs),

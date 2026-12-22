@@ -1,0 +1,199 @@
+# RUSTATION user guide
+
+Indonesian version: [panduan.md](panduan.md).
+
+## 1. What RUSTATION does
+
+RUSTATION turns the raw files of a YellowScan UAV LiDAR flight into a point cloud (LAS or LAZ): it computes the trajectory, georeferences the points, optionally adjusts the flight lines against each other and against ground control points (GCP), and optionally colours the points from aerial photos or an orthomosaic.
+
+Supported hardware: YellowScan Qube 640 with the Hesai XT32M2X scanner. Other sensors are not supported.
+
+The application has no accuracy guarantee yet. Check every result against your own control points.
+
+## 2. What you need
+
+- Windows 10 or 11, 64-bit (x86_64).
+- A graphics card that supports DirectX 12 or Vulkan, for the 3D view.
+- Free disk space for the flight files and the results. A raw flight can be several gigabytes.
+- Memory: colouring from photos needs about 2 GB.
+- For survey work: GNSS observations of a base station (RINEX) and the base station coordinates.
+
+## 3. Download, check and unpack
+
+1. From https://github.com/ricoadtxx/rustation/releases download `rustation-<version>-x86_64-pc-windows-msvc.zip` and the file with the same name ending in `.zip.sha256`.
+2. Open PowerShell in the download folder and run, with the real file name:
+   ```powershell
+   Get-FileHash .\rustation-<version>-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+   Get-Content .\rustation-<version>-x86_64-pc-windows-msvc.zip.sha256
+   ```
+   The two long codes must be the same (upper or lower case does not matter). If they differ, delete the zip and do not use it.
+3. Right-click the zip, choose **Extract All**. Keep all files together: `rustation-gui.exe` needs `rustation.exe` and the `rtklib` folder beside it.
+4. Start `rustation-gui.exe`.
+
+The programs are not digitally signed. Windows SmartScreen may show "Windows protected your PC": choose **More info**, then **Run anyway**, only after the codes matched. On Windows 11, **Smart App Control** may block the programs completely, without a "Run anyway" choice. Tell us if that happens.
+
+## 4. The flight folder
+
+Each flight is one folder:
+
+| In the folder | Needed |
+|---|---|
+| exactly one `.sbg`, one `.hesai` and one `.ys` file | yes |
+| `calibration\LiDAR\` with one `.profile` file | yes, unless you give your own calibration folder |
+| `calibration\Camera\` with one `.camera` file | for colour from photos |
+| `EmbeddedCameraPhotos\` with the `.jpg` photos | for colour from photos |
+| one base station observation file (`.obs`, or a RINEX file such as `.26o`) | for an own trajectory, unless you choose the file in the app |
+
+Do not rename or edit the raw files.
+
+## 5. Your first project
+
+The application starts in Indonesian. To switch: **Pengaturan** (gear icon, bottom left) > **Umum** > **Bahasa** > **English**. Leave **RTKLIB tools folder (optional)** empty.
+
+There is no folder selection window yet: type or paste full folder paths (in Explorer, hold Shift, right-click the folder, **Copy as path**), or drag folders onto the window.
+
+1. On the home screen choose **New project**. Fill in **Project name** and **Project folder (full path)**, then **Create project**. Later use **Open project**, or a card under **Recent projects**.
+2. **Output folder (full path)**: by default the folder `output` inside the project folder.
+3. In **Flight folders, one full path per line**, enter the flights and choose **Add**. A warning starting with "Problem:" means a file is missing or appears twice.
+4. Open **Trajectory** (icon on the left), page **Trajectory source**:
+   - **Real-time EKF from the .sbg file**: the default, for a quick look only, not for survey work (about 1.7 m height RMSE on one test flight).
+   - **Own trajectory (PPK with a base station, then INS)**: use this for survey work.
+     With it, a constant height offset of about 0.2 m was measured on one test flight; the cause is not known yet. For survey heights you therefore need ground control points (strip adjustment plus GCP file, section 8) and independent check points.
+     On the same page, **SNR mask**: keep the default unless you know why to change it. It drops weak satellite signals, for example under trees.
+5. For an own trajectory fill in the page **Base station** (section 6). The page **Summary** shows what is still missing. **Close**.
+6. Optional: **Strip adjustment** (section 8) and **Colouring** (section 9).
+7. Choose **Process all**. A progress window shows the step; **Cancel** stops the run. Flights already done are skipped next time.
+8. Click a finished flight to see its cloud in the 3D view. Its figures are under **Result: <name>**.
+
+Calibration settings are under **Settings** (gear icon) > **Calibration**, shown when a project is open. To type values, choose **Typed values (LiDAR and Camera pages)** there. Typed LiDAR values replace the mounting of all beams; fill all six or none.
+
+The settings apply to the whole project. In a dialog, **Settings for** lets you give one flight its own trajectory, calibration or colouring. After a change, **Process again: <name>** appears; the old result is kept.
+
+## 6. Base station coordinates
+
+A wrong value here shifts the whole result. Check each field.
+
+- **Base latitude** and **Base longitude** (WGS84): decimal degrees, or degrees, minutes and seconds. South latitude and west longitude are negative, or end with the letter S or W (Indonesian letters: U north, S south, T east, B west). Use a decimal point. The app shows **Read as** under the field: check the sign.
+- **Base height (metres)** and its type:
+  - **Ellipsoid height**: the height GNSS gives.
+  - **Orthometric height**: height from mean sea level. You then also need the geoid N: **Take the geoid N from the .sbg file**, or **Type the geoid N** (ellipsoid height minus orthometric height).
+    Use the N of the same geoid model your orthometric height was made with. The value in the `.sbg` file is the sensor's own model at the flight area: use it only for a base within a few kilometres of the flight.
+- The position is that of the **ground mark**.
+- **Antenna height**: the vertical distance from the ground mark to the antenna. Either **Antenna height from the RINEX header**, or **Type the antenna height**. Type 0 only if your coordinates are already at the antenna.
+- **Base observation file**: leave empty to use the only one in the flight folder.
+
+If the base is more than 100 km from the flight, processing stops and names the likely mistake (sign of latitude or longitude, or the two swapped).
+
+## 7. GCP file
+
+A plain text file, at most 1 MiB. The first line is `ID X Y Z`. Then one point per line, separated by spaces or tabs, with a decimal point. A point name must not contain spaces:
+
+```text
+ID X Y Z
+<name> <easting> <northing> <ellipsoid height>
+```
+
+X and Y are UTM (WGS84) easting and northing in the same zone as the output. Z is the **ellipsoid** height, not the height above sea level.
+
+## 8. Strip adjustment and GCP
+
+Open **Strip adjustment**.
+
+- **Run the strip adjustment**: matches the heights of overlapping flight lines and corrects the sensor boresight. Processing takes about twice as long. Only height effects are modelled.
+- **GCP file**, without strip adjustment: the GCPs only check the cloud.
+- **GCP file**, with strip adjustment: the GCPs also shift the height of the cloud. The GCP RMSE is then **not** an independent accuracy check. Keep some check points out of the file and verify them yourself in your GIS or CAD software.
+- **Scan angle limit**: write only points within this angle. Leave empty for all.
+
+## 9. Colouring
+
+Open **Colouring** and choose the **Source of the point colour**.
+
+- **No colour** (default).
+- **Aerial photos of the flight**: needs the photos and one camera calibration file (`.camera`). Leave the folder fields empty to use `EmbeddedCameraPhotos` and `calibration\Camera` of the flight. **Photo latency** is 0.25 seconds when empty. The photos must have the image size of the calibration. Use the complete original `.jpg` set, none deleted. If the photos are kept outside the flight folder, set their folder in each flight's own colouring settings.
+- **Orthomosaic (GeoTIFF)**: an RGB GeoTIFF, 8 or 16 bit, in the **same UTM zone (WGS84)** as the output, covering the whole survey area.
+
+Limits:
+
+- No occlusion handling yet: roofs and tree crowns can colour the ground below them.
+- No blending or colour correction between photos.
+- Points no photo sees, or outside the orthomosaic, are black.
+- The whole orthomosaic is held in memory; the limit is 4 GiB after decompression. Reduce the resolution or cut the file if it is larger.
+- Coloured processing takes clearly longer.
+
+## 10. Reading the result
+
+Each run makes a new folder `<output>\<flight name>\` (then `<name>_2`, and so on); earlier results are never overwritten. It holds `<name>.laz`. With an own trajectory also `<name>.sbet`, the accuracy file `<name>_smrmsg.out` and the working folder `<name>_ppk` (it holds the base position). With typed calibration values also `<name>_overrides.yaml` (calibration values). With strip adjustment also `<name>_adjust.txt` (the corrections, which are calibration values) and `<name>_report.html` (open it in a browser; print to PDF if needed). Do not share `<name>_ppk`, `<name>_overrides.yaml` or `<name>_adjust.txt`.
+
+Coordinate system of the point cloud: **UTM WGS84**, zone chosen from the flight, heights are **ellipsoid** heights. If your project uses orthometric heights or another datum, convert in your GIS or CAD software.
+
+Figures under **Result**:
+
+| Figure | Meaning |
+|---|---|
+| `points_written`, `crs` | number of points and EPSG code |
+| `rover_l1_obs_masked_pct` | share of the rover L1 observations with an SNR below the mask, including low satellites that are not used anyway |
+| `ppk_fix_pct` | share of GNSS epochs with a fixed solution; a low value means a weak trajectory |
+| `sep_h_rms_m`, `sep_v_rms_m` | difference between the forward and the smoothed solution; smaller is better |
+| `sigma_h_mean_m`, `sigma_v_mean_m` | the filter's own estimate of position uncertainty, not a measured accuracy |
+| `strip_before_rmse_dz_m`, `strip_rmse_dz_m` | height mismatch between lines before and after adjustment |
+| `gcp <n>: points ... dz_m`, `gcp_rmse_dz_m` | cloud height minus GCP height; `none` means too few points near the GCP |
+| `gcp_used`, `adjust_gcp_used` | number of GCPs with enough points (at least 5 within 0.5 m) for the check, and for the height tie of the strip adjustment |
+| `points_colored`, `points_uncolored` | with colouring: how many points got a colour |
+
+After every run with a GCP file, check `gcp_used` and, with strip adjustment, `adjust_gcp_used`: both must be above 0 and equal the number of points in the file. A GCP with too few points around it is left out without an error. 0 usually means a wrong UTM zone, swapped X and Y columns, or points outside the flown area; with `adjust_gcp_used: 0` the height was **not** tied to any GCP.
+
+In the 3D view: **Top view**, **Perspective**, **Fit**; colour by height, intensity, flight line, return number or RGB. In the **Line timeline** click a segment to show it alone; **Show all** restores.
+
+## 11. Common problems
+
+| What you see | What to do |
+|---|---|
+| "Problem: the .ys file is missing" (or `.sbg`, `.hesai`), or "more than one" | The flight folder must hold exactly one of each. |
+| "Processing program not found" | `rustation.exe` must be beside `rustation-gui.exe`. Extract the whole zip again. |
+| RTKLIB tools not found | Keep the `rtklib` folder beside the programs, and leave the RTKLIB folder setting empty. |
+| "Complete the settings first" | See the page **Summary** and the messages under the fields. |
+| Base position more than 100 km from the flight | Check the sign of latitude and longitude and that they are not swapped. |
+| Antenna height missing in the RINEX header | Choose **Type the antenna height**. |
+| No base observation file, or more than one | Choose the file in **Base observation file**. |
+| "the first line must be exactly: ID X Y Z" | Correct the GCP file (section 7). |
+| Orthomosaic refused because of its coordinate system | Export it in the UTM WGS84 zone of the output (the message names both EPSG codes). |
+| Photo colouring stops on event and photo counts | The number of photos does not match the camera events in the `.sbg` file. Check that no photo was deleted or added. |
+| "interrupted, run again" | The run was cut off. Choose **Process all**. |
+| Unfinished folders reported in the output folder | RUSTATION does not delete them. Check them, then delete them yourself. They can hold the base position. |
+
+## 12. Command line
+
+`rustation.exe` does the same work without the window. In PowerShell, in the unpacked folder:
+
+```powershell
+.\rustation.exe --help
+.\rustation.exe info <flight_folder>
+.\rustation.exe ppk <flight_folder> -o out.pos --base-llh <lat,lon,h>
+.\rustation.exe sbet <flight_folder> -o out.sbet --base-llh <lat,lon,h>
+.\rustation.exe process <flight_folder> -o out.laz --trajectory out.sbet
+```
+
+Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <for example 48S>`, `--scan-angle <deg>`, `--calib <folder>`, `--overrides <yaml>`, `--color` (with `--photos`, `--camera-calib`, `--photo-latency`), `--ortho <file.tif>`, `--progress`. Options of `ppk` and `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` with `--geoid-n <metres>|sbg`, `--base-ant-h <metres>|header`, `--snr-mask <dB-Hz>|off`. Put quotes around paths that contain spaces.
+
+## 13. Known limits
+
+- Windows only. Only the Qube 640 with the XT32M2X.
+- Accuracy thresholds against reference software and control points are not set yet; no figure is promised.
+- Under dense forest the PPK fix rate may drop.
+- With an own trajectory a constant height offset of about 0.2 m was measured on one test flight, cause not known yet. Survey heights need GCPs (strip adjustment plus GCP file) and independent check points.
+- The antenna phase centres of base and rover are not modelled; this can shift heights by about 5 to 15 cm.
+- One UTM zone per flight; the Norway and Svalbard zone exceptions are not applied.
+- An own trajectory for a flight that crosses the GPS week boundary is not supported.
+- Do not open the same project in two windows.
+
+## 14. Reporting a problem
+
+Open an issue at https://github.com/ricoadtxx/rustation/issues. The issues are **public**.
+
+Send: the version (`.\rustation.exe --version`), your Windows version, the steps you took, and the error text.
+
+Do **not** send: flight files, photos, orthomosaics, calibration files or their names, GCP files, the project file `rustation-project.yaml` (it holds base coordinates and calibration values), result folders (including `_ppk`, which holds the base position), `_adjust.txt`, `_overrides.yaml`, or screenshots that show a map, coordinates, client names or folder paths. Remove folder paths, client names, dates and the EPSG code from text you copy.
+
+## Licences
+
+RUSTATION is free software under GPL-3.0 (`LICENSE`). Source code: https://github.com/ricoadtxx/rustation, at the tag of your version. The `rtklib` folder holds RTKLIB-EX 2.5.1 (BSD 2-clause, `LICENSE-RTKLIB.txt`). Licences of the other components: `THIRD-PARTY.html`.

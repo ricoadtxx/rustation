@@ -56,6 +56,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let lever = ys_lever_arm(a.flight)?;
 
     let solved = solve(&a, None)?;
+    let inputs = &solved.inputs;
     let imu =
         read_imu(BufReader::new(open(&solved.sbg, "sbg")?)).map_err(|e| fail(e.to_string()))?;
     let traj = solved.traj.map_err(fail)?;
@@ -84,7 +85,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let sep = &sm.separation;
     let roll_pitch = ((sep.att_rad[0].rms.powi(2) + sep.att_rad[1].rms.powi(2)) / 2.0).sqrt();
     let out = format!(
-        "ppk_epochs: {}\nppk_fix_pct: {:.2}\nupdates_used: {}\nupdates_rejected: {}\nupdates_forced: {}\nmean_nis: {:.2}\nsep_h_rms_m: {:.4}\nsep_v_rms_m: {:.4}\nsep_roll_pitch_rms_deg: {:.4}\nsep_heading_rms_deg: {:.4}\nsigma_h_mean_m: {:.4}\nsigma_v_mean_m: {:.4}\nsigma_roll_mean_deg: {:.4}\nsigma_pitch_mean_deg: {:.4}\nsigma_heading_mean_deg: {:.4}\nsbet_records: {n_sbet}\nsmrmsg_records: {n_smr}\nseconds: {:.1}\n",
+        "{inputs}ppk_epochs: {}\nppk_fix_pct: {:.2}\nupdates_used: {}\nupdates_rejected: {}\nupdates_forced: {}\nmean_nis: {:.2}\nsep_h_rms_m: {:.4}\nsep_v_rms_m: {:.4}\nsep_roll_pitch_rms_deg: {:.4}\nsep_heading_rms_deg: {:.4}\nsigma_h_mean_m: {:.4}\nsigma_v_mean_m: {:.4}\nsigma_roll_mean_deg: {:.4}\nsigma_pitch_mean_deg: {:.4}\nsigma_heading_mean_deg: {:.4}\nsbet_records: {n_sbet}\nsmrmsg_records: {n_smr}\nseconds: {:.1}\n",
         solved.epochs.len(),
         summarize(&solved.epochs).fix_pct,
         fw.stats.used,

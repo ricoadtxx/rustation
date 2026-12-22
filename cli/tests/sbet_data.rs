@@ -108,6 +108,11 @@ fn flight(sample: &str, sbg: &str, vendor: bool) {
         b - a
     );
     for k in [
+        "base_antenna_h_m",
+        "snr_mask_l1_dbhz",
+        "rover_l1_obs",
+        "rover_l1_obs_masked",
+        "rover_l1_obs_masked_pct",
         "ppk_epochs",
         "ppk_fix_pct",
         "updates_used",

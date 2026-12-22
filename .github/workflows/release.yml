@@ -1,0 +1,84 @@
+name: release
+
+# A tag vX.Y.Z makes a draft release that the owner publishes (ADR-008). Pull requests that touch
+# the packaging and manual runs only upload the zip as a workflow artifact.
+on:
+  push:
+    tags: ['v*.*.*']
+  pull_request:
+    paths:
+      - 'dist/**'
+      - '.github/workflows/release.yml'
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - 'deny.toml'
+      - 'rust-toolchain.toml'
+      - 'LICENSE'
+      - 'docs/user/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - name: Check that the tag is the workspace version
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $meta = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $version = ($meta.packages | Where-Object name -eq 'rustation-cli').version
+          if ($env:GITHUB_REF_NAME -cne "v$version") { throw "tag $env:GITHUB_REF_NAME does not match version $version" }
+      - name: Download RTKLIB-EX 2.5.1
+        shell: pwsh
+        run: ./dist/get-rtklib.ps1
+      - if: github.event_name == 'push'
+        run: cargo test --workspace --locked --release
+      - run: cargo install --locked --version 0.9.3 cargo-about --features cli
+      - name: Package
+        shell: pwsh
+        run: ./dist/package.ps1
+      - name: Smoke test
+        shell: pwsh
+        run: ./dist/smoke.ps1 (Get-Item target/dist/*.zip).FullName
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rustation-windows
+          path: |
+            target/dist/*.zip
+            target/dist/*.zip.sha256
+          if-no-files-found: error
+
+  draft:
+    if: github.event_name == 'push'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: rustation-windows
+      # `gh release view` does not find a draft by its tag in every version, so list them all.
+      - name: Stop if the tag already has a release or a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name')
+          if grep -Fxq -- "$GITHUB_REF_NAME" <<< "$tags"; then
+            echo "::error::a release or draft for $GITHUB_REF_NAME already exists; delete it first, then run this job again"
+            exit 1
+          fi
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" *.zip *.zip.sha256
+          --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "RUSTATION $GITHUB_REF_NAME"
+          --notes "Unsigned build: Windows SmartScreen may warn, and Smart App Control may block it. Compare the SHA-256 of the zip with the .sha256 file before unpacking. User guide in the zip: docs/user/guide.md (English), docs/user/panduan.md (Indonesia)."

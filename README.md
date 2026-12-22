@@ -2,65 +2,52 @@
 
 RUSTATION is an open-source tool that turns raw YellowScan UAV LiDAR field data (Qube 640, Hesai XT32M2X) into corrected, colored LAS/LAZ point clouds: it reads the sensor files, computes the trajectory (PPK + INS), georeferences the points, adjusts strips against each other and ground control points, and colors the cloud from aerial photos. It comes as a command line tool and a desktop app. It is written in Rust and targets Windows first.
 
-**Status: pre-development (Stage 0, research and ADRs).** There is no code and no release yet. Everything below is planned, not delivered. The first release, v0.1, covers the whole path from raw files to a colored LAS. Milestones are in [ROADMAP.md](ROADMAP.md).
+**Status: v0.1 in preparation. There is no release yet.** The pipeline and the desktop app are in the code and still being tested against reference results; no accuracy figure is promised. Milestones are in [ROADMAP.md](ROADMAP.md).
 
-## Planned features (v0.1)
+User guide: [English](docs/user/guide.md), [Indonesian](docs/user/panduan.md).
 
-**Input formats**
-- `.sbg` (sbgECom frames, IMU 200 Hz, real-time EKF), `.hesai` (Hesai XT32M2X packets, triple return), `.ys` (TLV header with embedded sbgECom)
-- Calibration files `.profile` and `.camera` (lever arm, per-beam boresight)
+## Features
 
-**Trajectory**
-- Georeferenced LAS from the real-time EKF trajectory stored in the `.sbg` file, as the first end-to-end result
-- GNSS raw data to RINEX and PPK through RTKLIB
-- Own INS filter with RTS smoother, SBET and smrmsg output, PDF report
-
-**Adjustment**
-- Strip adjustment (boresight, per strip, drift) with a PDF report
-- Height tie to ground control points, CRS detected automatically
-
-**Colorization**
-- RGB from aerial photos or a GeoTIFF orthomosaic, written to LAS point format 7
-
-**Output**
-- LAS 1.4 (point formats 6 and 7) and LAZ
-
-**Application**
-- Desktop app: project home, multi-flight import, survey line segmentation, trajectory wizard, colorization source dialog, 3D view with color modes
+**In the code now**
+- Readers for `.sbg`, `.hesai` (triple return), `.ys`, `.profile` and `.camera` files
+- PPK through RTKLIB-EX, own INS filter with RTS smoother, SBET and smrmsg output
+- Georeferencing to LAS 1.4 (point format 6) or LAZ in UTM WGS84 with ellipsoid heights, from the real-time EKF or the own trajectory
+- Strip adjustment, ground control point check and height tie, HTML report
 - `rustation` command line
-- Windows installer
+- Colouring from aerial photos or a GeoTIFF orthomosaic (LAS point format 7)
+- Desktop app (Indonesian and English): projects, several flights with resume, trajectory, calibration and colour settings, 3D viewer with a line timeline
 
-Planned for v0.2: better color quality (brightness, occlusion, blending between photos) and faster colorization.
-
-Planned for v0.3: tightly coupled INS for forest areas, where multipath degrades PPK.
+**Later**
+- v0.2: better colour quality (occlusion, blending between photos) and faster colouring
+- v0.3: tightly coupled INS for forest areas
 
 ## Download and install
 
-No release yet. Releases will be published on GitHub Releases (`TODO`: URL after the repository is created), as Windows builds with a matching `.sha256` file. Builds will be unsigned at first.
+No release yet. Releases will be published on [GitHub Releases](https://github.com/ricoadtxx/rustation/releases) as a Windows x86_64 zip with a matching `.sha256` file: unpack it and run `rustation-gui.exe`. The builds are not signed, so Windows SmartScreen warns and Smart App Control may block them. See the [user guide](docs/user/guide.md).
 
 ## Build from source
 
-You need [Rust via rustup](https://rustup.rs) and the MSVC Build Tools on Windows. The compiler version will be pinned in `rust-toolchain.toml` at scaffold time. There is nothing to build yet; the commands will be:
+You need [Rust via rustup](https://rustup.rs) and the MSVC Build Tools on Windows. The compiler version is pinned in `rust-toolchain.toml`.
 
 ```bash
-cargo build --release --workspace --locked
-./target/release/rustation info <file>
+cargo build --release --locked -p rustation-cli -p rustation-gui
+./target/release/rustation --help
 ```
+
+PPK needs `convbin` and `rnx2rtkp` from RTKLIB-EX 2.5.1, in a folder `rtklib/` beside the program or named by the `RUSTATION_RTKLIB` environment variable. The release zip is made by `dist/package.ps1` (needs [cargo-about](https://github.com/EmbarkStudios/cargo-about)).
 
 ## Known limitations
 
 - Windows only in the first releases.
 - Only the YellowScan Qube 640 and the Hesai XT32M2X are in scope. Other sensors need an ADR and owner approval.
-- Quality is judged against CloudStation output and ground control points on the same flights. Thresholds are set after the first baseline exists, so no accuracy figures are promised yet.
-- PPK uses RTKLIB as an external component (ADR-002, proposed).
-- In v0.1, forest flights rely on an SNR mask in PPK and a loosely coupled filter; fix rate may drop under dense canopy until the tightly coupled filter arrives in v0.3.
-- In v0.1 the photo trigger latency, the meaning of the small boresight angles in `.camera`, and the pairing of photos with EVENT_C on other flights are research questions to settle. Photo colors may look darker than CloudStation until v0.2.
-- Orthomosaics are limited to files that fit in memory until windowed reading arrives in v0.2.
-- Documentation is mostly Indonesian.
+- Quality is judged against CloudStation output and ground control points on the same flights. Thresholds are not set yet.
+- Forest flights rely on an SNR mask in PPK and a loosely coupled filter; the fix rate may drop under dense canopy.
+- One UTM zone per flight; heights are ellipsoidal.
 
 ## Documentation
 
 - [docs/plan/](docs/plan/): detailed planning, in **Indonesian**.
+- [docs/user/](docs/user/): user guides.
 - [docs/adr/](docs/adr/): architecture decision records (language, RTKLIB, LAS library, numerics, GUI, validation, license, distribution).
 
 ## Contributing

@@ -194,3 +194,99 @@ fn sample1() {
 fn sample2() {
     flight("sample2", "YS-20261219-023708");
 }
+
+/// Typed LiDAR and camera calibration replaces the flight's and changes what it should, and only
+/// that. A second run gives the same bytes.
+#[test]
+fn user_calibration_replaces_the_flight_values() {
+    let Some(sbg) = data_file("sample1/YS-20261126-084418.sbg") else {
+        println!("skip: data not available");
+        return;
+    };
+    if data_file_with_ext("calibration/LiDAR", "profile").is_none()
+        || data_file_with_ext("calibration/Camera", "camera").is_none()
+    {
+        println!("skip: calibration not available");
+        return;
+    }
+    let dir = sbg.parent().expect("flight folder");
+    let calib = dir.parent().expect("data folder").join("calibration");
+    let (traj, _) = trajectory_from_sbg(BufReader::new(File::open(&sbg).expect("open sbg")))
+        .expect("trajectory");
+    let lines = survey_lines(&traj);
+    let start = lines[lines.len() / 2].t0.as_ns() - traj.span().0.as_ns();
+    let from = start as f64 / 1e9 + LINE_PART_S;
+
+    let tmp = std::env::temp_dir().join(format!("rustation-overrides-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let own = tmp.join("own");
+    fs::create_dir_all(&own).expect("create scratch dir");
+    // the same made-up mounting as an override and as a calibration file
+    let mounting = "boresights: [1, -2, 10], lever-arms: [0.1, 0.2, 0.3]";
+    let chosen = format!(
+        "calibration:\n  selected: mounting-parameters\n  mounting-parameters: {{{mounting}}}\n"
+    );
+    let beams: String = (0..32)
+        .map(|k| format!("    {k}: {{boresights: [0, 0, 0], lever-arms: [0, 0, 0]}}\n"))
+        .collect();
+    fs::write(
+        own.join("a.profile"),
+        format!("{chosen}  mounting-parameters-per-beam:\n{beams}"),
+    )
+    .expect("write profile");
+    let lidar = format!("lidar:\n  {}\n", chosen.trim_end().replace('\n', "\n  "));
+    let camera = "camera:\n  cameras:\n    0:\n      mounting-parameters:\n        \
+                  boresights: [0, 0, 90]\n";
+
+    let run = |name: &str, lidar_folder: &Path, yaml: &str| {
+        let (out, over) = (
+            tmp.join(name).with_extension("las"),
+            tmp.join(name).with_extension("yaml"),
+        );
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustation"));
+        cmd.arg("process")
+            .arg(dir)
+            .arg("-o")
+            .arg(&out)
+            .args(["--from", &from.to_string()])
+            .args(["--to", &(from + 1.0).to_string()])
+            .arg("--calib")
+            .arg(lidar_folder)
+            .arg("--color")
+            .arg("--camera-calib")
+            .arg(calib.join("Camera"));
+        if !yaml.is_empty() {
+            fs::write(&over, yaml).expect("write overrides");
+            cmd.arg("--overrides").arg(&over);
+        }
+        let o = cmd.output().expect("run rustation");
+        assert!(o.status.success(), "{name} exited with {:?}", o.status);
+        let summary = String::from_utf8(o.stdout).expect("utf-8 output");
+        let applied = summary.contains("overrides: applied");
+        assert_eq!(applied, !yaml.is_empty(), "{name}: the summary records it");
+        records(&out, PDRF7_LEN)
+    };
+    let flight_calib = calib.join("LiDAR");
+    let flight = run("flight", &flight_calib, "");
+    assert!(!flight.is_empty());
+    assert!(flight == run("again", &flight_calib, ""), "repeated run");
+
+    let same = |other: &[Vec<u8>], range: std::ops::Range<usize>| {
+        assert_eq!(flight.len(), other.len());
+        let equal = |(a, b): &(&Vec<u8>, &Vec<u8>)| a[range.clone()] == b[range.clone()];
+        flight.iter().zip(other).filter(equal).count()
+    };
+    // the override leaves nothing of the flight's mounting: same as a file with these values
+    let typed = run("typed", &flight_calib, &lidar);
+    assert!(typed == run("file", &own, ""), "override equals the file");
+    assert!(same(&typed, 0..12) < flight.len() / 100, "points move");
+
+    // the camera turned by 90 degrees: same points, other colours
+    let turned = run("camera", &flight_calib, camera);
+    let colour = PDRF6_LEN..PDRF7_LEN;
+    assert_eq!(same(&turned, 0..PDRF6_LEN), flight.len());
+    let coloured = |v: &[Vec<u8>]| v.iter().filter(|r| r[colour.clone()] != [0; 6]).count();
+    assert!(coloured(&turned) > flight.len() / 2 && coloured(&flight) > flight.len() / 2);
+    assert!(same(&turned, colour.clone()) < flight.len() / 2);
+    let _ = fs::remove_dir_all(&tmp);
+}
