@@ -60,7 +60,6 @@ impl App {
             page.extra.push(path.clone());
         }
         let flights = self.project.as_ref().map_or(0, |p| p.flights.len());
-        self.own_settings(ui, kind);
         let flight = self.project.as_ref().and_then(|p| {
             let i = self.selected.filter(|&i| i < p.flights.len()).unwrap_or(0);
             p.flights.get(i)
@@ -92,16 +91,23 @@ impl App {
         };
         let mut clicked = None;
         let mut browse = false;
+        self.notice(ui);
+        // both columns end at the bottom of the dialog; only the right one scrolls as a whole
+        let height = ui.available_height();
         ui.horizontal_top(|ui| {
             let width = style::FILE_PANEL_WIDTH.min(ui.available_width() * style::FILE_PANEL_SHARE);
-            ui.vertical(|ui| {
-                ui.set_width(width);
-                ui.group(|ui| {
-                    ui.set_width(ui.available_width());
+            let down = egui::Layout::top_down(egui::Align::Min);
+            ui.allocate_ui_with_layout(egui::vec2(width, height), down, |ui| {
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    let text = ui.text_style_height(&egui::TextStyle::Button);
+                    let spacing = ui.spacing();
+                    let button = (text + 2.0 * spacing.button_padding.y)
+                        .max(spacing.interact_size.y)
+                        + spacing.item_spacing.y;
                     egui::ScrollArea::vertical()
-                        .id_salt("files")
-                        .min_scrolled_height(style::FILE_LIST_HEIGHT)
-                        .max_height(style::FILE_LIST_HEIGHT)
+                        .id_salt(("files", kind.extension()))
+                        .max_height(ui.available_height() - button)
                         .auto_shrink(false)
                         .show(ui, |ui| {
                             for (i, file) in files.iter().enumerate() {
@@ -116,40 +122,53 @@ impl App {
                 });
             });
             ui.add_space(style::PANEL_GAP);
-            ui.vertical(|ui| {
-                match found {
-                    None => {
-                        ui.label(Text::ReadingCalibration.get(lang));
-                    }
-                    Some(None) => {
-                        let why = RichText::new(Text::ReadStopped.get(lang));
-                        ui.label(why.color(style::ERROR));
-                    }
-                    Some(Some(_)) if files.is_empty() => {
-                        let none = match kind {
-                            Kind::Lidar => Text::NoProfile,
-                            Kind::Camera => Text::NoCamera,
-                        };
-                        warn(ui, none.get(lang));
-                    }
-                    Some(Some(_)) if row.is_none() => warn(ui, Text::NothingChosen.get(lang)),
-                    Some(Some(_)) => {}
-                }
-                if !has_project {
-                    ui.label(Text::NoProjectForFile.get(lang));
-                } else if flights > 1 && (stored.is_some() || row.is_some()) {
-                    let note = if stored.is_some() {
-                        Text::AllFlights
-                    } else {
-                        Text::AutomaticPerFlight
-                    };
-                    ui.label(RichText::new(note.get(lang)).color(style::MUTED));
-                }
-                details(ui, lang, kind, row.and_then(|i| files.get(i)), overridden);
-            });
+            egui::ScrollArea::vertical()
+                .id_salt(("details", kind.extension()))
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        // room for the scroll bar, which floats
+                        ui.set_max_width(ui.available_width() - style::PANEL_GAP);
+                        self.own_settings(ui, kind);
+                        match found {
+                            None => {
+                                ui.label(Text::ReadingCalibration.get(lang));
+                            }
+                            Some(None) => {
+                                let why = RichText::new(Text::ReadStopped.get(lang));
+                                ui.label(why.color(style::ERROR));
+                            }
+                            Some(Some(_)) if files.is_empty() => {
+                                let none = match kind {
+                                    Kind::Lidar => Text::NoProfile,
+                                    Kind::Camera => Text::NoCamera,
+                                };
+                                warn(ui, none.get(lang));
+                            }
+                            Some(Some(_)) if row.is_none() => {
+                                warn(ui, Text::NothingChosen.get(lang));
+                            }
+                            Some(Some(_)) => {}
+                        }
+                        if !has_project {
+                            ui.label(Text::NoProjectForFile.get(lang));
+                        } else if flights > 1 && (stored.is_some() || row.is_some()) {
+                            let note = if stored.is_some() {
+                                Text::AllFlights
+                            } else {
+                                Text::AutomaticPerFlight
+                            };
+                            ui.label(RichText::new(note.get(lang)).color(style::MUTED));
+                        }
+                        let file = row.and_then(|i| files.get(i));
+                        details(ui, lang, kind, file);
+                        // above the values: the table of beams is long
+                        self.by_hand(ui, kind);
+                        values(ui, lang, file, overridden);
+                    });
+                });
         });
 
-        // a clicked row stays in the list when the choice moves on
         // the row in use stays as it is stored: another path to the same file outdates results
         let choice = clicked.filter(|&i| row != Some(i)).and_then(|i| {
             let file = files.get(i)?;
@@ -171,7 +190,6 @@ impl App {
             self.pick = Some(Pick::Calibration(kind));
             ui.ctx().request_repaint();
         }
-        self.by_hand(ui, kind);
     }
 
     fn store_calibration(&mut self, field: Field, path: Option<PathBuf>) {
@@ -308,23 +326,19 @@ fn file_row(ui: &mut egui::Ui, lang: Lang, file: &File, on: bool) -> bool {
     response.clicked()
 }
 
-/// Label and value, two of them side by side.
+/// Label and value, two of them side by side; each keeps to its half and wraps there.
 fn pairs(ui: &mut egui::Ui, lang: Lang, items: &[(Text, &str)]) {
-    egui::Grid::new("details").num_columns(2).show(ui, |ui| {
-        for two in items.chunks(2) {
-            for (name, _) in two {
+    for two in items.chunks(2) {
+        ui.columns(2, |halves| {
+            for (ui, (name, value)) in halves.iter_mut().zip(two) {
                 ui.label(RichText::new(name.get(lang)).color(style::MUTED));
+                ui.add(egui::Label::new(if value.is_empty() { "–" } else { value }).wrap());
             }
-            ui.end_row();
-            for (_, value) in two {
-                ui.label(if value.is_empty() { "–" } else { value });
-            }
-            ui.end_row();
-        }
-    });
+        });
+    }
 }
 
-fn details(ui: &mut egui::Ui, lang: Lang, kind: Kind, file: Option<&File>, overridden: bool) {
+fn details(ui: &mut egui::Ui, lang: Lang, kind: Kind, file: Option<&File>) {
     let empty = Meta::default();
     let (content, meta) = match file.map(|f| &f.content) {
         Some(Ok((content, meta))) => (Some(content), meta),
@@ -374,11 +388,14 @@ fn details(ui: &mut egui::Ui, lang: Lang, kind: Kind, file: Option<&File>, overr
     if let Some(Err(e)) = file.map(|f| &f.content) {
         ui.label(RichText::new(text::calibration_error(lang, e)).color(style::ERROR));
     }
+}
+
+fn values(ui: &mut egui::Ui, lang: Lang, file: Option<&File>, overridden: bool) {
     ui.separator();
     if overridden {
         warn(ui, Text::NoteViewOverride.get(lang));
     }
-    match content {
+    match file.and_then(|f| f.content.as_ref().ok()).map(|(c, _)| c) {
         Some(Content::Lidar(lidar)) => lidar_values(ui, lang, lidar),
         Some(Content::Camera(cameras)) => camera_values(ui, lang, cameras),
         None => {}
@@ -407,11 +424,23 @@ fn lidar_values(ui: &mut egui::Ui, lang: Lang, lidar: &LidarCalibration) {
         .map(|m| m.lever_arm_m.map(shown))
         .collect();
     let same = levers.windows(2).all(|w| w[0] == w[1]);
-    egui::ScrollArea::both()
+    // the columns share the width; a narrow window scrolls the table sideways
+    let count = if same { 4.0 } else { 7.0 };
+    let gaps = (count - 1.0) * style::TABLE_GAP;
+    let room = ui.available_width() - gaps;
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let head = Text::HeadingDeg.get(lang).to_owned();
+    // the one heading that may be wider than its share
+    let widest = ui.painter().layout_no_wrap(head, font, style::MUTED);
+    let column = (room / count).min((room - widest.size().x) / (count - 1.0));
+    let table = egui::Grid::new("beam table")
+        .striped(true)
+        .spacing([style::TABLE_GAP, ui.spacing().item_spacing.y])
+        .min_col_width(column.max(0.0));
+    egui::ScrollArea::horizontal()
         .id_salt("beams")
-        .max_height(style::BEAM_TABLE_HEIGHT)
         .show(ui, |ui| {
-            egui::Grid::new("beam table").striped(true).show(ui, |ui| {
+            table.show(ui, |ui| {
                 use Text::*;
                 let lever_heads: &[Text] = if same {
                     &[]
@@ -464,5 +493,29 @@ fn camera_values(ui: &mut egui::Ui, lang: Lang, cameras: &[CameraCalibration]) {
         row(ui, "px, py, s, a", &all(&[k.px, k.py, k.s, k.a]));
         row(ui, "k1, k2, k3, f", &all(&[k.k1, k.k2, k.k3, k.f]));
         row(ui, "t1, t2", &all(&[k.t1, k.t2]));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_name_stays_inside_the_column() {
+        let ctx = egui::Context::default();
+        let long = "NAME".repeat(60);
+        let mut used = 0.0;
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            ui.set_max_width(300.0);
+            let items = [(Text::DetailName, long.as_str()), (Text::Scanner, &long)];
+            used = ui
+                .scope(|ui| pairs(ui, Lang::En, &items))
+                .response
+                .rect
+                .width();
+        });
+        // no renderer takes the font texture here
+        out.textures_delta.clear();
+        assert!(used <= 300.5, "{used}");
     }
 }
