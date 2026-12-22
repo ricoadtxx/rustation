@@ -4,6 +4,7 @@
 
 use std::fs::{self, File};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use proptest::prelude::*;
 use rustation_camera::{OrthoError, Orthomosaic};
@@ -15,9 +16,12 @@ const EPSG: u32 = 32748;
 const E0: f64 = 500_000.0;
 const N0: f64 = 9_000_000.0;
 
+/// A new path on every call: tests run in parallel and share fixture names.
 fn scratch(name: &str) -> PathBuf {
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-    dir.join(format!("ortho-{name}-{}.tif", std::process::id()))
+    let n = CALLS.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!("ortho-{name}-{}-{n}.tif", std::process::id()))
 }
 
 /// What the file says; the default is a 5 x 3 RGB8 north-up raster with 0.5 m pixels.
