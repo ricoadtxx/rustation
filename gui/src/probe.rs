@@ -3,8 +3,9 @@
 
 use crate::job::Wake;
 use crate::options::{self, Field, Problem, Values};
-use crate::project::{Project, leftovers};
+use crate::project::{Project, leftovers, summary};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 
 /// What is wrong, if anything, with each path that was looked at.
@@ -51,6 +52,24 @@ pub fn spawn(project: &Project, wake: Wake) -> Receiver<Found> {
     receive
 }
 
+/// What the card of a recent project shows; `None` if the project cannot be read.
+pub type Card = Option<(String, usize)>;
+
+/// Reads each recent project on a thread of its own, so one dead drive does not hold up the
+/// cards of the others.
+pub fn recent(dirs: &[String], wake: Wake) -> Receiver<(String, Card)> {
+    let (send, receive) = channel();
+    for dir in dirs {
+        let (send, wake, dir) = (send.clone(), wake.clone(), dir.clone());
+        std::thread::spawn(move || {
+            let card = summary(Path::new(&dir)).ok();
+            let _ = send.send((dir, card));
+            wake();
+        });
+    }
+    receive
+}
+
 /// The path problems of one option set; `None` while one of its paths has not been looked at.
 pub fn problems(v: &Values, files: &Files) -> Option<Vec<(Field, Problem)>> {
     options::paths(v)
@@ -65,6 +84,30 @@ mod tests {
     use crate::project::tests::temp;
     use std::sync::Arc;
     use std::time::Duration;
+
+    #[test]
+    fn recent_cards_and_result_files() {
+        let root = temp("recent");
+        let mut p = Project::create(&root.join("a"), "Block A").unwrap();
+        std::fs::create_dir_all(root.join("flight")).unwrap();
+        p.add_flight(&root.join("flight")).unwrap();
+        p.save().unwrap();
+        let dirs = [root.join("a"), root.join("none")].map(|d| d.display().to_string());
+        let cards: BTreeMap<String, Card> = recent(&dirs, Arc::new(|| {})).iter().collect();
+        assert_eq!(cards[&dirs[0]], Some(("Block A".to_owned(), 1)));
+        assert_eq!(cards[&dirs[1]], None);
+
+        assert_eq!(p.result_file(0), None);
+        assert_eq!(p.result_file(1), None);
+        p.flights[0].report = vec!["output: flight".into(), "output: flight_2".into()];
+        let laz = p.output.join("flight_2").join("flight.laz");
+        assert_eq!(p.result_file(0), Some(laz));
+        for bad in ["_unfinished_flight_1-0", "..", r"..\x", "a/b", ""] {
+            p.flights[0].report = vec![format!("output: {bad}")];
+            assert_eq!(p.result_file(0), None, "{bad}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn paths_are_looked_at_off_the_caller() {

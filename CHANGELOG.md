@@ -11,6 +11,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 - The scanner model is the YellowScan Qube 640 (was written Qube 240). `geo::QUBE240_AXIS_MAP` is renamed `QUBE640_AXIS_MAP`; its value, measured from flight data, is unchanged.
 
 ### Added
+- Desktop application: the dark desktop design with an icon rail, a home screen with searchable recent projects, a project panel beside the 3D point cloud viewer (selecting a flight shows its finished result), dialogs for trajectory, strip adjustment and settings, and a progress card that locks the rest of the window.
 - Desktop application: trajectory wizard (real-time EKF, or own PPK + INS trajectory), calibration settings with typed or file overrides, GCP file, strip adjustment and scan angle limit, per project and per flight; "Process again" after a change. Paths can be pasted, removing a flight asks first, and cancel also stops the RTKLIB programs.
 - Photo time, camera mounting, projection and JPEG decoding (library `rustation-camera`, no command yet), with `rustation_parse::summary::sbg_event_times` and `rustation_geo::AxisMap::to_rot_from`. Conventions and the 0.25 s photo latency are measured on two flights (`docs/research/kamera.md`).
 - Desktop application `rustation-gui` (first part): Indonesian and English, project folders, import of several flights with a check of their files, "Process all" that resumes after a cancel or crash, a progress window with cancel, and the result of every flight. It runs the `rustation` program beside it.
