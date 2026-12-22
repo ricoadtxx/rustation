@@ -193,6 +193,8 @@ fn progress_of(line: &str) -> Option<f32> {
 enum Message {
     Progress(f32),
     Exit(Exit),
+    /// The end of an export item.
+    Ended(Outcome),
 }
 
 struct Exit {
@@ -212,111 +214,181 @@ fn lines(pipe: impl Read, mut each: impl FnMut(String)) {
     }
 }
 
+/// Waits for a child, reading its pipes, and kills it when `flag` is set.
+fn watch(mut child: Child, flag: &AtomicBool, send: &Sender<Message>, wake: &Wake) -> Exit {
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    // Both pipes are drained all the time, so the child never blocks on a full one.
+    let out = std::thread::spawn(move || {
+        let mut report = Vec::new();
+        let mut dropped = false;
+        if let Some(out) = out {
+            lines(out, |l| {
+                if l.contains(": ") {
+                    report.push(l);
+                    if report.len() > REPORT_LINES {
+                        report.remove(REPORT_LINES / 2);
+                        dropped = true;
+                    }
+                }
+            });
+        }
+        if dropped {
+            report.insert(REPORT_LINES / 2, CUT.to_owned());
+        }
+        report
+    });
+    let err = err.map(|err| {
+        let (send, wake): (Sender<Message>, Wake) = (send.clone(), wake.clone());
+        std::thread::spawn(move || {
+            let mut tail = VecDeque::new();
+            lines(err, |l| match progress_of(&l) {
+                Some(p) => {
+                    let _ = send.send(Message::Progress(p));
+                    wake();
+                }
+                None => {
+                    tail.push_back(l);
+                    if tail.len() > ERROR_LINES {
+                        tail.pop_front();
+                    }
+                }
+            });
+            Vec::from(tail)
+        })
+    });
+    let mut cancelled = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) if flag.load(Ordering::Relaxed) => {
+                cancelled = true;
+                kill_tree(&mut child);
+                break child.wait();
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(30)),
+            Err(e) => {
+                kill_tree(&mut child);
+                let _ = child.wait();
+                break Err(e);
+            }
+        }
+    };
+    let report = out.join().unwrap_or_default();
+    let mut error = err.and_then(|t| t.join().ok()).unwrap_or_default();
+    let success = matches!(&status, Ok(s) if s.success());
+    if !success && error.is_empty() {
+        error.push(match status {
+            Ok(s) => s.to_string(),
+            Err(e) => e.to_string(),
+        });
+    }
+    Exit {
+        success,
+        cancelled,
+        report,
+        error,
+    }
+}
+
 /// One child process, watched by a thread. Dropping it kills the child and waits for it.
 struct Runner {
     cancel: Arc<AtomicBool>,
     messages: Receiver<Message>,
     thread: Option<std::thread::JoinHandle<()>>,
-    /// Process id of the child; 0 without one.
-    id: u32,
+    /// Set by the thread when it starts to act, or by [`Runner::abandon`] to stop it from that.
+    claimed: Arc<AtomicBool>,
+}
+
+fn pipe(cmd: &mut Command) {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
 }
 
 impl Runner {
     fn start(mut cmd: Command, wake: Wake) -> std::io::Result<Self> {
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            cmd.process_group(0);
-        }
-        let mut child = cmd.spawn()?;
-        let id = child.id();
+        pipe(&mut cmd);
+        let child = cmd.spawn()?;
         let cancel = Arc::new(AtomicBool::new(false));
         let (send, messages) = channel();
         let flag = cancel.clone();
-        let (out, err) = (child.stdout.take(), child.stderr.take());
         let thread = std::thread::spawn(move || {
-            // Both pipes are drained all the time, so the child never blocks on a full one.
-            let out = std::thread::spawn(move || {
-                let mut report = Vec::new();
-                let mut dropped = false;
-                if let Some(out) = out {
-                    lines(out, |l| {
-                        if l.contains(": ") {
-                            report.push(l);
-                            if report.len() > REPORT_LINES {
-                                report.remove(REPORT_LINES / 2);
-                                dropped = true;
-                            }
-                        }
-                    });
-                }
-                if dropped {
-                    report.insert(REPORT_LINES / 2, CUT.to_owned());
-                }
-                report
-            });
-            let err = err.map(|err| {
-                let (send, wake): (Sender<Message>, Wake) = (send.clone(), wake.clone());
-                std::thread::spawn(move || {
-                    let mut tail = VecDeque::new();
-                    lines(err, |l| match progress_of(&l) {
-                        Some(p) => {
-                            let _ = send.send(Message::Progress(p));
-                            wake();
-                        }
-                        None => {
-                            tail.push_back(l);
-                            if tail.len() > ERROR_LINES {
-                                tail.pop_front();
-                            }
-                        }
-                    });
-                    Vec::from(tail)
-                })
-            });
-            let mut cancelled = false;
-            let status = loop {
-                match child.try_wait() {
-                    Ok(Some(status)) => break Ok(status),
-                    Ok(None) if flag.load(Ordering::Relaxed) => {
-                        cancelled = true;
-                        kill_tree(&mut child);
-                        break child.wait();
-                    }
-                    Ok(None) => std::thread::sleep(Duration::from_millis(30)),
-                    Err(e) => {
-                        kill_tree(&mut child);
-                        let _ = child.wait();
-                        break Err(e);
-                    }
-                }
-            };
-            let report = out.join().unwrap_or_default();
-            let mut error = err.and_then(|t| t.join().ok()).unwrap_or_default();
-            let success = matches!(&status, Ok(s) if s.success());
-            if !success && error.is_empty() {
-                error.push(match status {
-                    Ok(s) => s.to_string(),
-                    Err(e) => e.to_string(),
-                });
-            }
-            let _ = send.send(Message::Exit(Exit {
-                success,
-                cancelled,
-                report,
-                error,
-            }));
+            let exit = watch(child, &flag, &send, &wake);
+            let _ = send.send(Message::Exit(exit));
             wake();
         });
         Ok(Self {
             cancel,
             messages,
             thread: Some(thread),
-            id,
+            claimed: Arc::new(AtomicBool::new(true)),
         })
+    }
+
+    /// One export item, all of it on the thread: a dead network drive may hang `prepare`, which
+    /// [`Runner::abandon`] then leaves behind.
+    fn export(
+        mut cmd: Command,
+        source: PathBuf,
+        target: PathBuf,
+        prepare: Prepare,
+        wake: Wake,
+    ) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let claimed = Arc::new(AtomicBool::new(false));
+        let (send, messages) = channel();
+        let (flag, claim) = (cancel.clone(), claimed.clone());
+        let thread = std::thread::spawn(move || {
+            let ready = prepare(&source, &target);
+            if claim.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            let outcome = match ready {
+                Err(outcome) => outcome,
+                Ok(()) if flag.load(Ordering::Relaxed) => Outcome::Cancelled,
+                Ok(()) => {
+                    pipe(&mut cmd);
+                    match cmd.spawn() {
+                        Err(e) => Outcome::Failed(e.to_string()),
+                        Ok(child) => {
+                            let id = child.id();
+                            let exit = watch(child, &flag, &send, &wake);
+                            if exit.cancelled {
+                                let _ = std::fs::remove_file(part_file(&target, id));
+                                Outcome::Cancelled
+                            } else if exit.success {
+                                let size = std::fs::metadata(&target).map_or(0, |m| m.len());
+                                Outcome::Done(size)
+                            } else {
+                                Outcome::Failed(exit.error.join("\n"))
+                            }
+                        }
+                    }
+                }
+            };
+            let _ = send.send(Message::Ended(outcome));
+            wake();
+        });
+        Self {
+            cancel,
+            messages,
+            thread: Some(thread),
+            claimed,
+        }
+    }
+
+    /// Gives up a thread that has not started to act: it then does nothing, and is not waited for.
+    fn abandon(&mut self) -> bool {
+        let abandoned = !self.claimed.swap(true, Ordering::SeqCst);
+        if abandoned {
+            self.thread = None;
+        }
+        abandoned
     }
 
     /// Deletes a run folder; `success` tells whether it is gone.
@@ -335,7 +407,7 @@ impl Runner {
             cancel: Arc::default(),
             messages,
             thread: Some(thread),
-            id: 0,
+            claimed: Arc::new(AtomicBool::new(true)),
         }
     }
 
@@ -347,6 +419,7 @@ impl Runner {
 impl Drop for Runner {
     fn drop(&mut self) {
         self.cancel();
+        self.abandon();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -477,6 +550,7 @@ impl Batch {
                 match message {
                     Message::Progress(p) => self.progress = Some(p),
                     Message::Exit(e) => exit = Some(e),
+                    Message::Ended(_) => {}
                 }
             }
         }
@@ -643,6 +717,20 @@ pub struct Export {
     total: usize,
     progress: Option<f32>,
     cancelling: bool,
+    prepare: Prepare,
+}
+
+/// What an export item does before its child starts; an error is how the item ends.
+type Prepare = fn(&Path, &Path) -> Result<(), Outcome>;
+
+fn prepare(source: &Path, target: &Path) -> Result<(), Outcome> {
+    if same_file(source, target) {
+        return Err(Outcome::SameFile);
+    }
+    target
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .map_err(|e| Outcome::Failed(e.to_string()))
 }
 
 /// The file `convert` writes before it renames it; it names it after its own process.
@@ -650,15 +738,6 @@ fn part_file(target: &Path, id: u32) -> PathBuf {
     let mut name = target.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".tmp-{id}"));
     target.with_file_name(name)
-}
-
-/// Kills the child of a cancelled run and removes what it left behind.
-fn discard(target: &Path, runner: Runner) {
-    let id = runner.id;
-    runner.cancel();
-    drop(runner);
-    // shortcut: on the caller's thread; move it off if a network target ever stalls the window
-    let _ = std::fs::remove_file(part_file(target, id));
 }
 
 impl Export {
@@ -673,6 +752,7 @@ impl Export {
             results: Vec::new(),
             progress: None,
             cancelling: false,
+            prepare,
         }
     }
 
@@ -697,40 +777,40 @@ impl Export {
         self.cancelling && self.active.is_some()
     }
 
-    /// Kills the running child and drops the rest; [`Export::tick`] reports when it is gone.
+    /// Kills the running child and drops the rest; [`Export::tick`] reports when it is gone. An
+    /// item whose child has not started ends at once, also when the file system hangs.
     pub fn cancel(&mut self) {
         self.queue.clear();
         self.cancelling = true;
-        if let Some((_, runner)) = &self.active {
-            runner.cancel();
+        if let Some((item, mut runner)) = self.active.take() {
+            if runner.abandon() {
+                self.results.push((item.name, Outcome::Cancelled));
+            } else {
+                runner.cancel();
+                self.active = Some((item, runner));
+            }
         }
     }
 
-    /// Takes in what happened and starts the next item. Never waits for a running child.
+    /// Takes in what happened and starts the next item. Never waits and never touches the file
+    /// system.
     pub fn tick(&mut self) {
-        let mut exit = None;
+        let mut ended = None;
         if let Some((_, runner)) = &self.active {
             for message in runner.messages.try_iter() {
                 match message {
                     Message::Progress(p) => self.progress = Some(p),
-                    Message::Exit(e) => exit = Some(e),
+                    Message::Ended(outcome) => ended = Some(outcome),
+                    Message::Exit(_) => {}
                 }
             }
         }
-        if let Some(e) = exit
-            && let Some((item, runner)) = self.active.take()
+        if let Some(outcome) = ended
+            && let Some((item, _)) = self.active.take()
         {
-            let outcome = if e.cancelled {
-                discard(&item.target, runner);
-                Outcome::Cancelled
-            } else if e.success {
-                Outcome::Done(std::fs::metadata(&item.target).map_or(0, |m| m.len()))
-            } else {
-                Outcome::Failed(e.error.join("\n"))
-            };
             self.results.push((item.name, outcome));
         }
-        while self.active.is_none()
+        if self.active.is_none()
             && let Some(item) = self.queue.pop_front()
         {
             self.start(item);
@@ -739,10 +819,6 @@ impl Export {
 
     fn start(&mut self, item: ExportItem) {
         self.progress = None;
-        if same_file(&item.source, &item.target) {
-            self.results.push((item.name, Outcome::SameFile));
-            return;
-        }
         let mut args: Vec<OsString> = vec![
             "convert".into(),
             item.source.clone().into(),
@@ -753,25 +829,14 @@ impl Export {
         if self.overwrite {
             args.push("--overwrite".into());
         }
-        let started = item
-            .target
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| Runner::start((self.spawn)(&args), self.wake.clone()));
-        match started {
-            Ok(runner) => self.active = Some((item, runner)),
-            Err(e) => self
-                .results
-                .push((item.name, Outcome::Failed(e.to_string()))),
-        }
-    }
-}
-
-impl Drop for Export {
-    fn drop(&mut self) {
-        if let Some((item, runner)) = self.active.take() {
-            discard(&item.target, runner);
-        }
+        let runner = Runner::export(
+            (self.spawn)(&args),
+            item.source.clone(),
+            item.target.clone(),
+            self.prepare,
+            self.wake.clone(),
+        );
+        self.active = Some((item, runner));
     }
 }
 
@@ -1383,6 +1448,30 @@ mod tests {
         e.queue[0].target = e.queue[0].source.clone();
         drive(&mut e, Export::is_finished);
         assert_eq!(e.results[0].1, Outcome::SameFile);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cancel_does_not_wait_for_a_hanging_file_system() {
+        let root = temp("export-hang");
+        for by_drop in [false, true] {
+            let mut e = export(&root, "ok", &["a"]);
+            e.prepare = |_, _| {
+                std::thread::sleep(Duration::from_secs(60));
+                Ok(())
+            };
+            e.tick();
+            let t = Instant::now();
+            if by_drop {
+                drop(e);
+            } else {
+                e.cancel();
+                assert!(e.is_finished());
+                assert_eq!(e.results, [("a".to_owned(), Outcome::Cancelled)]);
+            }
+            assert!(t.elapsed() < Duration::from_secs(30));
+        }
+        assert!(!root.join("out").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 

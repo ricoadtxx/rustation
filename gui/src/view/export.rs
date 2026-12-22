@@ -4,7 +4,8 @@ use crate::view::pick::{Pick, path_field};
 use crate::{App, typed};
 use eframe::egui::{self, RichText};
 use rustation_gui::job::{self, Export, ExportItem, Outcome, Spawner, Wake};
-use rustation_gui::project::State;
+use rustation_gui::project::{Project, State};
+use rustation_gui::station::Looks;
 use rustation_gui::style;
 use rustation_gui::text::{self, Text};
 use std::collections::BTreeSet;
@@ -26,6 +27,21 @@ impl ExportForm {
     pub fn running(&self) -> bool {
         self.run.as_ref().is_some_and(|r| !r.is_finished())
     }
+}
+
+/// Finished flights whose result was there at the last look: (name, result file).
+fn exportable<'a>(project: &'a Project, looks: &Looks) -> Vec<(&'a str, PathBuf)> {
+    project
+        .flights
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.state == State::Done)
+        .filter_map(|(i, f)| {
+            let path = project.result_file(i)?;
+            looks.outputs.get(&path)?.cloud.as_ref()?;
+            Some((f.name.as_str(), path))
+        })
+        .collect()
 }
 
 impl App {
@@ -51,20 +67,9 @@ impl App {
         let Some(project) = &self.project else {
             return;
         };
-        ui.strong(Text::Export.get(lang));
+        ui.label(RichText::new(Text::Export.get(lang)).size(style::FONT_DIALOG));
         ui.label(Text::NoteExport.get(lang));
-        // finished flights whose result was there at the last look
-        let results: Vec<(&str, PathBuf)> = project
-            .flights
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| f.state == State::Done)
-            .filter_map(|(i, f)| {
-                let path = project.result_file(i)?;
-                self.looks.outputs.get(&path)?.cloud.as_ref()?;
-                Some((f.name.as_str(), path))
-            })
-            .collect();
+        let results = exportable(project, &self.looks);
         ui.label(Text::ExportFlights.get(lang));
         if results.is_empty() {
             ui.label(Text::NothingToExport.get(lang));
@@ -94,23 +99,6 @@ impl App {
         if !form.target.is_empty() && !target.is_absolute() {
             ui.label(RichText::new(Text::PathError.get(lang)).color(style::ERROR));
         }
-        let extension = if form.laz { "laz" } else { "las" };
-        let items: Vec<ExportItem> = results
-            .iter()
-            .filter(|(name, _)| !form.skipped.contains(*name))
-            .map(|(name, source)| ExportItem {
-                name: (*name).to_owned(),
-                source: source.clone(),
-                target: target.join(format!("{name}.{extension}")),
-            })
-            .collect();
-        let ready = target.is_absolute() && !items.is_empty();
-        let start = ui
-            .add_enabled_ui(ready, |ui| {
-                style::primary_button(ui, Text::ExportStart.get(lang))
-            })
-            .inner
-            .clicked();
         if let Some(run) = &form.run {
             ui.separator();
             for (name, outcome) in &run.results {
@@ -126,9 +114,40 @@ impl App {
                 };
             }
         }
+    }
+
+    /// "Export" in the footer of the dialog.
+    pub(crate) fn export_button(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.lang;
+        let items = self.export_items();
+        let start = ui
+            .add_enabled_ui(!items.is_empty(), |ui| {
+                style::primary_button(ui, Text::ExportStart.get(lang))
+            })
+            .inner
+            .clicked();
         if start {
             self.start_export(ui.ctx(), items);
         }
+    }
+
+    /// The ticked results with their targets; none without a full target folder.
+    fn export_items(&self) -> Vec<ExportItem> {
+        let form = &self.export;
+        let target = PathBuf::from(typed(&form.target));
+        let Some(project) = self.project.as_ref().filter(|_| target.is_absolute()) else {
+            return Vec::new();
+        };
+        let extension = if form.laz { "laz" } else { "las" };
+        exportable(project, &self.looks)
+            .into_iter()
+            .filter(|(name, _)| !form.skipped.contains(*name))
+            .map(|(name, source)| ExportItem {
+                name: name.to_owned(),
+                source,
+                target: target.join(format!("{name}.{extension}")),
+            })
+            .collect()
     }
 
     fn start_export(&mut self, ctx: &egui::Context, items: Vec<ExportItem>) {

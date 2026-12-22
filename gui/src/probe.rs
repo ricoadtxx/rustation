@@ -136,18 +136,9 @@ pub fn flight_problems(v: &Values, flight: &Path, files: &Files) -> Option<Vec<(
 /// Whether the typed photo folder of flight `i` is also another flight's: photos belong to one
 /// flight. Compares the typed paths only, without the file system.
 pub fn shared_photos(project: &Project, i: usize) -> bool {
-    shared(project, i, Field::PhotoFolder)
-}
-
-/// The same for the typed SBET file: it is the trajectory of one flight.
-pub fn shared_sbet(project: &Project, i: usize) -> bool {
-    shared(project, i, Field::SbetFile)
-}
-
-fn shared(project: &Project, i: usize, field: Field) -> bool {
     let folder = |i| {
         let v = project.effective(i);
-        let typed = options::get(&v, field);
+        let typed = options::get(&v, Field::PhotoFolder);
         let typed = if cfg!(windows) {
             typed.to_lowercase()
         } else {
@@ -261,23 +252,6 @@ mod tests {
         // the other flight does not use photos
         p.flights[1].color = own(&[(Field::PhotoFolder, "C:/foto")]);
         assert!(!shared_photos(&p, 0) && !shared_photos(&p, 1));
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn one_sbet_file_for_two_flights_is_refused() {
-        let root = temp("shared-sbet");
-        let mut p = Project::create(&root, "p").unwrap();
-        for name in ["a", "b"] {
-            std::fs::create_dir_all(root.join(name)).unwrap();
-            p.add_flight(&root.join(name)).unwrap();
-        }
-        p.options.insert(Field::Source, "file".into());
-        p.options.insert(Field::SbetFile, "C:/t.sbet".into());
-        assert!(shared_sbet(&p, 0) && shared_sbet(&p, 1));
-        // without the source the path has no effect
-        p.options.insert(Field::Source, String::new());
-        assert!(!shared_sbet(&p, 0));
         std::fs::remove_dir_all(root).unwrap();
     }
 

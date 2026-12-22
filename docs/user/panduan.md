@@ -59,7 +59,7 @@ Setiap kolom jalur punya tombol **Pilih...**. Jalur lengkap juga bisa diketik at
    - **EKF real-time dari berkas .sbg**: bawaan, hanya untuk melihat cepat, bukan untuk pekerjaan survei (sekitar 1,7 m RMSE tinggi pada satu penerbangan uji).
    - **Trajektori sendiri (PPK dengan base station, lalu INS)**: pakai ini untuk survei.
      Dengan trajektori ini, pada satu penerbangan uji terukur selisih tinggi tetap sekitar 0,2 m; penyebabnya belum diketahui. Karena itu tinggi untuk survei memerlukan titik kontrol (strip adjustment plus berkas GCP, bagian 8) dan titik cek yang independen.
-   - **Berkas SBET (trajektori yang sudah jadi)**: pilih berkas `.sbet` atau `.out` milik penerbangan ini, misalnya dari CloudStation atau POSPac. Aplikasi memperingatkan bila berkas mencakup kurang dari separuh penerbangan, dan menolak berkas yang tidak mencakupnya sama sekali. Bila penerbangannya lebih dari satu, isi tiap berkas lewat **Pengaturan untuk** penerbangan itu.
+   - **Berkas SBET (trajektori yang sudah jadi)**: pilih berkas `.sbet` atau `.out` milik penerbangan ini, misalnya dari CloudStation atau POSPac. Aplikasi memperingatkan bila berkas mencakup kurang dari separuh penerbangan, dan menolak berkas yang tidak mencakupnya sama sekali. Satu berkas yang mencakup beberapa penerbangan (satu misi) boleh dipakai semuanya; bila tidak, isi tiap berkas lewat **Pengaturan untuk** penerbangan itu.
 5. Untuk trajektori sendiri, isi halaman **Base station** (bagian 6). Halaman **Payload / opsi PPK** memuat **SNR mask**: biarkan bawaan kecuali Anda tahu alasannya. Ia membuang sinyal satelit yang lemah, misalnya di bawah pohon. Halaman **Ringkasan** menunjukkan yang masih kurang dan apakah alat RTKLIB ditemukan; setelah pemrosesan ada **Buka laporan trajektori**. **Tutup**.
 6. Bila perlu: **Strip adjustment** (bagian 8) dan **Pewarnaan** (bagian 9).
 7. Pilih **Proses semua**. Jendela progres menampilkan langkahnya; **Batalkan** menghentikan proses. Penerbangan yang sudah selesai dilewati lain kali.
@@ -90,9 +90,9 @@ Nilai yang salah di sini menggeser seluruh hasil. Periksa setiap kolom.
 - **Tinggi antena**: jarak tegak dari titik di tanah ke antena. Pilih **Tinggi antena dari header RINEX**, atau **Ketik tinggi antena**. Isi 0 hanya bila koordinat Anda sudah di antena.
 - **Berkas observasi base**: kosongkan untuk memakai satu-satunya berkas di folder penerbangan. Halaman menampilkan berkas mana itu (atau bahwa tidak ada, atau lebih dari satu), tinggi antena dan nama stasiunnya, dan memberi peringatan bila observasinya tidak mencakup seluruh penerbangan.
 - **Datum koordinat base**: catatan untuk Anda, disimpan di proyek. Tidak ada transformasi; point cloud berada di datum koordinat yang Anda ketik.
-- Anda bisa menempel `lintang, bujur` atau `lintang, bujur, tinggi` di kolom lintang; kolom lain diisi bila kosong.
+- Anda bisa menempel `lintang, bujur` atau `lintang, bujur, tinggi` di kolom lintang; bujur ikut diganti, begitu juga tinggi; bila tempelan tanpa tinggi, kolom tinggi dikosongkan supaya dua stasiun tidak tercampur.
 
-Posisi yang diketik dibandingkan dengan posisi perkiraan di header RINEX. Lintang atau bujur bertanda berlawanan menghentikan proses. Jarak lebih dari 1 km, atau sama persis dengan posisi header, memberi peringatan. Baseline ke area terbang di atas 30 km ditandai merah.
+Posisi yang diketik dibandingkan dengan posisi perkiraan di header RINEX. Lintang atau bujur bertanda berlawanan menghentikan proses bila area terbang membenarkan kesalahannya; selain itu hanya peringatan. Jarak lebih dari 1 km, atau sama persis dengan posisi header, memberi peringatan. Baseline ke area terbang di atas 30 km ditandai merah.
 
 Bila base lebih dari 100 km dari penerbangan, proses berhenti dan menyebut kesalahan yang mungkin (tanda lintang atau bujur, atau keduanya tertukar).
 

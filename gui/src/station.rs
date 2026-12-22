@@ -89,6 +89,15 @@ pub struct Looks {
     pub outputs: BTreeMap<PathBuf, Output>,
 }
 
+impl Looks {
+    /// Drops what could not be read, so that the next [`look`] tries again.
+    pub fn forget_failures(&mut self) {
+        self.areas.retain(|_, (_, read)| read.is_some());
+        self.bases.retain(|_, (_, read)| read.is_some());
+        self.sbets.retain(|_, (_, read)| read.is_some());
+    }
+}
+
 /// The one `.sbg` of the flight folder.
 fn sbg_of(folder: &Path) -> Option<PathBuf> {
     let mut found = std::fs::read_dir(folder)
@@ -249,6 +258,10 @@ pub struct Position {
     pub far_m: Option<f64>,
     /// The typed position is the header's to the last digit shown.
     pub same: bool,
+    /// A sign the header contradicts but the flight area does not confirm; `true` when the header
+    /// says south or west.
+    pub lat_doubt: Option<bool>,
+    pub lon_doubt: Option<bool>,
 }
 
 /// The base station of one flight, as far as it can be told.
@@ -295,25 +308,51 @@ fn typed_position(v: &Values) -> (Option<f64>, Option<f64>) {
     )
 }
 
-/// Compares the typed position (degrees) with the header's (radians).
-fn compare(typed: (f64, f64), header: (f64, f64)) -> (Position, Vec<(Field, Problem)>) {
+/// Compares the typed position (degrees) with the header's (radians). The header is only
+/// approximate, so a contradicting sign blocks only when the flight area (radians) agrees: the
+/// base gets closer to it with that sign changed.
+fn compare(
+    typed: (f64, f64),
+    header: (f64, f64),
+    area: Option<(f64, f64)>,
+) -> (Position, Vec<(Field, Problem)>) {
     let header_deg = (header.0.to_degrees(), header.1.to_degrees());
-    let far = distance_m((typed.0.to_radians(), typed.1.to_radians()), header);
+    let radians = |p: (f64, f64)| (p.0.to_radians(), p.1.to_radians());
+    let far = distance_m(radians(typed), header);
     let shown = |v: f64| format!("{v:.SHOWN_DECIMALS$}");
-    let mut problems = Vec::new();
-    if far > HEADER_FAR_M {
-        if typed.0 * header_deg.0 < 0.0 {
-            problems.push((Field::Lat, Problem::LatSign(header_deg.0 < 0.0)));
-        }
-        if typed.1 * header_deg.1 < 0.0 {
-            problems.push((Field::Lon, Problem::LonSign(header_deg.1 < 0.0)));
-        }
-    }
-    let position = Position {
+    let mut position = Position {
         checked: true,
         far_m: Some(far).filter(|&m| m > HEADER_FAR_M),
         same: shown(typed.0) == shown(header_deg.0) && shown(typed.1) == shown(header_deg.1),
+        ..Position::default()
     };
+    let mut problems = Vec::new();
+    if far <= HEADER_FAR_M {
+        return (position, problems);
+    }
+    let opposite = (typed.0 * header_deg.0 < 0.0, typed.1 * header_deg.1 < 0.0);
+    let flip = |v: f64, yes: bool| if yes { -v } else { v };
+    // every contradicted sign changed
+    let fixed = (flip(typed.0, opposite.0), flip(typed.1, opposite.1));
+    let nearer = |without: (f64, f64)| {
+        area.is_some_and(|a| distance_m(radians(fixed), a) < distance_m(radians(without), a))
+    };
+    if opposite.0 {
+        let south = header_deg.0 < 0.0;
+        if nearer((typed.0, fixed.1)) {
+            problems.push((Field::Lat, Problem::LatSign(south)));
+        } else {
+            position.lat_doubt = Some(south);
+        }
+    }
+    if opposite.1 {
+        let west = header_deg.1 < 0.0;
+        if nearer((fixed.0, typed.1)) {
+            problems.push((Field::Lon, Problem::LonSign(west)));
+        } else {
+            position.lon_doubt = Some(west);
+        }
+    }
     (position, problems)
 }
 
@@ -382,9 +421,13 @@ pub fn station(v: &Values, folder: &Path, looks: &Looks) -> Option<Station> {
     };
     let (lat, lon) = typed_position(v);
     let typed = lat.zip(lon);
+    let centre = area.map(|area| {
+        let g = geodetic(area.centre);
+        (g.lat_rad, g.lon_rad)
+    });
     let mut position = Position::default();
     if let (Some(typed), Some(header)) = (typed, file.as_ref().and_then(|f| f.position)) {
-        let (compared, problems) = compare(typed, header);
+        let (compared, problems) = compare(typed, header, centre);
         position = compared;
         found.problems.extend(problems);
     }
@@ -393,13 +436,9 @@ pub fn station(v: &Values, folder: &Path, looks: &Looks) -> Option<Station> {
         .and_then(|f| f.span)
         .zip(area)
         .map(|((first, last), area)| first <= area.span.0 && last >= area.span.1);
-    let baseline_m = typed.zip(area).map(|(typed, area)| {
-        let g = geodetic(area.centre);
-        distance_m(
-            (typed.0.to_radians(), typed.1.to_radians()),
-            (g.lat_rad, g.lon_rad),
-        )
-    });
+    let baseline_m = typed
+        .zip(centre)
+        .map(|(typed, centre)| distance_m((typed.0.to_radians(), typed.1.to_radians()), centre));
     found.base = Some(BaseReport {
         auto,
         file,
@@ -577,15 +616,72 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    fn rad(lat: f64, lon: f64) -> (f64, f64) {
+        (lat.to_radians(), lon.to_radians())
+    }
+
     #[test]
-    fn a_base_beside_the_equator_is_no_sign_mistake() {
-        let (position, problems) = compare(
-            (0.001, 20.0),
-            ((-0.001f64).to_radians(), 20f64.to_radians()),
-        );
+    fn a_sign_blocks_only_when_the_flight_area_agrees() {
+        // beside the equator: no mistake at all
+        let (position, problems) = compare((0.001, 20.0), rad(-0.001, 20.0), None);
         assert!(problems.is_empty() && position.far_m.is_none());
-        let (_, problems) = compare((1.0, 20.0), ((-1.0f64).to_radians(), 20f64.to_radians()));
+        let south = Some(rad(-1.0, 20.0));
+        let (position, problems) = compare((1.0, 20.0), rad(-1.0, 20.0), south);
         assert!(problems == [(Field::Lat, Problem::LatSign(true))]);
+        assert!(position.lat_doubt.is_none());
+        // no area, or one that agrees with what was typed: the header may be wrong
+        for area in [None, Some(rad(1.0, 20.0))] {
+            let (position, problems) = compare((1.0, 20.0), rad(-1.0, 20.0), area);
+            assert!(problems.is_empty() && position.lat_doubt == Some(true));
+        }
+        // both signs wrong
+        let (_, problems) = compare((7.0, -110.0), rad(-7.0, 110.0), Some(rad(-7.0, 110.0)));
+        assert!(
+            problems
+                == [
+                    (Field::Lat, Problem::LatSign(true)),
+                    (Field::Lon, Problem::LonSign(false))
+                ]
+        );
+    }
+
+    #[test]
+    fn one_sbet_file_may_serve_the_flights_it_covers() {
+        let root = temp("station-mission");
+        std::fs::write(root.join("a.sbg"), sbg()).unwrap();
+        let file = root.join("t.sbet");
+        std::fs::write(&file, sbet(SOW - 100.0, 200)).unwrap();
+        let v = values(&[
+            (Field::Source, "file"),
+            (Field::SbetFile, file.to_str().unwrap()),
+        ]);
+        let second = root.join("second");
+        std::fs::create_dir_all(&second).unwrap();
+        std::fs::write(second.join("b.sbg"), sbg()).unwrap();
+        let flights = [(root.clone(), v.clone()), (second.clone(), v.clone())];
+        let looks = look(&flights, &[], "", &Looks::default());
+        for folder in [&root, &second] {
+            assert!(station(&v, folder, &looks).unwrap().problems.is_empty());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_failed_read_is_tried_again_for_process() {
+        let root = temp("station-failed");
+        std::fs::write(root.join("a.sbg"), sbg()).unwrap();
+        let file = root.join("t.sbet");
+        std::fs::write(&file, [1, 2, 3]).unwrap();
+        let v = values(&[
+            (Field::Source, "file"),
+            (Field::SbetFile, file.to_str().unwrap()),
+        ]);
+        let flights = [(root.clone(), v)];
+        let mut looks = look(&flights, &[], "", &Looks::default());
+        assert_eq!((looks.areas.len(), looks.sbets.len()), (1, 1));
+        looks.forget_failures();
+        assert_eq!((looks.areas.len(), looks.sbets.len()), (1, 0));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

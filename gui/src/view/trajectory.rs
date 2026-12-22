@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 pub struct Target {
     pub name: String,
     pub folder: PathBuf,
-    pub shared_sbet: bool,
 }
 
 /// What was read for the flights of the chosen scope.
@@ -56,7 +55,7 @@ fn problem_line(ui: &mut egui::Ui, form: &Form, field: Field, why: Problem) {
 /// Where the trajectory comes from.
 pub fn source(ui: &mut egui::Ui, form: &mut Form, checks: &Checks) {
     ui.strong(Text::PagePayload.get(form.lang));
-    form.choice(
+    form.titled_choice(
         ui,
         Field::Source,
         &[
@@ -74,10 +73,7 @@ pub fn source(ui: &mut egui::Ui, form: &mut Form, checks: &Checks) {
     if form.get(Field::SbetFile).is_empty() {
         return;
     }
-    checks.each(ui, form, |ui, form, target, found| {
-        if target.shared_sbet {
-            problem_line(ui, form, Field::SbetFile, Problem::SharedSbet);
-        }
+    checks.each(ui, form, |ui, form, _, found| {
         let Some(found) = found else {
             ui.label(Text::CheckingFiles.get(form.lang));
             return;
@@ -127,23 +123,22 @@ fn coordinate(ui: &mut egui::Ui, form: &mut Form, f: Field, axis: Axis) {
     }
 }
 
-/// The latitude field, which also takes a pasted "latitude, longitude[, height]".
-fn latitude(ui: &mut egui::Ui, form: &mut Form) {
-    let pasted = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))));
+/// The latitude field, which also takes a pasted "latitude, longitude[, height]". The clipboard
+/// text is read, not the field, where it may have landed beside the old value.
+fn latitude(ui: &mut egui::Ui, form: &mut Form, height_cleared: egui::Id) {
+    let pasted = ui.input(|i| {
+        i.events.iter().find_map(|e| match e {
+            egui::Event::Paste(text) => Some(text.clone()),
+            _ => None,
+        })
+    });
     let before = form.get(Field::Lat).to_owned();
     coordinate(ui, form, Field::Lat, Axis::Latitude);
-    if !pasted || form.get(Field::Lat) == before {
+    let Some(pasted) = pasted.filter(|_| form.get(Field::Lat) != before) else {
         return;
-    }
-    if let Some((lat, lon, height)) = options::split_pasted(form.get(Field::Lat)) {
-        form.values.insert(Field::Lat, lat);
-        for (field, value) in [(Field::Lon, Some(lon)), (Field::Height, height)] {
-            if let Some(value) = value
-                && form.get(field).is_empty()
-            {
-                form.values.insert(field, value);
-            }
-        }
+    };
+    if let Some(cleared) = options::paste_position(form.values, &pasted) {
+        ui.data_mut(|d| d.insert_temp(height_cleared, cleared));
         form.save = true;
     }
 }
@@ -219,6 +214,14 @@ fn base_report(ui: &mut egui::Ui, form: &mut Form, base: &BaseReport) {
     if let Some(metres) = position.far_m {
         warning(ui, text::far_from_header(lang, metres), style::WARN);
     }
+    for (field, doubt) in [
+        (Field::Lat, position.lat_doubt.map(Problem::LatSign)),
+        (Field::Lon, position.lon_doubt.map(Problem::LonSign)),
+    ] {
+        if let Some(why) = doubt {
+            warning(ui, text::sign_doubt(lang, field, why), style::WARN);
+        }
+    }
     if position.same {
         warning(ui, Text::HeaderSame.get(lang), style::WARN);
     }
@@ -242,9 +245,14 @@ pub fn base(ui: &mut egui::Ui, form: &mut Form, checks: &Checks) {
         return;
     }
     form.note(ui, Text::NoteCoordinate);
-    latitude(ui, form);
+    let height_cleared = ui.make_persistent_id("height_cleared");
+    latitude(ui, form, height_cleared);
     coordinate(ui, form, Field::Lon, Axis::Longitude);
     form.input(ui, Field::Height);
+    let cleared = ui.data(|d| d.get_temp(height_cleared)).unwrap_or(false);
+    if cleared && form.get(Field::Height).is_empty() {
+        warning(ui, Text::HeightCleared.get(form.lang), style::WARN);
+    }
     form.choice(
         ui,
         Field::HeightType,
@@ -316,14 +324,10 @@ pub fn summary(ui: &mut egui::Ui, form: &Form, checks: &Checks, report: Option<&
             checking = true;
             continue;
         };
-        let shared = target
-            .shared_sbet
-            .then_some((Field::SbetFile, Problem::SharedSbet));
         problems.extend(
             found
                 .problems
                 .into_iter()
-                .chain(shared)
                 .map(|(f, why)| format!("{}: {}", target.name, text::field_problem(lang, f, why))),
         );
     }

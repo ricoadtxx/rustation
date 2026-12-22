@@ -17,7 +17,7 @@ use rustation_gui::yaml::FileError;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 use view::dialog::Dialog;
 use view::export::ExportForm;
@@ -336,14 +336,11 @@ impl App {
             };
             let shared = probe::shared_photos(project, i)
                 .then_some((Field::PhotoFolder, Problem::SharedPhotos));
-            let shared_sbet =
-                probe::shared_sbet(project, i).then_some((Field::SbetFile, Problem::SharedSbet));
             let problems = options::check(&values)
                 .into_iter()
                 .chain(files)
                 .chain(station.problems)
-                .chain(shared)
-                .chain(shared_sbet);
+                .chain(shared);
             incomplete.extend(
                 problems.map(|(f, p)| format!("{name}: {}", text::field_problem(lang, f, p))),
             );
@@ -424,7 +421,12 @@ impl eframe::App for App {
         while let Some((dir, card)) = self.reading.as_ref().and_then(|r| r.try_recv().ok()) {
             self.cards.insert(dir, card);
         }
-        if let Some(found) = self.looking.as_ref().and_then(|r| r.try_recv().ok()) {
+        let found = self.looking.as_ref().map(Receiver::try_recv);
+        // a look that died must not stop the later ones
+        if matches!(found, Some(Err(TryRecvError::Disconnected))) {
+            self.looking = None;
+        }
+        if let Some(Ok(found)) = found {
             self.looking = None;
             self.files = found.files;
             self.leftovers = found.leftovers;
@@ -436,10 +438,16 @@ impl eframe::App for App {
             }
             ctx.request_repaint();
         }
+        // one look at a time: `stale` waits for the running one to end
         if self.stale
+            && self.looking.is_none()
             && let Some(project) = &self.project
         {
             self.stale = false;
+            // "Process" reads again what could not be read, even if it looks unchanged
+            if self.pending.is_some() {
+                self.looks.forget_failures();
+            }
             let ctx = ctx.clone();
             self.looking = Some(probe::spawn(
                 project,

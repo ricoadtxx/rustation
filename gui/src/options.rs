@@ -185,8 +185,6 @@ pub enum Problem {
     NoPhotos,
     /// The same for the camera calibration.
     NoCameraCalib,
-    /// The typed SBET file is also another flight's.
-    SharedSbet,
     /// The SBET file cannot be used by the pipeline.
     SbetUnreadable,
     /// The SBET file covers less than half of the flight.
@@ -431,6 +429,18 @@ pub fn split_pasted(text: &str) -> Option<(String, String, Option<String>)> {
         && coordinate(lon, Axis::Longitude)
         && height.is_none_or(|h| number(h).is_ok()))
     .then(|| (lat.to_owned(), lon.to_owned(), height.map(str::to_owned)))
+}
+
+/// Writes a pasted position ([`split_pasted`]) over the typed one, so that two stations are never
+/// mixed: a height that the paste does not give is emptied. `None`: not a position, nothing is
+/// changed. `Some(true)`: a filled height was emptied.
+pub fn paste_position(v: &mut Values, pasted: &str) -> Option<bool> {
+    let (lat, lon, height) = split_pasted(pasted)?;
+    let cleared = height.is_none() && !get(v, Field::Height).is_empty();
+    v.insert(Field::Lat, lat);
+    v.insert(Field::Lon, lon);
+    v.insert(Field::Height, height.unwrap_or_default());
+    Some(cleared)
 }
 
 fn number(s: &str) -> Result<f64, Problem> {
@@ -1145,6 +1155,20 @@ mod tests {
         ] {
             assert_eq!(split_pasted(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_pasted_position_replaces_the_whole_station() {
+        let old = values(&[(Lat, "1.5"), (Lon, "2.5"), (Height, "3")]);
+        let mut v = old.clone();
+        assert_eq!(paste_position(&mut v, "-4.5, 5.5, 6"), Some(false));
+        assert_eq!(v, values(&[(Lat, "-4.5"), (Lon, "5.5"), (Height, "6")]));
+        assert_eq!(paste_position(&mut v, "-7.5, 8.5"), Some(true));
+        assert_eq!(v, values(&[(Lat, "-7.5"), (Lon, "8.5"), (Height, "")]));
+        assert_eq!(paste_position(&mut v, "-7.5, 8.5"), Some(false));
+        let mut v = old.clone();
+        assert_eq!(paste_position(&mut v, "-7,5"), None);
+        assert_eq!(v, old);
     }
 
     #[test]

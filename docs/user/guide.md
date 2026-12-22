@@ -59,7 +59,7 @@ Every path field has a **Browse...** button. You can also type or paste full pat
    - **Real-time EKF from the .sbg file**: the default, for a quick look only, not for survey work (about 1.7 m height RMSE on one test flight).
    - **Own trajectory (PPK with a base station, then INS)**: use this for survey work.
      With it, a constant height offset of about 0.2 m was measured on one test flight; the cause is not known yet. For survey heights you therefore need ground control points (strip adjustment plus GCP file, section 8) and independent check points.
-   - **SBET file (a finished trajectory)**: choose the `.sbet` or `.out` file of this flight, for example from CloudStation or POSPac. The application warns when it covers less than half of the flight and refuses a file that covers none of it. With several flights, set each file under **Settings for** that flight.
+   - **SBET file (a finished trajectory)**: choose the `.sbet` or `.out` file of this flight, for example from CloudStation or POSPac. The application warns when it covers less than half of the flight and refuses a file that covers none of it. One file that covers several flights (a whole mission) may be used for all of them; otherwise set each file under **Settings for** that flight.
 5. For an own trajectory fill in the page **Base station** (section 6). The page **Payload / PPK options** has the **SNR mask**: keep the default unless you know why to change it. It drops weak satellite signals, for example under trees. The page **Summary** shows what is still missing and whether the RTKLIB tools were found; after processing it has **Open trajectory report**. **Close**.
 6. Optional: **Strip adjustment** (section 8) and **Colouring** (section 9).
 7. Choose **Process all**. A progress window shows the step; **Cancel** stops the run. Flights already done are skipped next time.
@@ -90,9 +90,9 @@ A wrong value here shifts the whole result. Check each field.
 - **Antenna height**: the vertical distance from the ground mark to the antenna. Either **Antenna height from the RINEX header**, or **Type the antenna height**. Type 0 only if your coordinates are already at the antenna.
 - **Base observation file**: leave empty to use the only one in the flight folder. The page shows which file that is (or that there is none, or more than one), its antenna height and station name, and warns when its observations do not cover the whole flight.
 - **Datum of the base position**: a note for you, saved in the project. Nothing is transformed; the point cloud is in the datum of the coordinates you typed.
-- You can paste `latitude, longitude` or `latitude, longitude, height` into the latitude field; the other fields are filled if they are empty.
+- You can paste `latitude, longitude` or `latitude, longitude, height` into the latitude field; longitude is replaced too, and the height as well; if the paste has no height, the height is emptied so that two stations are never mixed.
 
-The typed position is compared with the approximate position in the RINEX header. A latitude or longitude with the opposite sign stops processing. More than 1 km away, or exactly equal to the header position, gives a warning. A baseline to the flight area above 30 km is marked in red.
+The typed position is compared with the approximate position in the RINEX header. A latitude or longitude with the opposite sign stops processing when the flight area confirms the mistake; otherwise it is a warning. More than 1 km away, or exactly equal to the header position, gives a warning. A baseline to the flight area above 30 km is marked in red.
 
 If the base is more than 100 km from the flight, processing stops and names the likely mistake (sign of latitude or longitude, or the two swapped).
 

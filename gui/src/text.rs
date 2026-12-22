@@ -378,6 +378,10 @@ texts! {
     ViewerStopped => ("Pemuatan berhenti tak terduga.", "Loading stopped unexpectedly."),
     Timeline => ("Timeline jalur", "Line timeline"),
     ShowAll => ("Tampilkan semua", "Show all"),
+    HeightCleared => (
+        "Tinggi dikosongkan: posisi yang ditempel tidak memuat tinggi.",
+        "Height emptied: the pasted position has none."
+    ),
     Back => ("Kembali", "Back"),
     Next => ("Lanjut", "Next"),
     PageOptions => ("Payload / opsi PPK", "Payload / PPK options"),
@@ -927,10 +931,6 @@ pub fn problem(lang: Lang, problem: Problem) -> String {
             "penerbangan ini tidak punya folder calibration/Camera berisi satu berkas .camera; isi folder kalibrasi kamera di Pewarnaan",
             "this flight has no calibration/Camera folder with one .camera file; set a camera calibration folder under Colouring",
         ),
-        Problem::SharedSbet => (
-            "berkas yang sama dipakai penerbangan lain, padahal SBET milik satu penerbangan; nyalakan pengaturan trajektori sendiri untuk tiap penerbangan dan isi berkasnya di sana",
-            "another flight uses the same file, but an SBET belongs to one flight; switch on each flight's own trajectory settings and set its file there",
-        ),
         Problem::SbetUnreadable => (
             "tidak bisa dibaca sebagai SBET",
             "cannot be read as an SBET file",
@@ -971,6 +971,19 @@ pub fn problem(lang: Lang, problem: Problem) -> String {
 /// problems.
 fn sentence(problem: Problem) -> bool {
     matches!(problem, Problem::LatSign(_) | Problem::LonSign(_))
+}
+
+/// A sign the header contradicts and the flight area does not confirm: not blocking.
+pub fn sign_doubt(lang: Lang, field: Field, why: Problem) -> String {
+    let what = field_problem(lang, field, why);
+    match lang {
+        Lang::Id => format!(
+            "Peringatan: {what}, tetapi area terbang tidak membuktikannya. Periksa tandanya."
+        ),
+        Lang::En => {
+            format!("Warning: {what}, but the flight area does not confirm it. Check the sign.")
+        }
+    }
 }
 
 pub fn far_from_header(lang: Lang, metres: f64) -> String {
@@ -1229,6 +1242,7 @@ mod tests {
                 export_failed(lang, "p", "q"),
                 export_same(lang, "p"),
                 export_cancelled(lang, "p"),
+                sign_doubt(lang, Field::Lat, Problem::LatSign(true)),
                 problem(lang, Problem::LatSign(true)),
                 problem(lang, Problem::LonSign(false)),
                 problem(lang, Problem::ManyBaseObs),

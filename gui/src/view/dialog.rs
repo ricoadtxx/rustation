@@ -7,7 +7,6 @@ use crate::view::{Form, calibration, processing, trajectory};
 use eframe::egui::{self, RichText};
 use rustation_gui::calib_view;
 use rustation_gui::options::{Field, Group, get};
-use rustation_gui::probe;
 use rustation_gui::project::{Flight, Own, Project};
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
@@ -162,7 +161,10 @@ impl App {
             .frame(style::dialog_frame(style::RADIUS_CARD, egui::Margin::ZERO))
             .show(ctx, |ui| {
                 let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                let (nav, rest) = rect.split_left_right_at_x(rect.left() + style::DIALOG_NAV_WIDTH);
+                // a dialog of one page named like itself needs no list
+                let listed = dialog.kind != Kind::Export;
+                let nav_width = if listed { style::DIALOG_NAV_WIDTH } else { 0.0 };
+                let (nav, rest) = rect.split_left_right_at_x(rect.left() + nav_width);
                 let (body, footer) =
                     rest.split_top_bottom_at_y(rest.bottom() - style::DIALOG_FOOTER_HEIGHT);
                 let radius = style::RADIUS_CARD;
@@ -178,6 +180,7 @@ impl App {
                 ui.painter().rect_filled(
                     footer,
                     egui::CornerRadius {
+                        sw: if listed { 0 } else { radius },
                         se: radius,
                         ..Default::default()
                     },
@@ -190,9 +193,12 @@ impl App {
                 };
 
                 let mut ui_nav = part(ui, "nav", nav - style::DIALOG_BAR_MARGIN);
-                ui_nav.label(RichText::new(dialog.kind.title().get(lang)).size(style::FONT_DIALOG));
-                ui_nav.add_space(style::PANEL_GAP);
-                for (i, page) in pages.iter().enumerate() {
+                if listed {
+                    let title = RichText::new(dialog.kind.title().get(lang));
+                    ui_nav.label(title.size(style::FONT_DIALOG));
+                    ui_nav.add_space(style::PANEL_GAP);
+                }
+                for (i, page) in pages.iter().enumerate().filter(|_| listed) {
                     let on = i == dialog.page;
                     let mut name = RichText::new(page.title().get(lang));
                     if on {
@@ -220,7 +226,15 @@ impl App {
 
                 let mut ui_footer = part(ui, "footer", footer - style::DIALOG_BAR_MARGIN);
                 ui_footer.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = ui.button(Text::Close.get(lang)).clicked();
+                    let response = ui.button(Text::Close.get(lang));
+                    // without a page list the focus starts here
+                    if std::mem::take(&mut dialog.fresh) {
+                        response.request_focus();
+                    }
+                    close = response.clicked();
+                    if !listed {
+                        self.export_button(ui);
+                    }
                     if dialog.kind == Kind::Trajectory {
                         // drawn from the right: Back, Next, Close
                         let last = pages.len() - 1;
@@ -410,7 +424,7 @@ impl App {
 
 /// The flights the trajectory settings of the chosen scope apply to.
 struct Targets {
-    /// (name, folder, whether another flight has the same typed SBET file).
+    /// Each with its name and folder.
     flights: Vec<trajectory::Target>,
 }
 
@@ -424,10 +438,9 @@ impl Targets {
                 Some(s) => s == *i,
                 None => !f.trajectory.as_ref().is_some_and(|o| o.on),
             })
-            .map(|(i, f)| trajectory::Target {
+            .map(|(_, f)| trajectory::Target {
                 name: f.name.clone(),
                 folder: f.folder.clone(),
-                shared_sbet: probe::shared_sbet(project, i),
             })
             .collect();
         Self { flights }
