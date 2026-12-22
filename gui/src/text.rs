@@ -385,6 +385,29 @@ texts! {
     PointAuto => ("Otomatis", "Automatic"),
     InfoOpen => ("Info", "Info"),
     InfoClose => ("Ciutkan", "Collapse"),
+    SelectAll => ("Semua", "All"),
+    SelectNone => ("Tidak ada", "None"),
+    MakeTransit => ("Jadikan transit", "Make transit"),
+    MakeSurvey => ("Jadikan jalur survei", "Make survey line"),
+    BackToAuto => ("Kembali ke otomatis", "Back to automatic"),
+    Edited => ("diubah", "modified"),
+    ResetLine => ("Reset jalur", "Reset line"),
+    LinesChanged => (
+        "Jalur yang dipilih sudah berubah sejak hasil ini dibuat. Nomor J di point cloud bisa berbeda.",
+        "The chosen lines changed since this result was made. The J numbers in the point cloud may differ."
+    ),
+    NoLineChecked => (
+        "tidak ada jalur yang dicentang",
+        "no survey line is checked"
+    ),
+    WaitTracks => (
+        "Menunggu trajektori selesai dimuat.",
+        "Waiting for the trajectories to load."
+    ),
+    LinesFromPipeline => (
+        "Tanpa trajektori di sini, jalur dideteksi sendiri saat diproses.",
+        "Without a trajectory here, processing detects the lines itself."
+    ),
     LoadingTrack => ("Memuat trajektori...", "Loading the trajectory..."),
     TrackError => ("Trajektori tidak bisa dibaca", "Cannot read the trajectory"),
     OpenResultFolder => ("Buka folder hasil", "Open result folder"),
@@ -474,6 +497,77 @@ pub fn hms(seconds: f64) -> String {
     format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
+/// "J05 · 92.0 s".
+pub fn dimension(s: &TrackSegment) -> String {
+    format!(
+        "{} \u{b7} {}",
+        track_name(s.kind, s.number),
+        duration_s(seconds(s.t0, s.t1))
+    )
+}
+
+/// What the user did to a segment, or nothing.
+pub fn marks(lang: Lang, s: &TrackSegment) -> String {
+    let mut out = String::new();
+    if s.edited {
+        out += &format!(", {}", lang.pick("diubah", "modified"));
+    }
+    if s.skip {
+        out += &format!(", {}", lang.pick("tidak diproses", "not processed"));
+    }
+    out
+}
+
+pub fn lines_selected(lang: Lang, chosen: usize, all: usize) -> String {
+    match lang {
+        Lang::Id => format!("{chosen} dari {all} jalur dipilih"),
+        Lang::En => format!("{chosen} of {all} lines chosen"),
+    }
+}
+
+/// Screen reader name of the checkbox of a line.
+pub fn process_line(lang: Lang, name: &str) -> String {
+    format!("{} {name}", lang.pick("Proses", "Process"))
+}
+
+pub fn line_start(lang: Lang, name: &str) -> String {
+    format!("{} {name}", lang.pick("Awal", "Start of"))
+}
+
+pub fn line_end(lang: Lang, name: &str) -> String {
+    format!("{} {name}", lang.pick("Akhir", "End of"))
+}
+
+/// "GPS time 10:00:00.0 to 10:01:32.0".
+pub fn gps_range(lang: Lang, t0: GpsTime, t1: GpsTime) -> String {
+    let of_day = |t: GpsTime| {
+        let tenths = (t.week_sow().1.rem_euclid(86_400.0) * 10.0) as u64;
+        let s = tenths / 10;
+        let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+        format!("{h:02}:{m:02}:{s:02}.{}", tenths % 10)
+    };
+    format!(
+        "{} {} {} {}",
+        lang.pick("Waktu GPS", "GPS time"),
+        of_day(t0),
+        lang.pick("s.d.", "to"),
+        of_day(t1)
+    )
+}
+
+/// A count with a thousands separator: "5.000.000" or "5,000,000".
+pub fn grouped(lang: Lang, n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push_str(lang.pick(".", ","));
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// "J05 · 92.0 s · 1.24 km".
 pub fn track_tip(s: &TrackSegment) -> String {
     format!(
@@ -492,11 +586,12 @@ pub fn track_detail(lang: Lang, s: &TrackSegment, start: f64) -> String {
         rustation_geo::SegmentKind::Transit => SegmentKind::Transit,
     };
     format!(
-        "{} {}, {} {}",
+        "{} {}, {} {}{}",
         segment_name(lang, kind, None),
         track_tip(s),
         lang.pick("mulai", "start"),
-        hms(start)
+        hms(start),
+        marks(lang, s)
     )
 }
 
@@ -570,8 +665,10 @@ pub fn status_points(lang: Lang, epsg: Option<u32>, points: Option<(usize, u64)>
     }
     if let Some((shown, total)) = points {
         parts.push(format!(
-            "{}: {shown} / {total}",
-            Text::PointsShown.get(lang)
+            "{}: {} / {}",
+            Text::PointsShown.get(lang),
+            grouped(lang, shown as u64),
+            grouped(lang, total)
         ));
     }
     parts.join("   ")
@@ -606,6 +703,7 @@ pub fn info_rows(
         let of = |survey| {
             t.segments
                 .iter()
+                .filter(|s| s.number > 0)
                 .filter(|s| (s.kind == rustation_geo::SegmentKind::Survey) == survey)
                 .count()
         };
@@ -617,15 +715,28 @@ pub fn info_rows(
         );
     }
     if let Some(n) = value("points_written") {
-        row("Titik diproses", "Points processed", n.to_owned());
+        let n = n
+            .parse()
+            .map_or_else(|_| n.to_owned(), |n| grouped(lang, n));
+        row("Titik diproses", "Points processed", n);
     }
     if let Some(n) = shown {
-        row("Titik tampil", "Points shown", n.to_string());
+        row("Titik tampil", "Points shown", grouped(lang, n as u64));
     }
     if let Some(v) = value("trajectory") {
+        let v = match v {
+            "sbg" => "EKF real-time",
+            "sbet" => "SBET",
+            other => other,
+        };
         row("Sumber trajektori", "Trajectory source", v.to_owned());
     }
     if let Some(v) = value("calibration") {
+        let v = match v {
+            "flight" => lang.pick("folder penerbangan", "flight folder"),
+            "user" => lang.pick("folder pilihan", "chosen folder"),
+            other => other,
+        };
         row("Sumber kalibrasi", "Calibration source", v.to_owned());
     }
     if let (Some(before), Some(after)) = (value("strip_before_rmse_dz_m"), value("strip_rmse_dz_m"))
@@ -633,9 +744,10 @@ pub fn info_rows(
         let rmse = format!("{before} \u{2192} {after} m");
         row("RMSE strip", "Strip RMSE", rmse);
     }
-    match (track, value("crs")) {
-        (Some(t), _) => row("CRS", "CRS", format!("EPSG:{}", t.epsg)),
-        (None, Some(crs)) => row("CRS", "CRS", crs.to_owned()),
+    // the report's CRS is that of the result; the track is moved into it when it can be
+    match (value("crs"), track) {
+        (Some(crs), _) => row("CRS", "CRS", crs.to_owned()),
+        (None, Some(t)) => row("CRS", "CRS", format!("EPSG:{}", t.epsg)),
         (None, None) => {}
     }
     if let Some(n) = results {
@@ -1294,13 +1406,25 @@ mod tests {
                 [
                     "10",
                     "5",
-                    "sbg",
+                    "EKF real-time",
                     "0.080 \u{2192} 0.030 m",
                     "EPSG:32634",
                     "2"
                 ]
             );
         }
+    }
+
+    #[test]
+    fn counts_and_times_are_written_for_reading() {
+        assert_eq!(grouped(Lang::Id, 5_000_000), "5.000.000");
+        assert_eq!(grouped(Lang::En, 1234), "1,234");
+        assert_eq!(grouped(Lang::En, 999), "999");
+        let t = GpsTime::from_ns(3_600_250_000_000);
+        assert_eq!(
+            gps_range(Lang::En, t, t),
+            "GPS time 01:00:00.2 to 01:00:00.2"
+        );
     }
 
     #[test]

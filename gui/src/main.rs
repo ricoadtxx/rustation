@@ -4,6 +4,7 @@
 mod view;
 
 use eframe::egui;
+use rustation_gui::edits;
 use rustation_gui::job::{self, Batch, Spawner, Wake};
 use rustation_gui::options::{self, Field, Problem};
 use rustation_gui::probe::{self, Card, Files, Found};
@@ -11,7 +12,7 @@ use rustation_gui::project::{AddError, FILE_NAME, Project, dropped_folders, safe
 use rustation_gui::settings::Settings;
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
-use rustation_gui::track::Tracks;
+use rustation_gui::track::{Track, Tracks};
 use rustation_gui::viewer::Viewer;
 use rustation_gui::yaml::FileError;
 use std::collections::BTreeMap;
@@ -308,6 +309,38 @@ impl App {
         }
     }
 
+    /// The track of flight `i` as shown: with its edits, in the zone of its result.
+    fn edited_track(&mut self, i: usize) -> Option<Arc<Track>> {
+        let f = self.project.as_ref()?.flights.get(i)?;
+        self.tracks.edited(&f.folder, &f.edits, f.epsg())
+    }
+
+    /// Takes over a change of a range made on the timeline; saved when it is complete.
+    fn apply_edit(&mut self, ctx: &egui::Context) {
+        let Some(request) = self.viewer.as_mut().and_then(Viewer::take_edit) else {
+            return;
+        };
+        let (Some(project), Some(i)) = (&mut self.project, self.selected) else {
+            return;
+        };
+        let Some(flight) = project.flights.get_mut(i) else {
+            return;
+        };
+        let Some(track) = self.tracks.track(&flight.folder) else {
+            return;
+        };
+        edits::set_range(
+            &mut flight.edits,
+            &track.auto,
+            request.segment,
+            request.range,
+        );
+        if request.done {
+            self.save_project();
+        }
+        ctx.request_repaint();
+    }
+
     /// Processes every waiting flight, or `again` one finished flight.
     fn process(&mut self, ctx: &egui::Context, again: Option<usize>) {
         let lang = self.settings.lang;
@@ -335,6 +368,17 @@ impl App {
             incomplete.extend(
                 problems.map(|(f, p)| format!("{name}: {}", text::field_problem(lang, f, p))),
             );
+        }
+        // the chosen lines of each flight go with its run
+        for i in again.map_or_else(|| Batch::waiting(project), |i| vec![i]) {
+            let flight = &mut project.flights[i];
+            let epsg = flight.epsg();
+            let track = self.tracks.edited(&flight.folder, &flight.edits, epsg);
+            flight.lines = track.map(|t| edits::lines_rows(&t));
+            if flight.lines.as_ref().is_some_and(Vec::is_empty) {
+                let why = Text::NoLineChecked.get(lang);
+                incomplete.push(format!("{}: {why}", flight.name));
+            }
         }
         if !incomplete.is_empty() {
             self.notice = Some((Text::SettingsIncomplete, incomplete.join("\n")));
@@ -417,11 +461,6 @@ impl eframe::App for App {
             self.files = found.files;
             self.leftovers = found.leftovers;
             self.results = found.results;
-            if !self.stale
-                && let Some(again) = self.pending.take()
-            {
-                self.process(ctx, again);
-            }
             ctx.request_repaint();
         }
         if self.stale
@@ -439,6 +478,13 @@ impl eframe::App for App {
             let wake: Wake = Arc::new(move || ctx.request_repaint());
             let folders = project.flights.iter().map(|f| f.folder.as_path());
             self.tracks.sync(folders, &wake);
+        }
+        // after the look, and with every track there to take the chosen lines from
+        if self.looking.is_none()
+            && !self.tracks.loading()
+            && let Some(again) = self.pending.take()
+        {
+            self.process(ctx, again);
         }
         let closing = ctx.input(|i| i.viewport().close_requested());
         if closing && self.batch.is_none() && self.project.is_some() && !self.discarded {
@@ -508,6 +554,7 @@ impl eframe::App for App {
                     .frame(frame(style::SURFACE, style::PANEL_MARGIN))
                     .show(ui, |ui| viewer.timeline(ui, self.settings.lang));
             }
+            self.apply_edit(&ctx);
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {

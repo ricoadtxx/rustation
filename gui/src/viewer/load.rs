@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use super::cloud::{Info, Vertex, load_points};
 
 /// Runs the wake-up when the worker ends, also by panic.
-struct WakeOnDrop<F: Fn()>(F);
+pub(crate) struct WakeOnDrop<F: Fn()>(pub(crate) F);
 
 impl<F: Fn()> Drop for WakeOnDrop<F> {
     fn drop(&mut self) {

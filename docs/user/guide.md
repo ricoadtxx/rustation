@@ -74,6 +74,13 @@ As soon as a flight is selected, its trajectory is drawn in the 3D view, read fr
 - The card at the top right shows the figures of the flight. The bar at the top centre has the view buttons, the ground grid, the point colour and the point size. The bar at the bottom of the window shows what the program is doing.
 - The **...** menu of a flight opens its result folder or removes the flight from the list. **Output** and **Paste folder paths** are closed sections below the flights.
 
+#### Choosing and editing lines
+
+- The checkbox in front of each line says whether it is processed. **All** and **None** change them all.
+- **Only the points inside the checked survey lines are written to the point cloud.** Turns and transits are left out unless you make them survey lines (right click or the **...** button: **Make survey line**). **Make transit** takes a line out, and **Back to automatic** undoes the change.
+- Click a line: the timeline zooms to it. Drag a handle at either end to change its start or end, or drag the middle to move the whole range. With the keyboard, focus a handle and press the arrows (0.1 second; 1 second with Shift). **Reset line** brings back the automatic range, **Show all** returns to the whole flight.
+- After the choice or a range changes, the old result is marked as out of date with a **Process again** button. Until then the J numbers in the old point cloud may differ from those on the timeline.
+
 The trajectory drawn is the real-time solution of the sensor, so a result made with your own trajectory (PPK) can sit slightly beside it.
 
 Calibration settings are under **Settings** (gear icon) > **Calibration**, shown when a project is open. To type values, choose **Typed values (LiDAR and Camera pages)** there. Typed LiDAR values replace the mounting of all beams; fill all six or none.

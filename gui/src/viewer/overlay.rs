@@ -5,7 +5,9 @@ use eframe::egui::{Pos2, Rect, pos2};
 use rustation_time::GpsTime;
 
 use super::camera::Mat4;
-use super::cloud::Segment;
+use super::cloud::{CLASS_COLORS, Segment};
+use crate::track::TrackSegment;
+use rustation_geo::SegmentKind as TrackKind;
 
 /// Most grid lines to each side of the target.
 const GRID_HALF: f64 = 25.0;
@@ -133,21 +135,52 @@ pub fn cloud_time(origin: GpsTime, time_s: f32) -> GpsTime {
     GpsTime::from_ns(origin.as_ns().saturating_add(ns))
 }
 
-/// The bits of the cloud segments that belong to the stretch `t0..t1`: those with more than half
-/// of their own time in it, or that hold more than half of it.
-pub fn overlapping(cloud: &[Segment], origin: GpsTime, t0: GpsTime, t1: GpsTime) -> [u32; 8] {
-    let mut bits = [0u32; 8];
+/// Every time.
+pub const ALL_TIMES: [f32; 2] = [f32::MIN, f32::MAX];
+
+/// The range of [`CloudPoint::time_s`](rustation_lasio::CloudPoint::time_s) for `t0..=t1`,
+/// rounded to `f32` as the reader rounds the points, and one step wider so that a point on a
+/// boundary is not lost.
+pub fn time_window(origin: GpsTime, t0: GpsTime, t1: GpsTime) -> [f32; 2] {
+    let at = |t: GpsTime| (t.as_ns().saturating_sub(origin.as_ns()) as f64 / 1e9) as f32;
+    [at(t0).next_down(), at(t1).next_up()]
+}
+
+/// For each cloud segment the number of the track's survey line that holds most of its time.
+pub fn line_numbers(
+    cloud: &[Segment],
+    origin: GpsTime,
+    track: &[TrackSegment],
+) -> Vec<Option<u16>> {
+    cloud
+        .iter()
+        .map(|c| {
+            c.line?;
+            let (a, b) = (cloud_time(origin, c.start_s), cloud_time(origin, c.end_s));
+            track
+                .iter()
+                .filter(|s| s.kind == TrackKind::Survey && s.number > 0)
+                .map(|s| (b.min(s.t1).as_ns() - a.max(s.t0).as_ns(), s.number))
+                .filter(|&(overlap, _)| overlap > 0)
+                .max_by_key(|&(overlap, _)| overlap)
+                .map(|(_, number)| number)
+        })
+        .collect()
+}
+
+/// Colour slot of each cloud segment, 4 bits each: that of its track line, else that of its
+/// place among the lines of the cloud (`lines`, ascending).
+pub fn color_slots(cloud: &[Segment], lines: &[u16], numbers: &[Option<u16>]) -> [u32; 32] {
+    let mut slots = [0u32; 32];
     for (i, s) in cloud.iter().enumerate().take(256) {
-        let (a, b) = (cloud_time(origin, s.start_s), cloud_time(origin, s.end_s));
-        let overlap = b.min(t1).as_ns() - a.max(t0).as_ns();
-        let inside = a == b && t0 <= a && a <= t1;
-        let most = overlap > 0
-            && (overlap > (b.as_ns() - a.as_ns()) / 2 || overlap > (t1.as_ns() - t0.as_ns()) / 2);
-        if inside || most {
-            bits[i / 32] |= 1 << (i % 32);
-        }
+        let place = s.line.and_then(|l| lines.binary_search(&l).ok());
+        let slot = match numbers.get(i).copied().flatten() {
+            Some(n) => usize::from(n.saturating_sub(1)),
+            None => place.unwrap_or(0),
+        } % CLASS_COLORS.len();
+        slots[i / 8] |= (slot as u32) << (i % 8 * 4);
     }
-    bits
+    slots
 }
 
 /// Quad side in logical pixels for the automatic point size: the mean spacing on screen.
@@ -226,30 +259,36 @@ mod tests {
     }
 
     #[test]
-    fn cloud_segments_of_a_track_stretch() {
-        let seg = |start_s, end_s| Segment {
-            kind: SegmentKind::Turn,
-            line: None,
+    fn line_colours_follow_the_track_numbers() {
+        let seg = |line, start_s, end_s| Segment {
+            kind: SegmentKind::Survey,
+            line,
             start_s,
             end_s,
             points: 1,
         };
+        // the second track line was skipped: cloud line 2 is J03
         let cloud = [
-            seg(0.0, 10.0),
-            seg(10.0, 70.0),
-            seg(70.0, 80.0),
-            seg(80.0, 80.0),
+            seg(Some(1), 0.0, 10.0),
+            seg(None, 10.0, 20.0),
+            seg(Some(2), 40.0, 50.0),
         ];
-        let origin = GpsTime::from_ns(1_000);
-        let at = |s: f64| GpsTime::from_ns(1_000 + (s * 1e9) as i64);
-        assert_eq!(cloud_time(origin, 2.5), at(2.5));
-        let bits = |a, b| overlapping(&cloud, origin, at(a), at(b))[0];
-        // the line itself, not the neighbours it only touches
-        assert_eq!(bits(10.0, 70.0), 0b0010);
-        // a short stretch inside a long segment
-        assert_eq!(bits(20.0, 30.0), 0b0010);
-        assert_eq!(bits(69.0, 90.0), 0b1100);
-        assert_eq!(bits(200.0, 300.0), 0);
+        let origin = GpsTime::from_ns(0);
+        let line = |number, a: i64, b: i64| TrackSegment {
+            kind: TrackKind::Survey,
+            number,
+            t0: GpsTime::from_ns(a * 1_000_000_000),
+            t1: GpsTime::from_ns(b * 1_000_000_000),
+            length_m: 0.0,
+            edited: false,
+            skip: false,
+        };
+        let track = [line(1, 0, 10), line(2, 20, 30), line(3, 39, 52)];
+        let numbers = line_numbers(&cloud, origin, &track);
+        assert_eq!(numbers, [Some(1), None, Some(3)]);
+        assert_eq!(color_slots(&cloud, &[1, 2], &numbers)[0], 2 << 8);
+        // without a track: the place among the lines
+        assert_eq!(color_slots(&cloud, &[1, 2], &[])[0], 1 << 8);
     }
 
     #[test]
@@ -264,7 +303,16 @@ mod tests {
         };
         let mut writer = Writer::create(&path, options).unwrap();
         // whole seconds apart, far from the adjusted-time origin
-        let times = [1_400_000_000_i64, 1_400_000_090, 1_400_000_600].map(|s| s * 1_000_000_000);
+        // odd nanoseconds, and points 10 ms to either side of the boundaries
+        let t = |ms: i64| 1_400_000_000_123_456_789 + ms * 1_000_000;
+        let times = [
+            t(0),
+            t(89_990),
+            t(90_000),
+            t(600_000),
+            t(600_010),
+            t(1_800_000),
+        ];
         for ns in times {
             writer
                 .write(&Point {
@@ -285,10 +333,21 @@ mod tests {
         let cloud = read_cloud(&path, 10, &mut |_, _| true).unwrap();
         std::fs::remove_file(path).unwrap();
         let origin = cloud.time_origin.unwrap();
+        let [lo, hi] = time_window(
+            origin,
+            GpsTime::from_ns(t(90_000)),
+            GpsTime::from_ns(t(600_000)),
+        );
+        let inside: Vec<bool> = cloud
+            .points
+            .iter()
+            .map(|p| lo <= p.time_s && p.time_s <= hi)
+            .collect();
+        assert_eq!(inside, [false, false, true, true, false, false]);
         for (point, ns) in cloud.points.iter().zip(times) {
-            // an f64 of GPS seconds resolves about 0.1 us
+            // f32 seconds resolve 0.12 ms at half an hour
             let off = cloud_time(origin, point.time_s).as_ns() - ns;
-            assert!(off.abs() < 1_000, "{off} ns");
+            assert!(off.abs() < 100_000, "{off} ns");
         }
     }
 

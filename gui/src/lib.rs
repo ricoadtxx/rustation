@@ -2,6 +2,7 @@
 //! (`viewer`). The screens are in `main.rs`. See `SPEC.md`.
 
 pub mod calib_view;
+pub mod edits;
 pub mod flights;
 pub mod job;
 pub mod options;

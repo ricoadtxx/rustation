@@ -38,6 +38,8 @@ pub struct Job {
     pub last: PathBuf,
     /// The options the result is made with.
     values: Values,
+    /// The `--lines` file, written into `temp` before the first step, and its rows.
+    lines: Option<(PathBuf, Vec<String>)>,
     /// Typed calibration values, written into `temp` before the first step.
     overrides: Option<(PathBuf, String)>,
     /// `temp` was created by this job, so it may be removed by it.
@@ -76,6 +78,11 @@ impl Job {
             process.extend(["--trajectory".into(), file(".sbet")]);
         }
         process.extend(options::process_args(&values));
+        let lines = flight.lines.clone().map(|rows| {
+            let path = temp.join(format!("{name}_lines.txt"));
+            process.extend(["--lines".into(), path.clone().into()]);
+            (path, rows)
+        });
         let overrides = options::override_yaml(&values).map(|yaml| {
             let path = temp.join(format!("{name}_overrides.yaml"));
             process.extend(["--overrides".into(), path.clone().into()]);
@@ -88,6 +95,7 @@ impl Job {
             temp,
             last,
             values,
+            lines,
             overrides,
             created: false,
         })
@@ -100,6 +108,10 @@ impl Job {
         // an existing folder is someone else's: an error, not ours to use or remove
         std::fs::create_dir(&self.temp)?;
         self.created = true;
+        if let Some((path, rows)) = &self.lines {
+            let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+            std::fs::write(path, text)?;
+        }
         if let Some((path, yaml)) = &self.overrides {
             std::fs::write(path, yaml)?;
         }
@@ -495,7 +507,9 @@ impl Batch {
                     match c.job.publish() {
                         Ok(name) => {
                             c.report.push(name);
-                            project.flights[c.flight].used = c.job.values.clone();
+                            let f = &mut project.flights[c.flight];
+                            f.used = c.job.values.clone();
+                            f.used_lines = c.job.lines.as_ref().map(|l| l.1.clone());
                             end(project, &c, State::Done, Vec::new(), None)
                         }
                         // The result is complete: it stays under its temporary name.
@@ -803,6 +817,25 @@ mod tests {
         until(&mut batch, &mut p, Batch::is_finished);
         assert_eq!(p.flights[0].state, State::Cancelled);
         assert!(files(&p.output).is_empty());
+        std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    #[test]
+    fn chosen_lines_are_written_passed_and_remembered() {
+        let mut p = setup("lines", 1);
+        let rows = vec!["1.000000001 2.000000000".to_owned()];
+        p.flights[0].lines = Some(rows.clone());
+        let job = Job::new(&p.flights[0], &p.output, p.effective(0)).unwrap();
+        let args = &job.steps[0];
+        let at = args.iter().position(|a| a == "--lines").unwrap();
+        assert_eq!(args[at + 1], job.temp.join("f0_lines.txt"));
+        run(&mut p, "ok");
+        assert_eq!(p.flights[0].used_lines.as_ref(), Some(&rows));
+        let file = p.output.join("f0").join("f0_lines.txt");
+        assert_eq!(
+            std::fs::read_to_string(file).unwrap(),
+            "1.000000001 2.000000000\n"
+        );
         std::fs::remove_dir_all(&p.dir).unwrap();
     }
 

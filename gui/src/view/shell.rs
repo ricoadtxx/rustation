@@ -66,8 +66,11 @@ impl App {
             .project
             .as_ref()
             .zip(self.selected)
-            .and_then(|(p, i)| self.tracks.track(&p.flights.get(i)?.folder))
-            .map(|t| t.epsg);
+            .and_then(|(p, i)| p.flights.get(i))
+            .and_then(|f| {
+                f.epsg()
+                    .or_else(|| Some(self.tracks.track(&f.folder)?.epsg))
+            });
         let points = self.viewer.as_ref().and_then(|v| v.points());
         ui.horizontal(|ui| {
             ui.label(RichText::new(activity).small().color(style::MUTED));

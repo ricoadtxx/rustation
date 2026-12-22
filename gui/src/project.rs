@@ -1,5 +1,6 @@
 //! A project: a folder with `rustation-project.yaml`.
 
+use crate::edits::{self, Edit};
 use crate::options::{self, Field, Group, Values};
 use crate::yaml::{self, FileError, Reason};
 use std::path::{Path, PathBuf};
@@ -218,9 +219,22 @@ pub struct Flight {
     pub made_in: Option<PathBuf>,
     /// Not saved: what [`check_flight`] found last.
     pub issues: Vec<Issue>,
+    /// What the user changed about the segments of the trajectory.
+    pub edits: Vec<Edit>,
+    /// The `--lines` rows the last finished result was made from; `None` if it had none.
+    pub used_lines: Option<Vec<String>>,
+    /// Not saved: the rows of the next run. `None` lets the pipeline detect the lines.
+    pub lines: Option<Vec<String>>,
 }
 
 impl Flight {
+    /// The CRS of the report: the zone the result is in.
+    pub fn epsg(&self) -> Option<u32> {
+        let line = self.report.iter().rev();
+        line.filter_map(|l| l.strip_prefix("crs: EPSG:"))
+            .find_map(|n| n.parse().ok())
+    }
+
     /// The folder name of a finished result that the current state is not about: a later run
     /// failed, was cancelled or still runs.
     pub fn earlier_result(&self) -> Option<&str> {
@@ -429,6 +443,18 @@ impl Project {
                 report: yaml::string_list(f, "report").ok_or_else(|| bad("flights.report"))?,
                 error: yaml::string_list(f, "error").ok_or_else(|| bad("flights.error"))?,
                 issues: check_flight(&folder),
+                edits: match yaml::get(f, "edits") {
+                    None => Vec::new(),
+                    Some(list) => edits::from_yaml(list).ok_or_else(|| bad("flights.edits"))?,
+                },
+                used_lines: match yaml::get(f, "used_lines") {
+                    None => None,
+                    Some(_) => Some(
+                        yaml::string_list(f, "used_lines")
+                            .ok_or_else(|| bad("flights.used_lines"))?,
+                    ),
+                },
+                lines: None,
                 folder,
             });
         }
@@ -488,6 +514,12 @@ impl Project {
             yaml::put(&mut h, "used", values_yaml(&f.used));
             if let Some(dir) = &f.made_in {
                 yaml::put(&mut h, "made_in", path(dir));
+            }
+            if !f.edits.is_empty() {
+                yaml::put(&mut h, "edits", edits::to_yaml(&f.edits));
+            }
+            if let Some(rows) = &f.used_lines {
+                yaml::put(&mut h, "used_lines", yaml::strings(rows));
             }
             Yaml::Hash(h)
         });
@@ -583,6 +615,9 @@ impl Project {
             used: Values::new(),
             made_in: None,
             issues: check_flight(folder),
+            edits: Vec::new(),
+            used_lines: None,
+            lines: None,
         });
         Ok(())
     }
@@ -658,6 +693,14 @@ pub(crate) mod tests {
         p.flights[0].made_in = Some(root.join("hasil é"));
         p.flights[1].state = State::Failed;
         p.flights[1].error = vec![r#"error: C:\x\y "z": no"#.into(), "true".into(), "".into()];
+        p.flights[0].edits = vec![Edit {
+            at: rustation_time::GpsTime::from_ns(1_450_000_000_123_456_789),
+            kind: None,
+            start: None,
+            end: None,
+            skip: true,
+        }];
+        p.flights[0].used_lines = Some(vec!["1.000000001 2.000000000".into()]);
         p.save().unwrap();
         assert_eq!(Project::open(&dir).unwrap(), p);
         assert!(Project::create(&dir, "again").is_err());

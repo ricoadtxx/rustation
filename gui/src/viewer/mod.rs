@@ -16,12 +16,15 @@ use eframe::egui::{
 };
 use eframe::egui_wgpu::{self, wgpu};
 
+use crate::edits::Grip;
 use crate::style::{self, Icon};
 use crate::text::{self, Lang, Text};
 use crate::track::{self, Track};
 use cloud::{CLASS_COLORS, HEIGHT_RAMP, INTENSITY_GREY, Info};
 pub use cloud::{ColorMode, SegmentKind};
+pub(crate) use load::WakeOnDrop;
 use rustation_geo::SegmentKind as TrackKind;
+use rustation_time::GpsTime;
 
 pub const DEFAULT_MAX_POINTS: usize = 5_000_000;
 pub const MAX_POINTS_LIMIT: usize = 20_000_000;
@@ -48,6 +51,28 @@ enum PointSize {
 
 /// The track on screen: per segment, each visible piece with its share of the segment's time.
 type Pieces = Vec<Vec<(f32, [Pos2; 2])>>;
+
+/// A change of the range of a segment, asked for on the timeline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Request {
+    pub segment: usize,
+    /// `None`: back to the automatic range.
+    pub range: Option<(GpsTime, GpsTime)>,
+    /// The change is complete: save it.
+    pub done: bool,
+}
+
+/// A range being dragged.
+#[derive(Clone, Copy)]
+struct Drag {
+    segment: usize,
+    grip: Grip,
+    /// The range when the drag began.
+    from: (GpsTime, GpsTime),
+    press_x: f32,
+    /// The part of the flight on the timeline, kept for the whole drag.
+    window: (f64, f64),
+}
 
 struct Scene {
     info: Info,
@@ -84,6 +109,8 @@ pub struct Viewer {
     info_open: Option<bool>,
     /// Label and value of each row of the info card; the first is the flight's name.
     info: Vec<(String, String)>,
+    drag: Option<Drag>,
+    request: Option<Request>,
 }
 
 impl Viewer {
@@ -108,6 +135,8 @@ impl Viewer {
             grid: true,
             info_open: None,
             info: Vec::new(),
+            drag: None,
+            request: None,
         }
     }
 
@@ -121,19 +150,46 @@ impl Viewer {
             self.moved = false;
             self.anchor = None;
             self.needs_fit = true;
+            self.drag = None;
+            self.request = None;
         }
         let same = match (&self.track, &track) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
         };
         if !same {
-            // an index into the cloud's segments means nothing for the track
-            self.selected = None;
-            self.playhead = 0.0;
+            // the same track with other edits keeps its indices
+            let edited = matches!((&self.track, &track),
+                (Some(a), Some(b)) if Arc::ptr_eq(&a.auto, &b.auto));
+            // another zone: positions before and after cannot be compared
+            let moved_zone = matches!((&self.track, &track),
+                (Some(a), Some(b)) if a.epsg != b.epsg);
+            if moved_zone {
+                self.anchor = None;
+            }
+            if !edited {
+                // an index into the cloud's segments means nothing for the track
+                self.selected = None;
+                self.playhead = 0.0;
+                self.drag = None;
+            }
             // the fit to a cloud stays
-            self.needs_fit |= !self.moved && self.scene.is_none();
+            self.needs_fit |= !self.moved && self.scene.is_none() && (!edited || moved_zone);
             self.track = track;
+            // a segment the edits left no room for
+            let gone = |i: usize| {
+                let s = self.track.as_ref().and_then(|t| t.segments.get(i));
+                s.is_some_and(|s| s.number == 0)
+            };
+            if self.selected.is_some_and(gone) {
+                self.selected = None;
+            }
         }
+    }
+
+    /// What the timeline asked to change, once.
+    pub fn take_edit(&mut self) -> Option<Request> {
+        self.request.take()
     }
 
     /// The isolated segment of the track.
@@ -263,25 +319,65 @@ impl Viewer {
         }
     }
 
-    /// The cloud segments to draw, one bit each.
-    fn shown_segments(&self) -> [u32; 8] {
+    /// What of the cloud to draw: its segments, one bit each, and the range of point times.
+    fn isolation(&self) -> ([u32; 8], [f32; 2]) {
+        let all = (gpu::ALL_SEGMENTS, overlay::ALL_TIMES);
         let (Some(selected), Some(scene)) = (self.selected, &self.scene) else {
-            return gpu::ALL_SEGMENTS;
+            return all;
         };
         let Some(track) = &self.track else {
             let mut bits = [0; 8];
             if let Some(word) = bits.get_mut(selected / 32) {
                 *word = 1 << (selected % 32);
             }
-            return bits;
+            return (bits, overlay::ALL_TIMES);
         };
         match (track.segments.get(selected), scene.info.time_origin) {
-            (Some(s), Some(origin)) if !scene.info.segments.is_empty() => {
-                overlay::overlapping(&scene.info.segments, origin, s.t0, s.t1)
+            (Some(s), Some(origin)) => {
+                (gpu::ALL_SEGMENTS, overlay::time_window(origin, s.t0, s.t1))
             }
             // a cloud without GPS time cannot be matched with the track
-            _ => gpu::ALL_SEGMENTS,
+            _ => all,
         }
+    }
+
+    /// The J number of each segment of the cloud, as far as the track knows.
+    fn line_numbers(&self) -> Vec<Option<u16>> {
+        let scene = self.scene.as_ref();
+        match (scene, &self.track) {
+            (Some(s), Some(t)) => s.info.time_origin.map_or_else(Vec::new, |origin| {
+                overlay::line_numbers(&s.info.segments, origin, &t.segments)
+            }),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Label and colour slot of each flight line of the cloud.
+    fn line_legend(&self) -> Vec<(usize, String)> {
+        let Some(scene) = &self.scene else {
+            return Vec::new();
+        };
+        let (info, numbers) = (&scene.info, self.line_numbers());
+        let slots = overlay::color_slots(&info.segments, &info.lines, &numbers);
+        let mut out: Vec<(usize, String)> = Vec::new();
+        for (place, &line) in info.lines.iter().enumerate() {
+            let entry = match info.segments.iter().position(|s| s.line == Some(line)) {
+                Some(i) => {
+                    let slot = (slots.get(i / 8).copied().unwrap_or(0) >> (i % 8 * 4)) & 7;
+                    let number = numbers.get(i).copied().flatten();
+                    let label = number.map_or_else(
+                        || line.to_string(),
+                        |n| text::track_name(TrackKind::Survey, n),
+                    );
+                    (slot as usize, label)
+                }
+                None => (place, line.to_string()),
+            };
+            if !out.contains(&entry) {
+                out.push(entry);
+            }
+        }
+        out
     }
 
     /// Fills the available space.
@@ -330,6 +426,14 @@ impl Viewer {
         let content = self.scene.is_some() || self.track.is_some();
         if rect.width() >= OVERLAY_MIN.x && rect.height() >= OVERLAY_MIN.y && content {
             let bar = self.view_bar(ui, rect, lang);
+            if self.track.is_some()
+                && let Some(progress) = self.cloud_progress()
+            {
+                let below = Rect::from_min_max(pos2(rect.left(), bar.bottom()), rect.max);
+                Self::overlay(ui, below, "loading", Align2::CENTER_TOP, |ui| {
+                    ui.label(text::loading_cloud(lang, progress));
+                });
+            }
             self.info_card(ui, rect, bar, lang);
             self.active_card(ui, rect, lang);
             self.legend(ui, rect, bar.bottom(), lang);
@@ -389,7 +493,8 @@ impl Viewer {
             self.selected = None;
         }
         let [x, y, zoom] = keys;
-        self.moved |= keys != [0.0; 3];
+        // Ctrl +/- zooms the interface, not the camera
+        self.moved |= x != 0.0 || y != 0.0 || (!command && zoom != 0.0);
         if shift {
             self.camera.pan(x * KEY_DRAG, y * KEY_DRAG, height);
         } else {
@@ -402,7 +507,8 @@ impl Viewer {
     }
 
     fn draw(&mut self, ui: &Ui, rect: Rect) {
-        let shown = self.shown_segments();
+        let (shown, window) = self.isolation();
+        let numbers = self.line_numbers();
         let Some(scene) = &self.scene else {
             return;
         };
@@ -430,14 +536,20 @@ impl Viewer {
                 overlay::auto_point_size(ppm, spacing)
             }
         };
-        let uniforms = gpu::Uniforms::new(
+        let mut uniforms = gpu::Uniforms::new(
             mvp,
             (on_screen.size() * ppp).into(),
             size * ppp,
             mode as u32,
             range,
             shown,
-        );
+        )
+        .window(window);
+        if !scene.info.segments.is_empty() {
+            let info = &scene.info;
+            let slots = overlay::color_slots(&info.segments, &info.lines, &numbers);
+            uniforms = uniforms.slots(slots);
+        }
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             on_screen,
             gpu::Draw {
@@ -476,7 +588,7 @@ impl Viewer {
         let project = |t0, t1| {
             let length = track::seconds(t0, t1).max(f64::MIN_POSITIVE);
             track
-                .between(t0, t1)
+                .polyline(t0, t1)
                 .windows(2)
                 .filter_map(|w| {
                     let share = (track::seconds(t0, w[0].t) / length) as f32;
@@ -507,7 +619,7 @@ impl Viewer {
             track
                 .segments
                 .get(i)
-                .is_some_and(|s| s.kind == TrackKind::Survey)
+                .is_some_and(|s| s.kind == TrackKind::Survey && !s.skip)
         };
         // turns below lines, the hovered and the active one on top
         let mut order: Vec<usize> = (0..pieces.len()).collect();
@@ -553,6 +665,10 @@ impl Viewer {
     /// Message in the middle: empty, loading or failed.
     fn status(&self, ui: &mut Ui, rect: Rect, lang: Lang) {
         let failed = |detail: &str| format!("{}\n{detail}", Text::ViewerError.get(lang));
+        // over a track the progress is a card, see `ui`
+        if self.load.is_some() && self.track.is_some() {
+            return;
+        }
         let text = if let Some(load) = &self.load {
             format!(
                 "{} {:.0}%",
@@ -718,6 +834,8 @@ impl Viewer {
                 .id_salt("info rows")
                 .max_height((area.height() * style::INFO_HEIGHT_SHARE).max(style::FONT_HOME))
                 .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = style::INFO_ROW_GAP;
+                    ui.spacing_mut().interact_size.y = 0.0;
                     for (label, value) in rows {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(label).small().color(style::MUTED));
@@ -744,6 +862,10 @@ impl Viewer {
             for line in text::track_facts(lang, s, track::seconds(track.start(), s.t0)) {
                 ui.label(RichText::new(line).small());
             }
+            let marks = text::marks(lang, s);
+            if let Some(marks) = marks.strip_prefix(", ") {
+                ui.label(RichText::new(marks).small().color(style::WARN));
+            }
         });
     }
 
@@ -759,6 +881,7 @@ impl Viewer {
         if height < style::FONT_SECTION {
             return;
         }
+        let lines = self.line_legend();
         let contents = |ui: &mut Ui| match mode {
             ColorMode::Height => {
                 ui.label(Text::ColorHeight.get(lang));
@@ -773,10 +896,10 @@ impl Viewer {
             }
             ColorMode::FlightLine => {
                 ui.label(Text::ColorLine.get(lang));
-                for (i, line) in info.lines.iter().take(LEGEND_LINES).enumerate() {
-                    swatch(ui, i, &line.to_string());
+                for (slot, label) in lines.iter().take(LEGEND_LINES) {
+                    swatch(ui, *slot, label);
                 }
-                if info.lines.len() > LEGEND_LINES {
+                if lines.len() > LEGEND_LINES {
                     ui.label("...");
                 }
             }

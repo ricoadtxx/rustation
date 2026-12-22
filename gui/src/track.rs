@@ -9,10 +9,12 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Weak};
 
 use rustation_geo::wgs84::ecef_to_geodetic;
-use rustation_geo::{SegmentKind, Trajectory, Utm, flight_segments, trajectory_from_sbg};
+use rustation_geo::{SegmentKind, Trajectory, Utm, UtmPoint, flight_segments, trajectory_from_sbg};
 use rustation_time::GpsTime;
 
+use crate::edits::{self, Edit};
 use crate::job::Wake;
+use crate::viewer::WakeOnDrop;
 
 /// Spacing of the polyline: fine enough that turns stay smooth.
 const DECIMATE_NS: i64 = 200_000_000;
@@ -34,12 +36,20 @@ pub struct TrackSegment {
     pub t0: GpsTime,
     pub t1: GpsTime,
     pub length_m: f64,
+    /// Changed by the user (kind or range), see [`crate::edits`].
+    pub edited: bool,
+    /// A survey line that is not processed.
+    pub skip: bool,
 }
 
+#[derive(Clone)]
 pub struct Track {
     pub epsg: u32,
     /// Strictly increasing in time; holds every segment boundary.
-    pub points: Vec<TrackPoint>,
+    pub points: Arc<Vec<TrackPoint>>,
+    /// The segments as detected.
+    pub auto: Arc<Vec<TrackSegment>>,
+    /// The segments shown: [`Self::auto`] with the user's edits, index for index.
     pub segments: Vec<TrackSegment>,
 }
 
@@ -57,6 +67,16 @@ pub enum TrackError {
     Read(String),
 }
 
+/// The zone of a WGS84 UTM EPSG code.
+fn utm_of(epsg: u32) -> Option<Utm> {
+    let south = match epsg / 100 {
+        326 => false,
+        327 => true,
+        _ => return None,
+    };
+    Utm::new(u8::try_from(epsg % 100).ok()?, south).ok()
+}
+
 /// Seconds from `a` to `b`.
 pub fn seconds(a: GpsTime, b: GpsTime) -> f64 {
     b.as_ns().saturating_sub(a.as_ns()) as f64 / 1e9
@@ -70,10 +90,16 @@ impl Track {
     /// The same segments, UTM zone and coordinates as `rustation process` without `--zone`.
     pub fn from_trajectory(traj: &Trajectory) -> Result<Self, TrackError> {
         let (t0, t1) = traj.span();
-        let mid = traj
-            .pose(GpsTime::from_ns(t0.as_ns() + (t1.as_ns() - t0.as_ns()) / 2))
-            .ok_or_else(|| TrackError::Read("no pose at the middle of the trajectory".into()))?;
-        let utm = Utm::for_geodetic(&ecef_to_geodetic(&mid.position));
+        let middle = GpsTime::from_ns(t0.as_ns() + (t1.as_ns() - t0.as_ns()) / 2);
+        // in a gap of the solution the pipeline gives up, but the track can still be shown
+        let mid = traj.pose(middle).map(|p| p.position).or_else(|| {
+            traj.samples()
+                .iter()
+                .min_by_key(|s| (s.t.as_ns() - middle.as_ns()).abs())
+                .map(|s| s.position)
+        });
+        let mid = mid.ok_or_else(|| TrackError::Read("no trajectory samples".into()))?;
+        let utm = Utm::for_geodetic(&ecef_to_geodetic(&mid));
         let segments = flight_segments(traj);
         let mut bounds: Vec<GpsTime> = segments.iter().map(|s| s.t1).collect();
         bounds.sort_unstable();
@@ -92,7 +118,8 @@ impl Track {
         }
         let mut track = Self {
             epsg: utm.epsg(),
-            points,
+            points: Arc::new(points),
+            auto: Arc::default(),
             segments: Vec::new(),
         };
         let (mut lines, mut others) = (0, 0);
@@ -110,11 +137,55 @@ impl Track {
                     number: *number,
                     t0: s.t0,
                     t1: s.t1,
-                    length_m: length(track.between(s.t0, s.t1)),
+                    length_m: track.length_between(s.t0, s.t1),
+                    edited: false,
+                    skip: false,
                 }
             })
             .collect();
+        track.auto = Arc::new(track.segments.clone());
         Ok(track)
+    }
+
+    /// The same track in the UTM zone of `epsg`; `None` when `epsg` is not a WGS84 UTM zone or
+    /// already the track's. Segment lengths stay those of the old zone until edits are applied.
+    pub fn in_zone(&self, epsg: u32) -> Option<Self> {
+        let utm = utm_of(epsg).filter(|_| epsg != self.epsg)?;
+        let from = utm_of(self.epsg)?;
+        let points = self.points.iter().map(|p| {
+            let geodetic = from.inverse(&UtmPoint {
+                easting_m: p.pos[0],
+                northing_m: p.pos[1],
+                h_m: p.pos[2],
+            });
+            let q = utm.forward(&geodetic);
+            TrackPoint {
+                t: p.t,
+                pos: [q.easting_m, q.northing_m, q.h_m],
+            }
+        });
+        Some(Self {
+            epsg,
+            points: Arc::new(points.collect()),
+            auto: Arc::clone(&self.auto),
+            segments: self.segments.clone(),
+        })
+    }
+
+    /// The line from `t0` to `t1`: the points between, and interpolated ones at both ends.
+    pub fn polyline(&self, t0: GpsTime, t1: GpsTime) -> Vec<TrackPoint> {
+        let end = |t| self.position(t).map(|pos| TrackPoint { t, pos });
+        let inner = self.between(t0, t1);
+        let inner = inner.iter().filter(|p| p.t > t0 && p.t < t1).copied();
+        end(t0)
+            .into_iter()
+            .chain(inner)
+            .chain(end(t1).filter(|_| t1 > t0))
+            .collect()
+    }
+
+    pub fn length_between(&self, t0: GpsTime, t1: GpsTime) -> f64 {
+        length(&self.polyline(t0, t1))
     }
 
     pub fn start(&self) -> GpsTime {
@@ -226,19 +297,47 @@ pub enum Load {
 
 /// The tracks of the flights of the open project, by flight folder.
 #[derive(Default)]
-pub struct Tracks(BTreeMap<PathBuf, Load>);
+pub struct Tracks {
+    loads: BTreeMap<PathBuf, Load>,
+    /// The last edited track of each flight.
+    shown: BTreeMap<PathBuf, Shown>,
+}
+
+/// An edited track and what it was made from.
+struct Shown {
+    from: Arc<Track>,
+    edits: Vec<Edit>,
+    epsg: Option<u32>,
+    result: Arc<Track>,
+}
+
+/// Reads on its own thread. `wake` runs when the thread ends, also by panic.
+fn spawn_read(
+    read: impl FnOnce() -> Result<Track, TrackError> + Send + 'static,
+    wake: Wake,
+) -> Receiver<Result<Track, TrackError>> {
+    let (send, receive) = channel();
+    std::thread::spawn(move || {
+        // Locals drop in reverse order: the sender first, so the wake-up sees the channel closed.
+        let _wake = WakeOnDrop(move || wake());
+        let send = send;
+        let _ = send.send(read());
+    });
+    receive
+}
 
 impl Tracks {
     /// Keeps exactly the flights in `folders`, takes finished reads and starts waiting ones.
     pub fn sync<'a>(&mut self, folders: impl Iterator<Item = &'a Path> + Clone, wake: &Wake) {
-        self.0.retain(|k, _| folders.clone().any(|f| f == k));
+        self.loads.retain(|k, _| folders.clone().any(|f| f == k));
+        self.shown.retain(|k, _| self.loads.contains_key(k));
         for folder in folders {
-            if !self.0.contains_key(folder) {
-                self.0.insert(folder.to_owned(), Load::Waiting);
+            if !self.loads.contains_key(folder) {
+                self.loads.insert(folder.to_owned(), Load::Waiting);
             }
         }
         let mut reading = 0;
-        for load in self.0.values_mut() {
+        for load in self.loads.values_mut() {
             let Load::Reading(receive, _) = load else {
                 continue;
             };
@@ -251,52 +350,78 @@ impl Tracks {
                 }
             }
         }
-        for (folder, load) in &mut self.0 {
+        for (folder, load) in &mut self.loads {
             if reading >= MAX_READS {
                 break;
             }
             if !matches!(load, Load::Waiting) {
                 continue;
             }
-            let (send, receive) = channel();
             let token = Arc::new(());
-            let (folder, wanted, wake) = (folder.clone(), Arc::downgrade(&token), wake.clone());
-            std::thread::spawn(move || {
-                let _ = send.send(read(&folder, wanted));
-                wake();
-            });
+            let (folder, wanted) = (folder.clone(), Arc::downgrade(&token));
+            let receive = spawn_read(move || read(&folder, wanted), wake.clone());
             *load = Load::Reading(receive, token);
             reading += 1;
         }
     }
 
     pub fn get(&self, folder: &Path) -> Option<&Load> {
-        self.0.get(folder)
+        self.loads.get(folder)
     }
 
+    /// The automatic track, once read.
     pub fn track(&self, folder: &Path) -> Option<Arc<Track>> {
-        match self.0.get(folder) {
+        match self.loads.get(folder) {
             Some(Load::Ready(t)) => Some(t.clone()),
             _ => None,
         }
     }
 
+    /// The track with `edits` applied, in the zone of `epsg` if that is given and another one
+    /// than its own. The same value until one of these changes.
+    pub fn edited(
+        &mut self,
+        folder: &Path,
+        edits: &[Edit],
+        epsg: Option<u32>,
+    ) -> Option<Arc<Track>> {
+        let from = self.track(folder)?;
+        if let Some(shown) = self.shown.get(folder)
+            && Arc::ptr_eq(&shown.from, &from)
+            && shown.edits == edits
+            && shown.epsg == epsg
+        {
+            return Some(shown.result.clone());
+        }
+        let moved = epsg.and_then(|e| from.in_zone(e));
+        let result = Arc::new(edits::apply(moved.as_ref().unwrap_or(&from), edits));
+        let shown = Shown {
+            from,
+            edits: edits.to_vec(),
+            epsg,
+            result: result.clone(),
+        };
+        self.shown.insert(folder.to_owned(), shown);
+        Some(result)
+    }
+
     /// Whether any track is still to come.
     pub fn loading(&self) -> bool {
-        self.0
+        self.loads
             .values()
             .any(|l| matches!(l, Load::Waiting | Load::Reading(..)))
     }
 
     /// Reads a failed flight again at the next `sync`.
     pub fn retry(&mut self, folder: &Path) {
-        if matches!(self.0.get(folder), Some(Load::Failed(_))) {
-            self.0.remove(folder);
+        if matches!(self.loads.get(folder), Some(Load::Failed(_))) {
+            self.loads.remove(folder);
         }
     }
 
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.loads.clear();
+        self.shown.clear();
     }
 }
 
@@ -392,6 +517,52 @@ pub(crate) mod tests {
         assert!((mid[1] - (a[1] + b[1]) / 2.0).abs() < 1e-6);
         assert_eq!(at(-5.0), a);
         assert_eq!(at(500.0), track.points[track.points.len() - 1].pos);
+    }
+
+    #[test]
+    fn a_gap_at_mid_span_still_gives_a_track() {
+        let whole = flight(&[(60.0, 0.0, 5.0)]);
+        let samples: Vec<Sample> = whole
+            .samples()
+            .iter()
+            .enumerate()
+            // 20 s of 60 missing around the middle
+            .filter(|(i, _)| !(1000..2000).contains(i))
+            .map(|(_, s)| *s)
+            .collect();
+        let traj = Trajectory::from_samples(samples).unwrap();
+        assert!(traj.pose(GpsTime::from_ns(T0 + 30_000_000_000)).is_none());
+        assert_eq!(Track::from_trajectory(&traj).unwrap().epsg, 32634);
+    }
+
+    #[test]
+    fn a_track_moves_to_another_zone_and_back() {
+        let track = two_lines();
+        let other = track.in_zone(32633).unwrap();
+        assert_eq!(other.epsg, 32633);
+        // one zone further west, the same place has a larger easting
+        assert!(other.points[0].pos[0] > track.points[0].pos[0] + 500_000.0);
+        let back = other.in_zone(32634).unwrap();
+        for (a, b) in track.points.iter().zip(back.points.iter()) {
+            assert!(distance(a.pos, b.pos) < 1e-6);
+        }
+        assert!(track.in_zone(32634).is_none() && track.in_zone(4326).is_none());
+    }
+
+    #[test]
+    fn a_panicking_reader_wakes_and_closes() {
+        let (woken, wait) = channel();
+        let woken = std::sync::Mutex::new(woken);
+        let wake: Wake = Arc::new(move || {
+            let _ = woken.lock().map(|w| w.send(()));
+        });
+        let receive = spawn_read(|| panic!("reader"), wake);
+        wait.recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert!(matches!(
+            receive.try_recv(),
+            Err(TryRecvError::Disconnected)
+        ));
     }
 
     #[test]

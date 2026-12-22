@@ -85,6 +85,12 @@ pub const TRACK_PICK: f32 = 8.0;
 pub const PLAYHEAD_DOT: f32 = 4.5;
 /// Half the width of the playhead's handle on the timeline axis.
 pub const PLAYHEAD_HANDLE: f32 = 5.0;
+/// Width of the handle at each end of the range of a survey line.
+pub const RANGE_HANDLE: f32 = 8.0;
+/// Arrow head of the dimension line above the timeline bar.
+pub const DIMENSION_ARROW: f32 = 4.0;
+/// A dragged end this close to a segment boundary goes there.
+pub const RANGE_SNAP: f32 = 8.0;
 pub const VIEW_BUTTON: f32 = 28.0;
 pub const VIEW_ICON: f32 = 18.0;
 pub const COMBO_WIDTH: f32 = 88.0;
@@ -93,7 +99,11 @@ pub const INFO_WIDTH: f32 = 300.0;
 pub const INFO_CLOSED: f32 = 70.0;
 /// A narrower view starts with the info card closed.
 pub const INFO_MIN_VIEW: f32 = 600.0;
-pub const INFO_HEIGHT_SHARE: f32 = 0.5;
+pub const INFO_HEIGHT_SHARE: f32 = 0.6;
+pub const INFO_ROW_GAP: f32 = 2.0;
+/// Spacing and control height in the tree of flights: rows about 24 px apart.
+pub const TREE_GAP: f32 = 4.0;
+pub const TREE_ROW: f32 = 20.0;
 pub const STATUS_MARGIN: Margin = Margin::symmetric(8, 2);
 pub const TURN: Color32 = rgb(0xd5, 0xda, 0xe3);
 pub const TRANSIT: Color32 = rgb(0x7c, 0x85, 0x99);

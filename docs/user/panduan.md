@@ -74,6 +74,13 @@ Begitu sebuah penerbangan dipilih, trajektorinya digambar di tampilan 3D, dibaca
 - Kartu di kanan atas berisi angka-angka penerbangan. Bilah di atas tengah berisi tombol pandangan, grid tanah, warna titik, dan ukuran titik. Bilah di dasar jendela menunjukkan yang sedang dikerjakan program.
 - Menu **...** pada penerbangan membuka folder hasilnya atau menghapusnya dari daftar. **Keluaran** dan **Tempel jalur folder** ada di bagian tertutup di bawah daftar penerbangan.
 
+#### Memilih dan menyunting jalur
+
+- Kotak centang di depan tiap jalur menentukan apakah ia diproses. **Semua** dan **Tidak ada** mengubah semuanya sekaligus.
+- **Hanya titik di dalam jalur yang tercentang yang ditulis ke point cloud.** Belokan dan transit tidak ikut, kecuali Anda menjadikannya jalur survei (klik kanan atau tombol **...**: **Jadikan jalur survei**). Sebaliknya **Jadikan transit** mengeluarkan jalur, dan **Kembali ke otomatis** membatalkan perubahan.
+- Klik satu jalur: timeline memperbesarnya. Seret gagang di ujung untuk mengubah awal atau akhir, atau seret bagian tengah untuk menggeser seluruhnya. Dengan keyboard, fokuskan gagang lalu tekan panah (0,1 detik; 1 detik dengan Shift). **Reset jalur** mengembalikan rentang otomatis, **Tampilkan semua** kembali ke seluruh penerbangan.
+- Setelah pilihan atau rentang diubah, hasil lama ditandai usang dengan tombol **Proses lagi**. Sampai diproses lagi, nomor J di point cloud lama bisa berbeda dari yang di timeline.
+
 Trajektori yang digambar adalah solusi waktu nyata dari sensor, jadi hasil yang dibuat dengan trajektori sendiri (PPK) bisa sedikit bergeser darinya.
 
 Pengaturan kalibrasi ada di **Pengaturan** (ikon roda gigi) > **Kalibrasi**, tampil bila ada proyek yang terbuka. Untuk mengetik nilai, pilih **Ketik nilai (halaman LiDAR dan Kamera)** di sana. Nilai LiDAR yang diketik menggantikan pemasangan semua beam; isi keenamnya atau kosongkan semua.

@@ -8,7 +8,7 @@ use wgpu::util::DeviceExt as _;
 
 use super::cloud::{CLASS_COLORS, HEIGHT_RAMP, INTENSITY_GREY, Vertex};
 
-/// Points per vertex buffer: 40 MB, far below the default 256 MB buffer limit.
+/// Points per vertex buffer: 48 MB, far below the default 256 MB buffer limit.
 const CHUNK: usize = 2_000_000;
 
 /// [`Uniforms::new`]'s `shown` when nothing is isolated: one bit per segment index.
@@ -28,6 +28,13 @@ pub struct Uniforms {
     grey: [f32; 2],
     /// The segments to draw, one bit each.
     shown: [u32; 8],
+    /// Flight line colour of each segment index, 4 bits each.
+    slots: [u32; 32],
+    /// 0: the colour slot of the vertex is used (a cloud without segments).
+    by_segment: u32,
+    pad: u32,
+    /// Only points with a time in this range are drawn.
+    window: [f32; 2],
     ramp: [[f32; 4]; 10],
     classes: [[f32; 4]; 8],
 }
@@ -56,9 +63,25 @@ impl Uniforms {
             span: (range.1 - range.0).max(1e-6),
             grey: INTENSITY_GREY.map(|v| f32::from(v) / 255.0),
             shown,
+            slots: [0; 32],
+            by_segment: 0,
+            pad: 0,
+            window: super::overlay::ALL_TIMES,
             ramp: HEIGHT_RAMP.map(unit),
             classes: CLASS_COLORS.map(unit),
         }
+    }
+
+    /// Colours flight lines by segment index, not by the slot stored in the vertex.
+    pub fn slots(mut self, slots: [u32; 32]) -> Self {
+        (self.slots, self.by_segment) = (slots, 1);
+        self
+    }
+
+    /// Draws only points with a time in `window`.
+    pub fn window(mut self, window: [f32; 2]) -> Self {
+        self.window = window;
+        self
     }
 }
 
@@ -107,7 +130,9 @@ impl Pipeline {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint32, 2 => Unorm8x4];
+        let attributes = wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Uint32, 2 => Unorm8x4, 3 => Float32
+        ];
         let pipeline = |entry, step_mode, topology| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry),
@@ -234,8 +259,9 @@ mod tests {
     #[test]
     fn uniforms_match_the_shader_layout() {
         assert_eq!(std::mem::offset_of!(Uniforms, shown), 96);
-        assert_eq!(std::mem::offset_of!(Uniforms, ramp), 128);
-        assert_eq!(std::mem::offset_of!(Uniforms, classes), 288);
-        assert_eq!(size_of::<Uniforms>(), 416);
+        assert_eq!(std::mem::offset_of!(Uniforms, window), 264);
+        assert_eq!(std::mem::offset_of!(Uniforms, ramp), 272);
+        assert_eq!(std::mem::offset_of!(Uniforms, classes), 432);
+        assert_eq!(size_of::<Uniforms>(), 560);
     }
 }

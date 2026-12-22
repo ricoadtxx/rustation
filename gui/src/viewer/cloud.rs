@@ -38,7 +38,7 @@ pub const CLASS_COLORS: [[u8; 3]; 8] = [
 /// Darkest and brightest grey of the intensity mode; black would vanish on the background.
 pub const INTENSITY_GREY: [u8; 2] = [0x30, 0xff];
 
-/// One GPU point, 20 bytes.
+/// One GPU point, 24 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
@@ -48,6 +48,8 @@ pub struct Vertex {
     /// colour slot in 28..31.
     pub attr: u32,
     pub rgba: [u8; 4],
+    /// [`CloudPoint::time_s`], for isolating a stretch of the track.
+    pub time_s: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -277,6 +279,7 @@ pub fn pack(cloud: Cloud) -> (Info, Vec<Vertex>) {
                     | u32::from(p.return_number.min(15)) << 24
                     | u32::from(slot[usize::from(p.flight_line)]) << 28,
                 rgba: [r, g, b, 255],
+                time_s: p.time_s,
             }
         })
         .collect();
@@ -373,7 +376,8 @@ mod tests {
         assert_eq!(vertices[0].attr, 700 | 2 << 24 | 1 << 28);
         assert_eq!(vertices[1].attr, 700 | 2 << 24);
         assert_eq!(vertices[0].rgba, [0xff, 0x12, 0, 255]);
-        assert_eq!(size_of::<Vertex>(), 20);
+        assert_eq!(size_of::<Vertex>(), 24);
+        assert_eq!(vertices[0].time_s, 0.0);
     }
 
     /// Packs points given as `(line, time)`.
