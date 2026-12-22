@@ -5,6 +5,8 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ## Unreleased
 
 ### Changed
+- Desktop application: the Strip adjustment dialog of a flight (flight lines, optional GCP file with its point count, run or save), and a result dialog with the figures before and after, a table per line, and the report to open or save.
+- Desktop application: a flight whose chosen lines cannot be used is left out of a run with the reason; reverting or reclassifying a line never cuts another line; Escape cancels a drag on the timeline.
 - Desktop application: survey lines can be checked or unchecked, their start and end dragged on the timeline, and turns or transits made into lines (or lines into transits). Processing then writes only the points inside the checked survey lines; turns and transits are left out unless turned into survey lines. A result made from other lines is marked as out of date.
 - Desktop application: isolating a line or turn shows exactly its time range; the info card and status bar use the CRS of the result.
 - Desktop application: opening a flight draws its trajectory in 3D at once, before any processing, with survey lines and turns/transit in a project tree and on the timeline, a time marker, a ground grid, an info card, a status bar, icon buttons for the view and an automatic point size. A click on a line shows it alone. The project remembers the last selected flight.

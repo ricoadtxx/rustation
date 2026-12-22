@@ -7,6 +7,7 @@ use rfd::FileDialog;
 use rustation_gui::calib_view::Kind;
 use rustation_gui::options::{Field, Group, Values};
 use rustation_gui::project::{Project, default_location};
+use rustation_gui::strip_report;
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
 use std::path::{Path, PathBuf};
@@ -23,6 +24,8 @@ pub enum Pick {
     DataFolder,
     /// A calibration folder to look at; stored nowhere.
     ViewCalibration(Kind),
+    /// Where to copy the report page of a flight's result.
+    SaveReport(usize),
     /// A path option of the project, or of one flight's own settings.
     Option(Field, Option<usize>),
 }
@@ -165,7 +168,32 @@ impl App {
                 }
             }
             Pick::Option(field, scope) => self.pick_option(frame, field, scope),
+            Pick::SaveReport(i) => self.save_report(frame, i),
         }
+    }
+
+    /// The dialog asks before it replaces a file; the copy runs on its own thread.
+    fn save_report(&mut self, frame: &eframe::Frame, i: usize) {
+        let Some(from) = self.report_file(i) else {
+            return;
+        };
+        let name = from
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        let to = dialog(frame, "")
+            .set_file_name(name)
+            .add_filter("HTML", &["html"])
+            .save_file();
+        let Some(to) = to else {
+            return;
+        };
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let copied = strip_report::copy_report(&from, &to);
+            let _ = send.send(copied.map_err(|e| format!("{}: {e}", to.display())));
+        });
+        self.saving = Some(receive);
     }
 
     fn folder(&mut self, frame: &eframe::Frame, current: &str) -> Option<String> {

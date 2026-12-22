@@ -416,6 +416,13 @@ impl Batch {
         Self::of(queue, spawn, wake)
     }
 
+    /// Leaves `flights` out of the run, before it starts.
+    pub fn without(mut self, flights: &[usize]) -> Self {
+        self.queue.retain(|i| !flights.contains(i));
+        self.total = self.queue.len();
+        self
+    }
+
     fn of(queue: VecDeque<usize>, spawn: Spawner, wake: Wake) -> Self {
         Self {
             spawn,
@@ -836,6 +843,16 @@ mod tests {
             std::fs::read_to_string(file).unwrap(),
             "1.000000001 2.000000000\n"
         );
+        std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    #[test]
+    fn a_blocked_flight_does_not_stop_the_others() {
+        let mut p = setup("blocked", 2);
+        let spawn: Spawner = Box::new(|_| unreachable!("nothing is run"));
+        let batch = Batch::new(&mut p, spawn, Arc::new(|| {})).without(&[0]);
+        assert_eq!(batch.queue, [1]);
+        assert_eq!(batch.total, 1);
         std::fs::remove_dir_all(&p.dir).unwrap();
     }
 

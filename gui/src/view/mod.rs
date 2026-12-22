@@ -7,6 +7,7 @@ pub mod past;
 pub mod pick;
 pub mod processing;
 pub mod shell;
+pub mod strips;
 pub mod trajectory;
 pub mod workspace;
 

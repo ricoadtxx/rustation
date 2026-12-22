@@ -184,6 +184,23 @@ impl Track {
             .collect()
     }
 
+    /// Stretches of the flight that no segment covers, for example before a shortened first
+    /// line.
+    pub fn uncovered(&self) -> Vec<(GpsTime, GpsTime)> {
+        let mut out = Vec::new();
+        let mut at = self.start();
+        for s in self.segments.iter().filter(|s| s.t1 > s.t0) {
+            if s.t0 > at {
+                out.push((at, s.t0));
+            }
+            at = at.max(s.t1);
+        }
+        if self.end() > at {
+            out.push((at, self.end()));
+        }
+        out
+    }
+
     pub fn length_between(&self, t0: GpsTime, t1: GpsTime) -> f64 {
         length(&self.polyline(t0, t1))
     }
@@ -517,6 +534,18 @@ pub(crate) mod tests {
         assert!((mid[1] - (a[1] + b[1]) / 2.0).abs() < 1e-6);
         assert_eq!(at(-5.0), a);
         assert_eq!(at(500.0), track.points[track.points.len() - 1].pos);
+    }
+
+    #[test]
+    fn what_no_segment_covers_is_listed() {
+        let mut track = two_lines();
+        assert!(track.uncovered().is_empty());
+        let s = |t: GpsTime, ns| GpsTime::from_ns(t.as_ns() + ns);
+        let (start, end) = (track.start(), track.end());
+        let last = track.segments.len() - 1;
+        track.segments[0].t0 = s(start, 5);
+        track.segments[last].t1 = s(end, -5);
+        assert_eq!(track.uncovered(), [(start, s(start, 5)), (s(end, -5), end)]);
     }
 
     #[test]

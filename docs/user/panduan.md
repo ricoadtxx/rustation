@@ -123,12 +123,16 @@ X dan Y adalah easting dan northing UTM (WGS84) di zona yang sama dengan keluara
 
 ## 8. Strip adjustment dan GCP
 
-Buka **Strip adjustment**.
+Pilih penerbangan, lalu buka **Strip adjustment**.
 
-- **Jalankan strip adjustment**: menyamakan tinggi antar jalur terbang yang bertumpang dan mengoreksi boresight sensor. Waktu proses sekitar dua kali lipat. Hanya efek tinggi yang dimodelkan.
-- **Berkas GCP**, tanpa strip adjustment: GCP hanya memeriksa point cloud.
-- **Berkas GCP**, dengan strip adjustment: GCP juga menggeser tinggi point cloud. RMSE GCP menjadi **bukan** uji akurasi yang independen. Sisihkan beberapa titik cek di luar berkas dan periksa sendiri di perangkat lunak GIS atau CAD.
-- **Batas sudut pindai**: hanya titik sampai sudut ini yang ditulis. Kosongkan untuk semua.
+- **Jalur**: kotak centang yang sama dengan di pohon penerbangan, jadi jalur yang tidak dicentang juga tidak masuk point cloud. Perlu paling sedikit 2 jalur.
+- **Pakai GCP** (opsional): pilih berkasnya; jumlah titik yang terbaca ditampilkan. Baris pertama berkas harus persis `ID X Y Z`.
+- **Jalankan** menyimpan pilihan dan langsung memproses penerbangan itu. **Simpan** hanya menyimpan. Adjustment menyamakan tinggi antar jalur yang bertumpang dan mengoreksi boresight sensor, sehingga waktu proses sekitar dua kali lipat. Hanya efek tinggi yang dimodelkan.
+- **Batas sudut pindai** (di dialog yang sama): hanya titik sampai sudut ini yang ditulis. Kosongkan untuk semua.
+- Strip adjustment, GCP, dan batas sudut pindai berlaku untuk seluruh proyek. **Hapus koreksi** mematikan adjustment; tidak ada berkas yang dihapus.
+- Tanpa strip adjustment, GCP hanya memeriksa point cloud. Dengan adjustment, GCP juga menggeser tingginya, sehingga RMSE GCP **bukan** uji akurasi yang independen. Sisihkan beberapa titik cek di luar berkas dan periksa sendiri di perangkat lunak GIS atau CAD.
+
+Setelah selesai, tombol **Hasil strip adjustment: <nama>** muncul di bawah penerbangan. Dialognya menampilkan angka sebelum dan sesudah, tabel per jalur, dan tombol untuk membuka atau menyimpan laporan HTML (bisa dicetak ke PDF).
 
 ## 9. Pewarnaan
 

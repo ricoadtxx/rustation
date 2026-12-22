@@ -3,7 +3,7 @@
 
 use crate::App;
 use crate::view::pick::{Pick, path_field};
-use crate::view::{Form, calibration, processing, trajectory};
+use crate::view::{Form, calibration, processing, strips, trajectory};
 use eframe::egui::{self, RichText};
 use rustation_gui::calib_view;
 use rustation_gui::options::{Field, Group, get};
@@ -15,6 +15,7 @@ use rustation_gui::text::{self, Lang, Text};
 pub enum Kind {
     Trajectory,
     Strips,
+    StripResult,
     Colour,
     Settings,
 }
@@ -24,7 +25,6 @@ enum Page {
     Payload,
     Base,
     Summary,
-    Adjust,
     Colour,
     General,
     Calibration,
@@ -38,7 +38,6 @@ impl Page {
             Self::Payload => Text::PagePayload,
             Self::Base => Text::PageBase,
             Self::Summary => Text::PageSummary,
-            Self::Adjust => Text::Strips,
             Self::Colour => Text::PageColour,
             Self::General => Text::PageGeneral,
             Self::Calibration => Text::Calibration,
@@ -53,7 +52,7 @@ impl Page {
             Self::Payload | Self::Base | Self::Summary => Some(Group::Trajectory),
             Self::Calibration | Self::Lidar | Self::Camera => Some(Group::Calibration),
             Self::Colour => Some(Group::Color),
-            Self::Adjust | Self::General => None,
+            Self::General => None,
         }
     }
 }
@@ -63,7 +62,8 @@ impl Kind {
     fn pages(self, project: bool) -> &'static [Page] {
         match self {
             Self::Trajectory => &[Page::Payload, Page::Base, Page::Summary],
-            Self::Strips => &[Page::Adjust],
+            // drawn by `strips`, without a page list
+            Self::Strips | Self::StripResult => &[],
             Self::Colour => &[Page::Colour],
             Self::Settings if project => {
                 &[Page::General, Page::Calibration, Page::Lidar, Page::Camera]
@@ -77,15 +77,18 @@ impl Kind {
         match self {
             Self::Trajectory => Text::Trajectory,
             Self::Strips => Text::Strips,
+            Self::StripResult => Text::StripResult,
             Self::Colour => Text::Colour,
             Self::Settings => Text::Settings,
         }
     }
 
-    fn size(self) -> egui::Vec2 {
+    pub fn size(self) -> egui::Vec2 {
         match self {
             Self::Trajectory => style::WIZARD_SIZE,
-            Self::Strips | Self::Colour | Self::Settings => style::SETTINGS_SIZE,
+            Self::Strips => style::STRIP_SIZE,
+            Self::StripResult => style::RESULT_SIZE,
+            Self::Colour | Self::Settings => style::SETTINGS_SIZE,
         }
     }
 }
@@ -95,8 +98,11 @@ pub struct Dialog {
     page: usize,
     /// `None`: the whole project.
     scope: Option<usize>,
-    /// The page list still has to take the focus.
-    fresh: bool,
+    /// The page list, or the close button, still has to take the focus.
+    pub fresh: bool,
+    /// The flight of the strip dialogs.
+    pub flight: Option<usize>,
+    pub strips: strips::State,
     lidar: calib_view::Page,
     camera: calib_view::Page,
 }
@@ -119,6 +125,8 @@ impl App {
             page: 0,
             scope: None,
             fresh: true,
+            flight: self.selected,
+            strips: Default::default(),
             lidar: Default::default(),
             camera: Default::default(),
         });
@@ -141,6 +149,10 @@ impl App {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
+        if matches!(dialog.kind, Kind::Strips | Kind::StripResult) {
+            self.strips(ctx, dialog);
+            return;
+        }
         let lang = self.settings.lang;
         let pages = dialog.kind.pages(self.project.is_some());
         dialog.page = dialog.page.min(pages.len() - 1);
@@ -311,7 +323,6 @@ impl App {
                 Page::Calibration => calibration::general(ui, &mut form),
                 Page::Lidar => calibration::lidar(ui, &mut form),
                 Page::Camera => calibration::camera(ui, &mut form),
-                Page::Adjust => processing::adjustment(ui, &mut form),
                 Page::Colour => processing::colour(ui, &mut form),
                 Page::General => {}
             });

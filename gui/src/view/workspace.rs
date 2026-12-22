@@ -1,19 +1,22 @@
 //! The open project: the panel with the tree of its flights, and the 3D viewer beside it.
 
+use crate::view::dialog::Kind;
 use crate::view::home::fitted;
 use crate::view::pick::{Pick, browse_button, path_field};
+use crate::view::strips::open_default;
 use crate::{App, typed};
 use eframe::egui::{self, Color32, RichText, Role, WidgetInfo};
 use rustation_geo::SegmentKind;
 use rustation_gui::edits;
 use rustation_gui::job::{KEPT, NOT_DELETED};
 use rustation_gui::project::{CUT, Flight, Issue, State};
+use rustation_gui::strip_report;
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
 use rustation_gui::track::{self, Load, Track, TrackSegment};
 use rustation_gui::viewer::Viewer;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::sync::Arc;
 
 fn state_text(state: State) -> (Text, Color32) {
     match state {
@@ -69,6 +72,8 @@ enum Action {
     ShowAll,
     Skip(usize, bool),
     SkipAll(bool),
+    /// Forgets what was changed about the lines of the selected flight.
+    Forget,
     Survey(usize, bool),
     Revert(usize),
 }
@@ -78,6 +83,7 @@ fn segment_menu(
     ui: &mut egui::Ui,
     lang: Lang,
     i: usize,
+    track: &Track,
     s: &TrackSegment,
     out: &mut Option<Action>,
 ) {
@@ -87,13 +93,26 @@ fn segment_menu(
     } else {
         Text::MakeSurvey
     };
-    if ui.button(name.get(lang)).clicked() {
+    // taking a line out needs no room
+    let room = survey || edits::can_be_line(track, i);
+    let button = ui.add_enabled(room, egui::Button::new(name.get(lang)));
+    if button
+        .on_disabled_hover_text(Text::NoRoom.get(lang))
+        .clicked()
+    {
         *out = Some(Action::Survey(i, !survey));
         ui.close();
     }
-    if (s.edited || s.skip) && ui.button(Text::BackToAuto.get(lang)).clicked() {
-        *out = Some(Action::Revert(i));
-        ui.close();
+    if s.edited || s.skip {
+        let button = egui::Button::new(Text::BackToAuto.get(lang));
+        let button = ui.add_enabled(edits::can_revert(track, i), button);
+        if button
+            .on_disabled_hover_text(Text::NoRoom.get(lang))
+            .clicked()
+        {
+            *out = Some(Action::Revert(i));
+            ui.close();
+        }
     }
 }
 
@@ -128,13 +147,13 @@ fn lines(ui: &mut egui::Ui, lang: Lang, track: &Track, active: Option<usize>) ->
                 *out = Some(Action::ShowAll);
             }
             let response = response.on_hover_text(text::track_tip(s));
-            response.context_menu(|ui| segment_menu(ui, lang, i, s, out));
+            response.context_menu(|ui| segment_menu(ui, lang, i, track, s, out));
             // the same menu for the keyboard
             let more = ui.add(egui::Button::new("...").small().frame(false));
             let enabled = ui.is_enabled();
             let menu = text::menu_of(lang, &name);
             more.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &menu));
-            egui::Popup::menu(&more).show(|ui| segment_menu(ui, lang, i, s, out));
+            egui::Popup::menu(&more).show(|ui| segment_menu(ui, lang, i, track, s, out));
         });
     };
     let of = |survey: bool| {
@@ -226,18 +245,9 @@ impl App {
     }
 
     /// Shows `dir` in the file manager of the system.
-    fn open_folder(&mut self, dir: &Path) {
-        let program = if cfg!(windows) {
-            "explorer"
-        } else if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
-        // explorer only takes the system's separators
-        let dir: PathBuf = dir.components().collect();
+    pub(crate) fn open_folder(&mut self, dir: &Path) {
         let done = if dir.is_dir() {
-            Command::new(program).arg(&dir).spawn().map(drop)
+            open_default(dir)
         } else {
             Err(std::io::ErrorKind::NotFound.into())
         };
@@ -318,14 +328,13 @@ impl App {
             .flights
             .iter()
             .zip(&tracks)
-            .map(|(f, track)| match (&f.used_lines, track) {
-                (Some(used), Some(track)) => {
-                    f.state == State::Done && *used != edits::lines_rows(track)
-                }
-                _ => false,
+            .map(|(f, track)| {
+                let stale = |t: &Arc<Track>| edits::stale(t, f.used_lines.as_deref());
+                f.state == State::Done && track.as_ref().is_some_and(stale)
             })
             .collect();
         let mut action = None;
+        let mut strips = None;
         let active = self.viewer.as_ref().and_then(Viewer::active);
         for (i, f) in project.flights.iter().enumerate() {
             ui.push_id(i, |ui| {
@@ -407,11 +416,21 @@ impl App {
                         (None, Some(Load::Failed(e))) => {
                             let error = text::track_error(lang, e);
                             ui.label(RichText::new(error).color(style::ERROR));
-                            ui.label(Text::LinesFromPipeline.get(lang));
+                            if f.edits.is_empty() {
+                                ui.label(Text::LinesFromPipeline.get(lang));
+                            } else if ui.button(Text::RemoveLineEdits.get(lang)).clicked() {
+                                action = Some(Action::Forget);
+                            }
                         }
                         _ => {
                             ui.label(Text::LoadingTrack.get(lang));
                         }
+                    }
+                }
+                if strip_report::has_result(&f.report) {
+                    let button = ui.button(text::strip_result_of(lang, &f.name));
+                    if button.clicked() {
+                        strips = Some((i, button.id));
                     }
                 }
                 result(ui, lang, f);
@@ -458,6 +477,13 @@ impl App {
         if let Some(dir) = open {
             self.open_folder(&dir);
         }
+        if let Some((i, button)) = strips {
+            self.open_dialog(Kind::StripResult, button);
+            if let Some(dialog) = &mut self.dialog {
+                dialog.flight = Some(i);
+            }
+            ui.ctx().request_repaint();
+        }
         if let Some(i) = remove {
             self.remove_flight(i);
         }
@@ -501,25 +527,32 @@ impl App {
         let Some(i) = self.selected else {
             return;
         };
+        if let Action::Forget = action {
+            if let Some(f) = self.project.as_mut().and_then(|p| p.flights.get_mut(i)) {
+                f.edits.clear();
+            }
+            self.save_project();
+            return;
+        }
         let Some(track) = self.edited_track(i) else {
             return;
         };
         let Some(flight) = self.project.as_mut().and_then(|p| p.flights.get_mut(i)) else {
             return;
         };
-        let (edits, auto) = (&mut flight.edits, &track.auto);
+        let edits = &mut flight.edits;
         match action {
-            Action::Show(_) | Action::ShowAll => return,
-            Action::Skip(segment, skip) => edits::set_skip(edits, auto, segment, skip),
+            Action::Show(_) | Action::ShowAll | Action::Forget => return,
+            Action::Skip(segment, skip) => edits::set_skip(edits, &track, segment, skip),
             Action::SkipAll(skip) => {
                 for (segment, s) in track.segments.iter().enumerate() {
                     if s.kind == SegmentKind::Survey && s.number > 0 {
-                        edits::set_skip(edits, auto, segment, skip);
+                        edits::set_skip(edits, &track, segment, skip);
                     }
                 }
             }
-            Action::Survey(segment, survey) => edits::set_survey(edits, auto, segment, survey),
-            Action::Revert(segment) => edits::revert(edits, auto, segment),
+            Action::Survey(segment, survey) => edits::set_survey(edits, &track, segment, survey),
+            Action::Revert(segment) => edits::revert(edits, &track, segment),
         }
         self.save_project();
     }

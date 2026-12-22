@@ -2,6 +2,7 @@
 
 use crate::flights::Stamp;
 use crate::options::{Field, Problem};
+use crate::strip_report::{Change, Item, Verdict};
 use crate::track::{Track, TrackSegment, seconds};
 use crate::viewer::SegmentKind;
 use crate::yaml::{FileError, Reason};
@@ -345,7 +346,6 @@ texts! {
         "Dipakai hanya bila sumber warna adalah foto udara (lihat Pewarnaan). Kosongkan yang tidak diubah. Nilai time-offset di berkas kamera tidak dipakai: waktu foto diatur dengan latensi foto di Pewarnaan.",
         "Used only when the colour comes from the aerial photos (see Colouring). Leave empty what you do not change. The time-offset of the camera file is not used: set the photo time with the photo latency under Colouring."
     ),
-    AdjustOn => ("Jalankan strip adjustment", "Run the strip adjustment"),
     NoteAdjust => (
         "Menyamakan tinggi antar jalur terbang yang bertumpang dan mengoreksi boresight sensor; waktu proses sekitar dua kali lebih lama.",
         "Matches the heights of overlapping flight lines and also corrects the sensor boresight; processing takes about twice as long."
@@ -391,15 +391,70 @@ texts! {
     MakeSurvey => ("Jadikan jalur survei", "Make survey line"),
     BackToAuto => ("Kembali ke otomatis", "Back to automatic"),
     Edited => ("diubah", "modified"),
+    Run => ("Jalankan", "Run"),
+    Save => ("Simpan", "Save"),
+    FlightLines => ("Jalur", "Flight lines"),
+    StripForProject => (
+        "Strip adjustment, GCP, dan batas sudut pindai berlaku untuk seluruh proyek. \"Jalankan\" memproses penerbangan ini saja.",
+        "Strip adjustment, GCP and the scan angle limit apply to the whole project. \"Run\" processes this flight only."
+    ),
+    StripSharedLines => (
+        "Ini kotak centang yang sama dengan di pohon penerbangan: jalur yang tidak dicentang juga tidak ditulis ke point cloud.",
+        "These are the same checkboxes as in the flight tree: unchecked lines are also left out of the point cloud."
+    ),
+    StripRunsWithProcessing => (
+        "Adjustment dijalankan bersama pemrosesan, karena angka sesudahnya butuh lintasan kedua atas data yang sama.",
+        "The adjustment runs together with processing, because the figures after it need a second pass over the same data."
+    ),
+    CorrectionChosen => (
+        "Strip adjustment dipilih untuk pemrosesan.",
+        "Strip adjustment is chosen for processing."
+    ),
+    CorrectionSaved => (
+        "Hasil terakhir penerbangan ini memuat koreksi strip adjustment.",
+        "The last result of this flight was made with a strip correction."
+    ),
+    RemoveCorrection => ("Hapus koreksi", "Remove correction"),
+    UseGcp => ("Pakai GCP (opsional)", "Use GCPs (optional)"),
+    ReadingGcp => ("Membaca berkas GCP...", "Reading the GCP file..."),
+    StripNeedTwo => (
+        "Centang paling sedikit 2 jalur.",
+        "Check at least 2 lines."
+    ),
+    StripGcpNotReady => (
+        "Pilih berkas GCP yang bisa dibaca, atau hilangkan centang GCP.",
+        "Choose a GCP file that can be read, or untick GCPs."
+    ),
+    StripResult => ("Hasil strip adjustment", "Strip adjustment result"),
+    ResultOutdated => (
+        "Hasil ini usang: pengaturan atau jalur sudah berubah, atau proses sesudahnya tidak selesai.",
+        "This result is out of date: settings or lines changed, or a later run did not finish."
+    ),
+    KpiMean => ("Rerata |dz| antar jalur", "Mean |dz| between lines"),
+    KpiRmse => ("RMSE antar jalur", "Strip RMSE"),
+    KpiGcp => ("RMSE terhadap GCP", "GCP RMSE"),
+    GcpTied => (
+        "Adjustment mengikat tinggi ke GCP, jadi RMSE GCP sesudahnya bukan uji akurasi yang independen.",
+        "The adjustment tied the height to the GCPs, so the GCP RMSE after it is no independent accuracy check."
+    ),
+    Figure => ("Angka", "Figure"),
+    Before => ("Sebelum", "Before"),
+    After => ("Sesudah", "After"),
+    NoValue => ("tidak ada", "none"),
+    OpenReport => ("Buka laporan", "Open report"),
+    SaveReportAs => ("Simpan laporan", "Save report as"),
+    ReportError => ("Laporan tidak bisa dibuka atau disimpan", "The report cannot be opened or saved"),
     ResetLine => ("Reset jalur", "Reset line"),
     LinesChanged => (
         "Jalur yang dipilih sudah berubah sejak hasil ini dibuat. Nomor J di point cloud bisa berbeda.",
         "The chosen lines changed since this result was made. The J numbers in the point cloud may differ."
     ),
-    NoLineChecked => (
-        "tidak ada jalur yang dicentang",
-        "no survey line is checked"
+    NotProcessed => ("Penerbangan tidak diproses", "Flights not processed"),
+    NoRoom => (
+        "Tidak cukup ruang di antara jalur di sebelahnya.",
+        "Not enough room between the neighbouring lines."
     ),
+    RemoveLineEdits => ("Hapus suntingan jalur", "Remove line edits"),
     WaitTracks => (
         "Menunggu trajektori selesai dimuat.",
         "Waiting for the trajectories to load."
@@ -516,6 +571,87 @@ pub fn marks(lang: Lang, s: &TrackSegment) -> String {
         out += &format!(", {}", lang.pick("tidak diproses", "not processed"));
     }
     out
+}
+
+pub fn strip_result_of(lang: Lang, name: &str) -> String {
+    format!("{}: {name}", Text::StripResult.get(lang))
+}
+
+pub fn gcp_points(lang: Lang, n: usize) -> String {
+    let en = if n == 1 { "point" } else { "points" };
+    format!("{n} {}", lang.pick("titik GCP", &format!("GCP {en}")))
+}
+
+/// "0.080 m → 0.030 m", a missing figure in words.
+pub fn before_after(lang: Lang, change: Change) -> String {
+    let metres = |v: Option<f64>| match v {
+        Some(v) => format!("{v:.3} m"),
+        None => Text::NoValue.get(lang).to_owned(),
+    };
+    format!(
+        "{} \u{2192} {}",
+        metres(change.before),
+        metres(change.after)
+    )
+}
+
+/// "-62%, lebih baik".
+pub fn verdict(lang: Lang, change: Change) -> String {
+    let Some(verdict) = change.verdict() else {
+        return lang
+            .pick("tidak bisa dibandingkan", "cannot be compared")
+            .to_owned();
+    };
+    let word = match verdict {
+        Verdict::Better => lang.pick("lebih baik", "better"),
+        Verdict::Worse => lang.pick("lebih buruk", "worse"),
+        Verdict::Unchanged => lang.pick("tetap", "unchanged"),
+    };
+    match change.percent() {
+        Some(p) => format!("{p:+.0}%, {word}"),
+        None => word.to_owned(),
+    }
+}
+
+/// The name of a row of the result table; `lines` are the names of the processed lines in order.
+pub fn strip_item(lang: Lang, item: Item, lines: &[String]) -> String {
+    let line = |k: u16| {
+        let name = usize::from(k).checked_sub(1).and_then(|k| lines.get(k));
+        name.map_or_else(
+            || format!("{} {k}", lang.pick("Jalur ke", "Line no.")),
+            Clone::clone,
+        )
+    };
+    let (id, en) = match item {
+        Item::LineRmse(k) => return format!("{}: RMSE (m)", line(k)),
+        Item::LinePairs(k) => {
+            return format!("{}: {}", line(k), lang.pick("pasangan", "pairs"));
+        }
+        Item::Pairs => ("Pasangan", "Pairs"),
+        Item::StdAbs => ("Simpangan baku |dz| (m)", "Std |dz| (m)"),
+        Item::Points => ("Titik ditulis", "Points written"),
+        Item::Iterations => ("Iterasi", "Iterations"),
+        Item::Lines => ("Jalur yang disesuaikan", "Lines adjusted"),
+        Item::Observations => ("Observasi", "Observations"),
+        Item::RobustSigma => ("Sigma robust (m)", "Robust sigma (m)"),
+        Item::GcpUsed => ("GCP dipakai untuk cek", "GCPs checked"),
+        Item::GcpTie => ("GCP dipakai untuk ikatan tinggi", "GCPs tying the height"),
+    };
+    lang.pick(id, en).to_owned()
+}
+
+/// Why a flight is left out of a run.
+pub fn blocked(lang: Lang, why: crate::edits::Blocked) -> &'static str {
+    match why {
+        crate::edits::Blocked::NoTrack => lang.pick(
+            "trajektori tidak bisa dimuat, sehingga suntingan jalur tidak bisa dipakai. Muat ulang trajektori (klik penerbangannya) atau hapus suntingan jalurnya.",
+            "the trajectory cannot be loaded, so the line edits cannot be used. Reload the trajectory (click the flight) or remove its line edits.",
+        ),
+        crate::edits::Blocked::NoLine => lang.pick(
+            "tidak ada jalur yang dicentang",
+            "no survey line is checked",
+        ),
+    }
 }
 
 pub fn lines_selected(lang: Lang, chosen: usize, all: usize) -> String {

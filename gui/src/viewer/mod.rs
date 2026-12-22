@@ -614,6 +614,17 @@ impl Viewer {
             return;
         };
         let painter = ui.painter().with_clip_rect(projector.rect);
+        // what no segment covers is still track
+        if let Some(origin) = self.origin() {
+            let local = |p: [f64; 3]| std::array::from_fn(|i| p[i] - origin[i]);
+            for (t0, t1) in track.uncovered() {
+                for w in track.polyline(t0, t1).windows(2) {
+                    if let Some(line) = projector.line(local(w[0].pos), local(w[1].pos)) {
+                        painter.line_segment(line, Stroke::new(1.0, style::TRACK_OTHER));
+                    }
+                }
+            }
+        }
         let active = self.selected;
         let survey = |i: usize| {
             track

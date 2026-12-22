@@ -17,15 +17,12 @@ use crate::style;
 use crate::text::{self, Lang, Text};
 use crate::track::{self, Track, TrackSegment};
 
-/// Horizontal extent of every segment in `0..width`, for segments in start order. True to
-/// time, except that each is at least `min` wide and none overlaps the one before.
-fn spans(segments: &[Segment], width: f32, min: f32) -> Vec<(f32, f32)> {
-    let Some(first) = segments.first() else {
-        return Vec::new();
-    };
-    let total = total_s(segments);
-    let min = min.min(width / segments.len() as f32);
-    let x = |t: f32| (f64::from(t - first.start_s) / total) as f32 * width;
+/// Horizontal extent of every segment in `0..width`, which stands for `axis.1` seconds from
+/// `axis.0` on; segments in start order. True to time, except that each is at least `min` wide
+/// and none overlaps the one before.
+fn spans(segments: &[Segment], axis: (f32, f64), width: f32, min: f32) -> Vec<(f32, f32)> {
+    let min = min.min(width / segments.len().max(1) as f32);
+    let x = |t: f32| (f64::from(t - axis.0) / axis.1) as f32 * width;
     let mut next = 0.0;
     let mut out: Vec<(f32, f32)> = segments
         .iter()
@@ -152,6 +149,18 @@ impl Range<'_> {
         )
     }
 
+    /// Escape during a drag gives the line the range it had before.
+    fn cancel(&mut self, ui: &Ui) {
+        if self.drag.is_none()
+            || !ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+        {
+            return;
+        }
+        if let Some(drag) = self.drag.take() {
+            self.ask(drag.from, true);
+        }
+    }
+
     /// Asks for `range`, if it is another one than shown or `done` ends a change.
     fn ask(&mut self, range: (GpsTime, GpsTime), done: bool) {
         let s = &self.track.segments[self.segment];
@@ -255,6 +264,8 @@ struct Bar {
     fills: Vec<Color32>,
     /// GPST at time 0 of the axis, for the playhead; only a track has one.
     start: Option<GpsTime>,
+    /// Where the bar begins, in the seconds of `segments`, and how many it shows.
+    axis: (f32, f64),
 }
 
 fn fill(kind: SegmentKind, number: usize) -> Color32 {
@@ -279,6 +290,7 @@ impl Bar {
                 .map_or(0, |l| info.lines.binary_search(&l).unwrap_or(0))
         };
         Self {
+            axis: (first, total_s(&info.segments)),
             index: (0..info.segments.len()).collect(),
             segments: info.segments.clone(),
             labels: info
@@ -312,6 +324,8 @@ impl Bar {
             .filter(|(_, s)| s.number > 0)
             .unzip();
         Self {
+            // the whole flight, whatever the segments cover
+            axis: (0.0, track.duration_s().max(f64::EPSILON)),
             index,
             segments: shown
                 .iter()
@@ -363,6 +377,10 @@ fn contents(
     let id = ui.scope_id();
     let segment_id = |i: usize| id.with(("segment", i));
     let window = range.as_ref().map(Range::window);
+    // before anything else takes the key
+    if let Some(range) = &mut range {
+        range.cancel(ui);
+    }
     ui.horizontal_wrapped(|ui| {
         // Centres the texts on the button.
         ui.set_row_height(ui.spacing().interact_size.y);
@@ -397,7 +415,12 @@ fn contents(
             let auto = range.track.auto[range.segment];
             let changed = (s.t0, s.t1) != (auto.t0, auto.t1);
             let button = egui::Button::new(Text::ResetLine.get(lang));
-            if ui.add_enabled(changed, button).clicked() {
+            let room = edits::can_reset(range.track, range.segment);
+            let response = ui.add_enabled(changed && room, button);
+            if response
+                .on_disabled_hover_text(if room { "" } else { Text::NoRoom.get(lang) })
+                .clicked()
+            {
                 *range.request = Some(Request {
                     segment: range.segment,
                     range: None,
@@ -427,7 +450,7 @@ fn contents(
     let bar = Rect::from_min_size(area.min + vec2(0.0, above), vec2(area.width(), height));
     let bar = bar.shrink(edge);
     // the seconds at both ends of the bar
-    let (lo, hi) = window.unwrap_or_else(|| (0.0, total_s(segments)));
+    let (lo, hi) = window.unwrap_or((0.0, shown.axis.1));
     let span = (hi - lo).max(f64::EPSILON);
     let x_of = |t: f64| bar.left() + ((t - lo) / span) as f32 * bar.width();
 
@@ -441,8 +464,19 @@ fn contents(
                 (at(s.start_s), at(s.end_s))
             })
             .collect(),
-        None => spans(segments, bar.width(), style::TIMELINE_SEGMENT_MIN),
+        None => spans(
+            segments,
+            shown.axis,
+            bar.width(),
+            style::TIMELINE_SEGMENT_MIN,
+        ),
     };
+    if shown.start.is_some() {
+        // shows where no segment covers the flight
+        let strip = vec2(bar.width(), bar.height() * style::TIMELINE_TRANSIT_HEIGHT);
+        let strip = Rect::from_center_size(bar.center(), strip);
+        ui.painter().rect_filled(strip, 1.0, style::TRACK_OTHER);
+    }
     for (k, (s, (x0, x1))) in segments.iter().zip(extents).enumerate() {
         if window.is_some() && (f64::from(s.end_s) <= lo || f64::from(s.start_s) >= hi) {
             continue;
@@ -533,7 +567,7 @@ fn contents(
         handles(ui, lang, id, bar, &x_of, span, range);
     }
 
-    let total = total_s(segments);
+    let total = shown.axis.1;
     let step = tick_step(
         span,
         f64::from(bar.width() / style::TIMELINE_TICK_SPACE).max(1.0),
@@ -772,7 +806,7 @@ mod tests {
     #[test]
     fn spans_are_wide_enough_and_do_not_overlap() {
         let s = segments(&[(10.0, 50.0), (50.0, 50.1), (50.2, 90.0), (110.0, 110.0)]);
-        let out = spans(&s, 1000.0, 8.0);
+        let out = spans(&s, (10.0, total_s(&s)), 1000.0, 8.0);
         check(&out, 1000.0, 8.0);
         assert_eq!(out[0], (0.0, 400.0));
         assert_eq!(out[1], (400.0, 408.0));
@@ -781,11 +815,18 @@ mod tests {
         assert_eq!(out[3], (992.0, 1000.0));
         // overlapping lines of a merged file start at their own times
         let s = segments(&[(0.0, 90.0), (20.0, 30.0), (100.0, 100.0)]);
-        assert_eq!(spans(&s, 1000.0, 8.0)[1], (200.0, 300.0));
+        assert_eq!(spans(&s, (0.0, 100.0), 1000.0, 8.0)[1], (200.0, 300.0));
+        // a flight longer than its segments: they keep their place on it
+        let s = segments(&[(20.0, 40.0)]);
+        assert_eq!(spans(&s, (0.0, 80.0), 800.0, 8.0), [(200.0, 400.0)]);
         // more segments than the width can hold at the minimum
         let many: Vec<(f32, f32)> = (0..255).map(|i| (i as f32, i as f32)).collect();
-        check(&spans(&segments(&many), 600.0, 8.0), 600.0, 600.0 / 255.0);
-        assert!(spans(&[], 100.0, 8.0).is_empty());
+        check(
+            &spans(&segments(&many), (0.0, 254.0), 600.0, 8.0),
+            600.0,
+            600.0 / 255.0,
+        );
+        assert!(spans(&[], (0.0, 1.0), 100.0, 8.0).is_empty());
     }
 
     /// Three segments: line 1, a turn, line 2.
@@ -854,6 +895,54 @@ mod tests {
         // again: show all
         press(&mut selected, Key::Enter);
         assert_eq!(selected, None);
+    }
+
+    #[test]
+    fn escape_during_a_drag_restores_the_range() {
+        let traj = crate::track::tests::flight(&[(60.0, 0.0, 5.0), (60.0, 180.0, 5.0)]);
+        let track = Track::from_trajectory(&traj).unwrap();
+        let bar = Bar::of_track(Lang::En, &track);
+        let ctx = egui::Context::default();
+        style::apply(&ctx);
+        let s = track.segments[0];
+        let from = (s.t0, GpsTime::from_ns(s.t1.as_ns() - 1_000_000_000));
+        let mut drag = Some(Drag {
+            segment: 0,
+            grip: Grip::End,
+            from,
+            press_x: 0.0,
+            window: (0.0, 70.0),
+        });
+        let (mut selected, mut request) = (Some(0), None);
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let range = Range {
+                track: &track,
+                segment: 0,
+                drag: &mut drag,
+                request: &mut request,
+            };
+            contents(ui, Lang::En, &bar, &mut selected, &mut 0.0, Some(range));
+        });
+        out.textures_delta.clear();
+        assert!(drag.is_none());
+        let asked = Request {
+            segment: 0,
+            range: Some(from),
+            done: true,
+        };
+        assert_eq!(request, Some(asked));
+        // the line stays chosen
+        assert_eq!(selected, Some(0));
     }
 
     #[test]

@@ -123,12 +123,16 @@ X and Y are UTM (WGS84) easting and northing in the same zone as the output. Z i
 
 ## 8. Strip adjustment and GCP
 
-Open **Strip adjustment**.
+Select the flight, then open **Strip adjustment**.
 
-- **Run the strip adjustment**: matches the heights of overlapping flight lines and corrects the sensor boresight. Processing takes about twice as long. Only height effects are modelled.
-- **GCP file**, without strip adjustment: the GCPs only check the cloud.
-- **GCP file**, with strip adjustment: the GCPs also shift the height of the cloud. The GCP RMSE is then **not** an independent accuracy check. Keep some check points out of the file and verify them yourself in your GIS or CAD software.
-- **Scan angle limit**: write only points within this angle. Leave empty for all.
+- **Flight lines**: the same checkboxes as in the flight tree, so unchecked lines are also left out of the point cloud. At least 2 lines are needed.
+- **Use GCPs** (optional): choose the file; the number of points read is shown. The first line of the file must be exactly `ID X Y Z`.
+- **Run** stores the choices and processes that flight at once. **Save** only stores them. The adjustment matches the heights of overlapping lines and corrects the sensor boresight, so processing takes about twice as long. Only height effects are modelled.
+- **Scan angle limit** (in the same dialog): write only points within this angle. Leave empty for all.
+- Strip adjustment, GCPs and the scan angle limit apply to the whole project. **Remove correction** switches the adjustment off; no file is deleted.
+- Without strip adjustment the GCPs only check the cloud. With it they also shift its height, so the GCP RMSE is then **not** an independent accuracy check. Keep some check points out of the file and verify them yourself in your GIS or CAD software.
+
+When it has finished, the button **Strip adjustment result: <name>** appears under the flight. The dialog shows the figures before and after, a table per line, and buttons to open or save the HTML report (it can be printed to PDF).
 
 ## 9. Colouring
 

@@ -307,13 +307,20 @@ pub fn check_path(f: Field, path: &str) -> Option<Problem> {
     if f != Field::Gcp {
         return None;
     }
+    gcp_count(path).err()
+}
+
+/// The number of points of a GCP file.
+pub fn gcp_count(path: &Path) -> Result<usize, Problem> {
+    let meta = std::fs::metadata(path).map_err(|_| Problem::NotFile)?;
+    if !meta.is_file() {
+        return Err(Problem::NotFile);
+    }
     if meta.len() > GCP_MAX_BYTES {
-        return Some(Problem::Unreadable);
+        return Err(Problem::Unreadable);
     }
-    match std::fs::read_to_string(path) {
-        Ok(text) => read_gcp(&text).err().map(Problem::Gcp),
-        Err(_) => Some(Problem::Unreadable),
-    }
+    let text = std::fs::read_to_string(path).map_err(|_| Problem::Unreadable)?;
+    read_gcp(&text).map(|g| g.len()).map_err(Problem::Gcp)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -736,6 +743,8 @@ mod tests {
         ] {
             std::fs::write(&path, content).unwrap();
             assert_eq!(check_path(Gcp, text), want.map(Problem::Gcp), "{content}");
+            let count = gcp_count(Path::new(text)).ok();
+            assert_eq!(count.is_some(), want.is_none());
         }
         std::fs::write(&path, [0xff, 0xfe]).unwrap();
         assert_eq!(check_path(Gcp, text), Some(Problem::Unreadable));

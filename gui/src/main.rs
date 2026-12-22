@@ -98,6 +98,8 @@ struct App {
     past: Past,
     /// The file or folder dialog to open next.
     pick: Option<Pick>,
+    /// A report that is being copied.
+    saving: Option<Receiver<Result<(), String>>>,
     /// What was read of each recent project; absent while it is being read.
     cards: BTreeMap<String, Card>,
     reading: Option<Receiver<(String, Card)>>,
@@ -326,15 +328,11 @@ impl App {
         let Some(flight) = project.flights.get_mut(i) else {
             return;
         };
-        let Some(track) = self.tracks.track(&flight.folder) else {
+        let epsg = flight.epsg();
+        let Some(track) = self.tracks.edited(&flight.folder, &flight.edits, epsg) else {
             return;
         };
-        edits::set_range(
-            &mut flight.edits,
-            &track.auto,
-            request.segment,
-            request.range,
-        );
+        edits::set_range(&mut flight.edits, &track, request.segment, request.range);
         if request.done {
             self.save_project();
         }
@@ -370,14 +368,18 @@ impl App {
             );
         }
         // the chosen lines of each flight go with its run
+        let mut blocked = Vec::new();
+        let mut reasons = Vec::new();
         for i in again.map_or_else(|| Batch::waiting(project), |i| vec![i]) {
             let flight = &mut project.flights[i];
             let epsg = flight.epsg();
             let track = self.tracks.edited(&flight.folder, &flight.edits, epsg);
-            flight.lines = track.map(|t| edits::lines_rows(&t));
-            if flight.lines.as_ref().is_some_and(Vec::is_empty) {
-                let why = Text::NoLineChecked.get(lang);
-                incomplete.push(format!("{}: {why}", flight.name));
+            match edits::run_lines(track.as_deref(), &flight.edits) {
+                Ok(rows) => flight.lines = rows,
+                Err(why) => {
+                    blocked.push(i);
+                    reasons.push(format!("{}: {}", flight.name, text::blocked(lang, why)));
+                }
             }
         }
         if !incomplete.is_empty() {
@@ -404,10 +406,12 @@ impl App {
             Some(i) => Batch::again(project, i, spawn, wake),
             None => Batch::new(project, spawn, wake),
         };
+        let batch = batch.without(&blocked);
+        let skipped = (!reasons.is_empty()).then(|| (Text::NotProcessed, reasons.join("\n")));
         if batch.is_finished() {
-            self.notice = Some((Text::NothingToDo, String::new()));
+            self.notice = skipped.or_else(|| Some((Text::NothingToDo, String::new())));
         } else {
-            self.notice = None;
+            self.notice = skipped;
             self.confirm_remove = None;
             self.batch = Some(batch);
         }
@@ -429,6 +433,19 @@ impl eframe::App for App {
         if let Some(pick) = self.pick.take() {
             self.run_pick(frame, pick);
             ctx.request_repaint();
+        }
+        if let Some(saving) = &self.saving {
+            match saving.try_recv() {
+                Ok(done) => {
+                    self.saving = None;
+                    if let Err(e) = done {
+                        self.notice = Some((Text::ReportError, e));
+                    }
+                    ctx.request_repaint();
+                }
+                // the thread is short: look again soon
+                Err(_) => ctx.request_repaint_after(Duration::from_millis(200)),
+            }
         }
         if let (Some(batch), Some(project)) = (&mut self.batch, &mut self.project) {
             let running = batch.flight();

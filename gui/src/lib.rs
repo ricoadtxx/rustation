@@ -9,6 +9,7 @@ pub mod options;
 pub mod probe;
 pub mod project;
 pub mod settings;
+pub mod strip_report;
 pub mod style;
 pub mod text;
 pub mod track;
