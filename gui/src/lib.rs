@@ -2,9 +2,11 @@
 //! (`viewer`). The screens are in `main.rs`. See `SPEC.md`.
 
 pub mod job;
+pub mod options;
+pub mod probe;
 pub mod project;
 pub mod settings;
 pub mod style;
 pub mod text;
 pub mod viewer;
-mod yaml;
+pub mod yaml;

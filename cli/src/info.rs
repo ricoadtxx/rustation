@@ -108,7 +108,7 @@ fn file(path: &Path, overrides: Option<&Path>, out: &mut String) -> Result<(), C
     Ok(())
 }
 
-fn applied(yes: bool) -> &'static str {
+pub(crate) fn applied(yes: bool) -> &'static str {
     if yes { "applied" } else { "none" }
 }
 

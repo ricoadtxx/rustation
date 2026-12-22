@@ -75,7 +75,8 @@ Keputusan pemilik untuk 2.1: waktu GPS = Adjusted Standard GPS Time, skala koord
 | 5a | `process --trajectory <sbet>` dan `--gcp <file>`: residual tinggi per GCP dan per jalur; `point_source_id` = nomor jalur | selesai 2026-12-22 ([validasi-gcp.md](../research/validasi-gcp.md)); sample1 RMSE 0,221 m (vendor awal 0,185 m) |
 | 5b | Selisih tinggi antar-strip di area tumpang-tindih (mean, std, RMSE), `process --strips` | selesai 2026-12-22; sample1 RMSE 0,142 m sebelum koreksi (vendor awal 0,094 m) |
 | 5c | Strip adjustment robust: boresight + koreksi per strip, iteratif, tanpa GCP; ikatan tinggi GCP opsional (`process --adjust`) | selesai 2026-12-22; sample1 strip 0,143 → 0,109 m, GCP 0,221 → 0,047 m (vendor akhir 0,075 / 0,048) |
-| 5d | Laporan dan proses ulang otomatis saat koreksi berubah | belum |
+| 5d | Laporan HTML dan proses ulang dengan koreksi tersimpan (`--apply-adjust`) | selesai 2026-12-22; laporan HTML bisa dicetak ke PDF (PDF langsung butuh dependensi baru, tidak dibuat); proses ulang satu lintasan 940 s, dua lintasan 1683 s |
+
 ### Langkah 6: Pewarnaan
 
 | Sub-langkah | Isi | Status |
@@ -90,7 +91,7 @@ Keputusan pemilik untuk 2.1: waktu GPS = Adjusted Standard GPS Time, skala koord
 |---|---|---|
 | 7.0 | Spike penampil (ADR-005) dan ADR bahasa UI (ADR-013) | selesai 2026-12-22 ([spike-gui.md](../research/spike-gui.md)) |
 | 7a | Kerangka aplikasi: pengaturan, dua bahasa, beranda proyek, impor banyak penerbangan yang bisa dilanjutkan, proses anak dengan overlay progres dan pembatalan | selesai 2026-12-22 ([gui/SPEC.md](../../gui/SPEC.md)); NVDA/Narrator dan navigasi keyboard menunggu uji manusia |
-| 7b | Wizard trajektori (koordinat base, cek tanda lintang/bujur, datum tinggi), pengaturan kalibrasi, GCP, dan strip adjustment | belum |
+| 7b | Wizard trajektori (koordinat base, cek tanda lintang/bujur, datum tinggi), pengaturan kalibrasi, GCP, dan strip adjustment | selesai 2026-12-22 ([gui/SPEC.md](../../gui/SPEC.md)); NVDA/Narrator dan uji dengan data asli lewat aplikasi menunggu |
 | 7c | Timeline per jalur dan penampil 3D dengan mode warna | belum |
 | 7d | Dialog sumber warna (foto atau ortomosaik), setelah 6b dan 6c | belum |
 | 7e | Paket Windows lewat `dist` (ADR-008), panduan pengguna; tag rilis oleh pemilik | belum |

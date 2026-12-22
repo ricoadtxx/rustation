@@ -11,7 +11,8 @@ use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use rustation_geo::{survey_lines, trajectory_from_sbg};
+use rustation_geo::wgs84::{Geodetic, ecef_to_geodetic};
+use rustation_geo::{Trajectory, survey_lines, trajectory_from_sbg};
 use rustation_gnss::{
     BasePosition, PpkConfig, Quality, Rtklib, antenna_delta, convbin, extract_ubx, read_pos,
     rnx2rtkp, summarize, summarize_window,
@@ -52,6 +53,47 @@ enum GeoidN {
 const ANT_H_MAX_M: f64 = 100.0;
 /// Geoid undulation limit, metres (the real range is about -107..+86).
 const GEOID_N_MAX_M: f64 = 150.0;
+/// A base farther than this from the flight is a typing mistake, metres (PPK baselines are a few
+/// tens of km at most).
+const BASE_MAX_DIST_M: f64 = 100_000.0;
+
+/// Stops a base position far from the flight, naming the sign or order mistake that would put it
+/// near. Positions are (latitude, longitude) in radians; the message holds no number of either.
+fn check_base(base: (f64, f64), flight: (f64, f64)) -> Result<(), CliError> {
+    let ecef = |(lat_rad, lon_rad): (f64, f64)| {
+        Geodetic {
+            lat_rad,
+            lon_rad,
+            h_m: 0.0,
+        }
+        .to_ecef()
+    };
+    let rover = ecef(flight);
+    let near = |p| (ecef(p) - rover).norm() <= BASE_MAX_DIST_M;
+    let (lat, lon) = base;
+    if near(base) {
+        return Ok(());
+    }
+    let mistakes = [
+        ((-lat, lon), "the latitude sign (north/south) changed"),
+        ((lat, -lon), "the longitude sign (east/west) changed"),
+        (
+            (-lat, -lon),
+            "both the latitude and longitude signs changed",
+        ),
+        ((lon, lat), "latitude and longitude swapped"),
+    ];
+    let hint = mistakes
+        .iter()
+        // a swap is only a position when the longitude is a possible latitude
+        .find(|(p, _)| p.0.abs() <= std::f64::consts::FRAC_PI_2 && near(*p))
+        .map_or(String::new(), |(_, what)| {
+            format!("; it would be near the flight with {what}")
+        });
+    Err(fail(format!(
+        "--base-llh is more than 100 km from the flight: check the latitude and longitude{hint}"
+    )))
+}
 
 fn parse_ant_h(s: &str) -> Result<Option<f64>, CliError> {
     if s == "header" {
@@ -251,6 +293,8 @@ pub(crate) struct Solved {
     geoid_source: &'static str,
     ant_h: f64,
     ant_source: &'static str,
+    /// The `.sbg` EKF trajectory, or why there is none.
+    pub(crate) traj: Result<Trajectory, String>,
 }
 
 /// Flight folder to a `.pos` solution in `<out_stem>_ppk/`. `copy_to` gets a copy of `solution.pos`.
@@ -292,6 +336,22 @@ pub(crate) fn solve(a: &Args<'_>, copy_to: Option<&Path>) -> Result<Solved, CliE
             "header",
         ),
     };
+    let traj = trajectory_from_sbg(BufReader::new(open(&sbg, "sbg")?))
+        .map(|(t, _)| t)
+        .map_err(|e| format!("sbg: {e}"));
+    // shortcut: without any EKF trajectory there is nothing to compare with; both commands then
+    // fail on that trajectory after PPK.
+    if let (
+        BasePosition::Llh {
+            lat_rad, lon_rad, ..
+        },
+        Ok(t),
+    ) = (base, &traj)
+        && let Some(mid) = t.samples().get(t.samples().len() / 2)
+    {
+        let g = ecef_to_geodetic(&mid.position);
+        check_base((lat_rad, lon_rad), (g.lat_rad, g.lon_rad))?;
+    }
     let rtklib = Rtklib::locate().map_err(|_| {
         fail("RTKLIB-EX not found: set RUSTATION_RTKLIB or put it in rtklib/ beside rustation")
     })?;
@@ -338,6 +398,7 @@ pub(crate) fn solve(a: &Args<'_>, copy_to: Option<&Path>) -> Result<Solved, CliE
         geoid_source,
         ant_h: ant_enu[2],
         ant_source,
+        traj,
     })
 }
 
@@ -345,16 +406,16 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let a = parse_args(args, "ppk", "pos")?;
     let start = Instant::now();
     let Solved {
-        sbg,
         epochs,
         geoid_n,
         geoid_source,
         ant_h,
         ant_source,
+        traj,
+        ..
     } = solve(&a, Some(a.out))?;
 
-    let (traj, _) = trajectory_from_sbg(BufReader::new(open(&sbg, "sbg")?))
-        .map_err(|e| fail(format!("sbg: {e}")))?;
+    let traj = traj.map_err(fail)?;
     let lines = survey_lines(&traj);
     let (traj_t0, _) = traj.span();
 
@@ -399,4 +460,41 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     std::io::stdout()
         .write_all(out.as_bytes())
         .map_err(|e| fail(format!("cannot write output: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_base_far_from_the_flight_names_the_mistake() {
+        let rad = |lat: f64, lon: f64| (lat.to_radians(), lon.to_radians());
+        let flight = rad(-12.0, 34.0);
+        let check = |lat, lon| match check_base(rad(lat, lon), flight) {
+            Ok(()) => String::new(),
+            Err(CliError::Failure(m)) => m,
+            Err(CliError::Usage(_)) => panic!("usage error"),
+        };
+        assert_eq!(check(-12.0, 34.0), "");
+        // about 99 km north, then 101 km
+        assert_eq!(check(-11.11, 34.0), "");
+        for (lat, lon, hint) in [
+            (-11.08, 34.0, ""),
+            (12.0, 34.0, "latitude sign (north/south) changed"),
+            (-12.0, -34.0, "longitude sign (east/west) changed"),
+            (12.0, -34.0, "both the latitude and longitude signs"),
+            (34.0, -12.0, "latitude and longitude swapped"),
+            (50.0, 100.0, ""),
+        ] {
+            let m = check(lat, lon);
+            assert!(m.contains("more than 100 km"), "{lat} {lon}");
+            assert_eq!(m.contains("it would be near"), !hint.is_empty(), "{m}");
+            assert!(m.contains(hint), "{m}");
+            // no number but the threshold
+            assert!(
+                !m.replace("100 km", "")
+                    .contains(|c: char| c.is_ascii_digit())
+            );
+        }
+    }
 }
