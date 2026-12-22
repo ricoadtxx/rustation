@@ -54,6 +54,9 @@ pub struct PosEpoch {
     pub ns: u8,
     /// Standard deviation north, east, up, metres.
     pub sd_m: [f64; 3],
+    /// Signed covariance terms `sdne`, `sdeu`, `sdun` (RTKLIB: sign(cov) * sqrt(|cov|)), metres;
+    /// zeros when the line has fewer than 13 columns.
+    pub sd_cross_m: [f64; 3],
 }
 
 impl fmt::Debug for PosEpoch {
@@ -82,8 +85,8 @@ pub struct PosSummary {
     pub t1: Option<GpsTime>,
 }
 
-/// Fields of a data line: week, tow, lat, lon, h, Q, ns, sdn, sde, sdu (sdne, sdeu, sdun, age,
-/// ratio follow and are ignored).
+/// Fields of a data line: week, tow, lat, lon, h, Q, ns, sdn, sde, sdu (sdne, sdeu, sdun follow and
+/// are read when present; age and ratio are ignored).
 const MIN_FIELDS: usize = 10;
 
 /// Parse a `.pos` written with `out-solformat=llh`, `out-timesys=gpst`, `out-timeform=tow`.
@@ -128,6 +131,7 @@ pub fn read_pos<R: BufRead>(r: R) -> Result<Vec<PosEpoch>, GnssError> {
         if ![sdn, sde, sdu].iter().all(|v| v.is_finite()) {
             return Err(bad("standard deviation not finite"));
         }
+        let cross = |k: usize| num(k).filter(|v| v.is_finite()).unwrap_or(0.0);
         out.push(PosEpoch {
             t: GpsTime::from_week_tow_ms(week, tow_ms as u32),
             lat_rad: lat.to_radians(),
@@ -136,6 +140,7 @@ pub fn read_pos<R: BufRead>(r: R) -> Result<Vec<PosEpoch>, GnssError> {
             q,
             ns,
             sd_m: [sdn, sde, sdu],
+            sd_cross_m: [cross(10), cross(11), cross(12)],
         });
     }
     Ok(out)
@@ -193,6 +198,7 @@ mod tests {
         assert_eq!(e[0].t.week_sow().0, 2449);
         assert!((e[0].lat_rad - (-1.0_f64).to_radians()).abs() < 1e-15);
         assert!((e[0].sd_m[2] - 0.01).abs() < 1e-12);
+        assert!((e[0].sd_cross_m[1] - 0.0001).abs() < 1e-12);
         let s = summarize(&e);
         assert_eq!(s.epochs, 3);
         assert_eq!(s.by_quality[&Quality::Float], 1);

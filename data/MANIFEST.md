@@ -39,11 +39,48 @@ Berlaku untuk kedua penerbangan (`sample1` dan `sample2`).
 | `EmbeddedCameraPhotos/*.jpg` | 4802838884 total | 846 foto udara |
 | `EmbeddedCameraPhotos/zBuffers/` | — | Asal belum diketahui (keluaran CloudStation?): `TODO` pemilik |
 
-Angka acuan CloudStation: `TODO` (belum ada keluaran CloudStation di folder ini). Dokumen prototipe mengutip angka laporan CloudStation untuk penerbangan ini (strip adjustment dan GCP; lihat `docs/research/prototipe-pelajaran.md`). Angka itu baru dipakai setelah pemilik mengonfirmasinya dari laporan aslinya. Yang dibutuhkan:
-- versi CloudStation dan pengaturan yang dipakai;
-- persentase fix PPK pada jalur survei;
-- jalur berkas SBET dan LAS keluaran CloudStation (disimpan di `data/`, di luar git);
-- statistik acuan (jumlah titik, rentang waktu, residual strip, residual GCP bila ada).
+Angka acuan CloudStation: dari laporan SBET dan laporan strip adjustment vendor di bawah (keputusan pemilik 2026-12-22: laporan sudah cukup, LAS CloudStation tidak dibutuhkan).
+
+### Laporan SBET vendor sample1 (`report_sbet/yellowscan_sbet.pdf`, 43 halaman)
+
+Dibaca 2026-12-22 atas izin pemilik. Serial, lisensi, nama komputer, jalur berkas, koordinat base, dan nilai offset tidak disalin ke sini.
+
+- Pemroses: YellowScan CloudStation dengan Qinertia UAV OEM 5.1.2439-hotfix. Mode Tightly Coupled PPK (Single Base), profil gerak "UAV - Survey", 3 pass (maju, mundur, gabung), tanpa pass smoothing RTS. Ephemeris broadcast.
+- IMU: SBG Quanta Micro (`quantaMicroStdV1`), 200 Hz, 342 139 epoch, cakupan 100%, suhu rata-rata 47,2 °C. Receiver GNSS u-blox ZED-F9P (HPG 1.32), antena rover TRM_AV18_1.
+- Pemasangan IMU ("rough alignment") X ke atas, Y ke kiri, Z ke belakang. Titik acuan SBET = "Custom", dengan offset dari IMU (nilai di laporan, sensitif). Lever arm antena di laporan [0, 0, 0].
+- Base: antena TRMR4S, tinggi antena 2,0 m ke ARP, posisi manual (ITRF2020), baseline rata-rata 0,756 km, data 1 s. Perlu dicek: apakah `APPROX POSITION XYZ` di header RINEX base sudah memperhitungkan tinggi antena ini.
+- CRS proyek EPSG:32750 (UTM 50S), geoid null.
+- Bias IMU terestimasi: giro −82,79 / −84,65 / 355,71 °/h; akselerometer 1013,75 / 646,5 / −83,08 µg. Faktor skala: giro 5407 / 6997 / 80 ppm; akselerometer 747 / −2037 / 0 ppm. Derau getaran: akselerometer 95–129 mg, giro 3,2–4,1 °/s.
+- Tipe solusi: PPK Fixed 24,99%, Fixed (Certified) 72,15%, Fixed (Inconsistent) 2,86%.
+
+| Metrik (rata-rata / std / RMS / min / maks) | Nilai |
+|---|---|
+| Akurasi posisi terestimasi horizontal (m) | 0,009 / 0,005 / 0,01 / 0,008 / 0,093 |
+| Akurasi posisi terestimasi vertikal (m) | 0,011 / 0,003 / 0,011 / 0,009 / 0,118 |
+| Akurasi kecepatan horizontal / vertikal, RMS (m/s) | 0,0049 / 0,0034 |
+| Akurasi sikap roll/pitch (°) | 0,0062 / 0,0019 / 0,0065 / 0,0048 / 0,0146 |
+| Akurasi heading (°) | 0,0272 / 0,0033 / 0,0274 / 0,018 / 0,0353 |
+| Separasi maju-mundur posisi horizontal (m) | 0,0146 / 0,016 / 0,0216 / 0,0 / 0,1567 |
+| Separasi posisi vertikal (m) | 0,0033 / 0,0187 / 0,019 / −0,0925 / 0,107 |
+| Separasi kecepatan horizontal (m/s) | 0,0152 / 0,0171 / 0,0228 / 0,0 / 0,1924 |
+| Separasi sikap roll/pitch (°) | 0,0002 / 0,0183 / 0,0183 / −0,0921 / 0,0988 |
+| Separasi heading (°) | 0,0214 / 0,2217 / 0,2227 / −0,4801 / 1,1785 |
+
+Berkas SBET-nya sendiri (trajektori per epoch) belum ada di `data/`. Perbandingan trajektori per epoch (langkah 4d) menunggu berkas itu.
+
+### Laporan strip adjustment vendor sample1 (`report_strip_adjustment/*.pdf`, 5 halaman)
+
+Dibaca 2026-12-22 atas izin pemilik. Serial dan boresight per beam (nilai kalibrasi) tidak disalin.
+
+- YellowScan CloudStation, metode Robust, 3 iterasi, 14 strip. Model "Qube640" (dikonfirmasi pemilik 2026-12-22: Qube 640 yang benar).
+- Trajektori masukan: SBET teks keluaran CloudStation (`*sbet.txt`, tidak ada di `data/`).
+- Misadjustment antar-strip global (m), awal → akhir: mean 0,073 → 0,058, std 0,059 → 0,047, RMSE 0,094 → 0,075. Per strip, RMSE akhir 0,066–0,080.
+- GCP: 5 disediakan, 1 terpakai. Misadjustment GCP global (m), awal → akhir: mean 0,174 → 0,048, RMSE 0,185 → 0,048. Residual awal per strip yang mengenai GCP: 0,091–0,248.
+- Hasil keluaran juga memuat boresight per beam (32 beam) yang disetel ulang.
+
+### Berkas acuan lain sample1
+- `koordinat_base.txt`: posisi resmi base (marker di tanah), tab-separated, 3 baris: `Latitude:`, `Longitude:` (derajat desimal), `Tinggi (geodetic):` (tinggi ellipsoid, m). Sama persis dengan posisi base di laporan SBET. `APPROX POSITION` header RINEX meleset 2,18 m darinya.
+- `GCP ELLIPSOID.txt`: 5 GCP, tab-separated, header `ID X Y Z`; X = easting, Y = northing UTM (zona proyek 50S), Z = tinggi ellipsoid (m).
 
 ## Penerbangan `sample2`
 
@@ -66,7 +103,7 @@ Angka acuan CloudStation: `TODO` (belum ada keluaran CloudStation di folder ini)
 | `koordinat_base.txt` | 92 | Koordinat base station |
 | `EmbeddedCameraPhotos/*.jpg` | 6390651935 total | 988 foto udara |
 
-Angka acuan CloudStation: `TODO` (daftar kebutuhan sama dengan `sample1`).
+Angka acuan CloudStation: tidak ada (tanpa SBET, GCP, dan laporan strip adjustment; keputusan pemilik 2026-12-22). Posisi base resmi: `koordinat_base.txt` (format sama dengan sample1, tetapi baris ketiga `Tinggi (orthometric):` = tinggi orthometrik, m). Tes mengubahnya ke tinggi ellipsoid dengan undulasi geoid median EKF_NAV dari `.sbg` (model geoid internal SBG).
 
 ## GCP
 

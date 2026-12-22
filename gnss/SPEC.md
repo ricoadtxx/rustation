@@ -17,7 +17,7 @@ Menyambung aliran GPS1_RAW menjadi UBX, mengubahnya ke RINEX dengan `convbin`, m
 - `GnssError`: `NotFound`, `Spawn`, `Wait`, `Timeout`, `NoOutput`, `Io`, `Stream`, `Sbg`, `Rinex`, `Pos`, `BadConfig`.
 
 ## Format `.pos` yang dibaca
-Konfigurasi menetapkan `out-solformat=llh`, `out-timesys=gpst`, `out-timeform=tow`, `out-timendec=3`, `out-degform=deg`, `out-height=ellipsoidal`. Baris data: `week tow lat(deg) lon(deg) h(m) Q ns sdn sde sdu sdne sdeu sdun age ratio` (15 kolom, dipisah spasi). Baris berawalan `%` dan baris kosong dilewati. Parser membutuhkan minimal 10 kolom pertama. Galat hanya menyebut nomor baris. RTKLIB-EX membulatkan waktu epoch ke 0,1 s.
+Konfigurasi menetapkan `out-solformat=llh`, `out-timesys=gpst`, `out-timeform=tow`, `out-timendec=3`, `out-degform=deg`, `out-height=ellipsoidal`. Baris data: `week tow lat(deg) lon(deg) h(m) Q ns sdn sde sdu sdne sdeu sdun age ratio` (15 kolom, dipisah spasi). Baris berawalan `%` dan baris kosong dilewati. Parser membutuhkan minimal 10 kolom pertama; `sdne`, `sdeu`, `sdun` dibaca ke `PosEpoch::sd_cross_m` bila ada (0 bila kurang dari 13 kolom). Galat hanya menyebut nomor baris. RTKLIB-EX membulatkan waktu epoch ke 0,1 s.
 
 ## Pengaturan PPK bawaan
 Pengaturan ini ialah konfigurasi yang diuji pada kedua penerbangan sampel, **belum** "pengaturan tervalidasi" (AGENTS.md §14): kinematic, L1+L2, combined, elmask 15 derajat, navsys GPS+GLO+GAL (13), `armode=continuous`, `gloarmode=off`, `timeinterp=on`, SNR mask L1 35 dB-Hz di rover dan base (L2 tanpa mask), offset antena base 0. Nama kunci dari contoh `f9p_ppk.conf` RTKLIB-EX 2.5.1; seluruh kunci selain `file-*` ditulis eksplisit. Mengubah nilai ini perlu persetujuan pemilik.

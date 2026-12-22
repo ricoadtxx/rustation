@@ -96,6 +96,31 @@ Pengukuran sekali (tes data `geo/tests/trajectory_data.rs`, bukan jaminan):
 
 Median kecil membuktikan ECEF, `R_ne`, tinggi ellipsoid, dan waktu konsisten. Ekor panjang (sekitar 1% pasangan di atas 2 m/s) berasal dari lompatan posisi EKF saat koreksi GNSS, bukan dari konversi. Pada kedua penerbangan yaw EKF sama dengan arah gerak ditambah 180°: sumbu x badan (IMU) menghadap ke belakang pesawat. Itu pemasangan IMU, bukan salah tanda yaw (salah tanda akan memisah garis terbang menjadi dua kelompok). `R_nominal` di 2.4 harus memperhitungkannya.
 
+## Mekanisasi INS (ECEF)
+
+Filter maju di `ins/` bekerja di ECEF. Keadaan nominal: posisi IMU `r_e`, kecepatan relatif Bumi `v_e` (diuraikan di ECEF), dan `C_eb` (`Rot<Body, Ecef>`, matriks badan ke ECEF; sama dengan `R_ne · R_nb`).
+
+```
+C_eb(+) = exp(−[ω_ie dt]×) · C_eb(−) · exp([(ω_ib − b_g) dt]×)       ω_ie = (0, 0, 7,292115e-5) rad/s
+v_e(+)  = v_e(−) + (C_mid (f − b_a) + g(r_e) − 2 ω_ie × v_e) dt
+```
+
+`g` = gravitasi WGS84 dengan suku J2 ditambah sentrifugal (Groves 2013 §2.4.3); tes: 9,7803 m/s² di ekuator dan 9,8322 m/s² di kutub, selisih < 2e-3. IMU statik di titik ECEF tetap tidak bergeser (< 1e-6 m dalam 60 s).
+
+**Galat sikap `ψ`:** `C_benar = (I + [ψ]×) C_taksir`, `ψ` diuraikan di ECEF, rad. Galat state adalah benar dikurangi taksiran (posisi, kecepatan, bias juga). Linearisasi:
+
+```
+d(δr)/dt = δv
+d(δv)/dt = G δr − 2[ω_ie]× δv − [C f]× ψ − C δb_a
+d(ψ)/dt  = −[ω_ie]× ψ − C δb_g
+h(x) = r_imu + C_eb l_b      →   H = [I, 0, −[C l_b]×, 0, 0]
+```
+
+Tanda `F` diuji terhadap propagasi nonlinear (`transition_matrix_matches_the_nonlinear_propagation`).
+
+- **Lever arm `l_b`** dari `.ys`: IMU ke antena, frame badan FRD. [asumsi] sampai langkah 4d.
+- **Frame IMU = frame badan EKF SBG:** [konsisten data 4a]. Sudut antara rata-rata gaya spesifik pada jendela 5 s yang tenang (gyro rata-rata < 1 °/s, norma gaya ≈ g) dan `R_bn · (0, 0, −1)` dari sikap EKF: median 0,96° (sample1, 189 jendela) dan 1,26° (sample2, 124 jendela), maksimum 4,6° dan 4,3°; batas tes 2° pada median. Salah pemetaan sumbu memberi puluhan derajat. Sisa ~1° berasal dari percepatan nyata (angin, manuver) pada jendela yang dipilih, bukan dari kesalahan sumbu; belum dipisahkan.
+
 ## Frame sensor Hesai
 
 Azimut positif searah jarum jam dilihat dari atas (dari +Y menuju +X), elevasi positif ke atas. `sensor::hesai_point(r, az, el)`:
