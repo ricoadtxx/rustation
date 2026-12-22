@@ -52,6 +52,10 @@ fn official_base_llh(file: &std::path::Path) -> (String, bool) {
     assert_eq!(v.len(), 3, "koordinat_base has 3 lines");
     let label = text.lines().nth(2).expect("height line").to_lowercase();
     assert!(label.starts_with("tinggi"), "third line is the height");
+    assert!(
+        label.contains("geodetic") != label.contains("orthometric"),
+        "height label names exactly one height type"
+    );
     (v.join(","), label.contains("orthometric"))
 }
 

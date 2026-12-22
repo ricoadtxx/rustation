@@ -253,8 +253,9 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         Some(GeoidN::Sbg) => {
             let n = sbg_undulation_m(BufReader::new(open(&sbg, "sbg")?))
                 .map_err(|e| fail(format!("sbg: {e}")))?
+                .filter(|n| n.abs() < GEOID_N_MAX_M)
                 .ok_or_else(|| {
-                    fail("no EKF_NAV message in the .sbg file: give --geoid-n <metres>")
+                    fail("no usable EKF_NAV geoid undulation in the .sbg file: give --geoid-n <metres>")
                 })?;
             if let BasePosition::Llh { h_ellipsoid_m, .. } = &mut base {
                 *h_ellipsoid_m += n;
