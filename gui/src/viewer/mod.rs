@@ -44,7 +44,7 @@ pub struct Viewer {
     camera: camera::Camera,
     scene: Option<Scene>,
     load: Option<load::Load<gpu::Chunks>>,
-    error: Option<String>,
+    error: Option<load::Failure>,
     mode: Option<ColorMode>,
     single_pixel: bool,
     max_points: usize,
@@ -132,8 +132,8 @@ impl Viewer {
         }
         self.status(ui, rect, lang);
         if rect.width() >= OVERLAY_MIN.x && rect.height() >= OVERLAY_MIN.y && self.scene.is_some() {
-            self.view_bar(ui, rect, lang);
-            self.legend(ui, rect, lang);
+            let bar_bottom = self.view_bar(ui, rect, lang);
+            self.legend(ui, rect, bar_bottom, lang);
         }
     }
 
@@ -240,7 +240,8 @@ impl Viewer {
                 load.progress() * 100.0
             )
         } else if let Some(error) = &self.error {
-            format!("{}\n{error}", Text::ViewerError.get(lang))
+            let detail = error.as_deref().unwrap_or(Text::ViewerStopped.get(lang));
+            format!("{}\n{detail}", Text::ViewerError.get(lang))
         } else if let Some(scene) = &self.scene {
             if scene.info.shown > 0 {
                 return;
@@ -261,7 +262,8 @@ impl Viewer {
         child.add(egui::Label::new(RichText::new(text).color(color)).wrap());
     }
 
-    fn overlay(ui: &Ui, rect: Rect, id: &str, pivot: Align2, add: impl FnOnce(&mut Ui)) {
+    /// Returns the area the card covers.
+    fn overlay(ui: &Ui, rect: Rect, id: &str, pivot: Align2, add: impl FnOnce(&mut Ui)) -> Rect {
         egui::Area::new(ui.scope_id().with(id))
             .fixed_pos(pivot.pos_in_rect(&rect.shrink(INSET)))
             .pivot(pivot)
@@ -269,16 +271,19 @@ impl Viewer {
             .show(ui.ctx(), |ui| {
                 ui.set_max_width(rect.width() - 2.0 * INSET);
                 style::card().show(ui, add);
-            });
+            })
+            .response
+            .rect
     }
 
-    fn view_bar(&mut self, ui: &Ui, rect: Rect, lang: Lang) {
+    /// Returns the bottom edge of the bar.
+    fn view_bar(&mut self, ui: &Ui, rect: Rect, lang: Lang) -> f32 {
         let Some(scene) = &self.scene else {
-            return;
+            return rect.top();
         };
         let (has_color, min, max) = (scene.info.has_color, scene.info.min, scene.info.max);
         let aspect = f64::from(rect.width() / rect.height());
-        Self::overlay(ui, rect, "view bar", Align2::LEFT_TOP, |ui| {
+        let bar = Self::overlay(ui, rect, "view bar", Align2::LEFT_TOP, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui.button(Text::ViewTop.get(lang)).clicked() {
                     self.camera.top();
@@ -310,15 +315,22 @@ impl Viewer {
                 ui.radio_value(&mut self.single_pixel, true, Text::PointOnePx.get(lang));
             });
         });
+        bar.bottom()
     }
 
-    fn legend(&self, ui: &Ui, rect: Rect, lang: Lang) {
+    fn legend(&self, ui: &Ui, rect: Rect, bar_bottom: f32, lang: Lang) {
         let Some(scene) = &self.scene else {
             return;
         };
         let info = &scene.info;
         let mode = ColorMode::resolve(self.mode, info.has_color);
-        Self::overlay(ui, rect, "legend", Align2::LEFT_BOTTOM, |ui| {
+        // What is left below the view bar, inside the inset and the card margins.
+        let margins = f32::from(style::CARD_MARGIN.top) + f32::from(style::CARD_MARGIN.bottom);
+        let height = rect.bottom() - bar_bottom - 2.0 * INSET - margins;
+        if height < style::FONT_SECTION {
+            return;
+        }
+        let contents = |ui: &mut Ui| {
             match mode {
                 ColorMode::Height => {
                     ui.label(Text::ColorHeight.get(lang));
@@ -359,6 +371,12 @@ impl Viewer {
                 ))
                 .small(),
             );
+        };
+        Self::overlay(ui, rect, "legend", Align2::LEFT_BOTTOM, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(height)
+                .min_scrolled_height(height)
+                .show(ui, contents);
         });
     }
 }

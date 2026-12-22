@@ -130,6 +130,7 @@ texts! {
     ViewerNoPoints => ("Berkas tidak berisi titik.", "The file has no points."),
     ViewerLoading => ("Memuat point cloud", "Loading point cloud"),
     ViewerError => ("Point cloud tidak bisa dibuka", "Cannot open the point cloud"),
+    ViewerStopped => ("Pemuatan berhenti tak terduga.", "Loading stopped unexpectedly."),
 }
 
 pub fn flight_of(lang: Lang, i: usize, n: usize) -> String {

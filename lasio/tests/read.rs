@@ -154,27 +154,130 @@ fn truncated_files_are_errors() {
 }
 
 #[test]
-fn non_finite_bounds_are_an_error() {
-    let path = write("nan.las", false, 10);
-    let mut bytes = fs::read(&path).unwrap();
-    // Max X of the LAS header.
-    bytes[179..187].copy_from_slice(&f64::NAN.to_le_bytes());
+fn header_bounds_are_not_trusted() {
+    for bound in [0.0, f64::NAN] {
+        let path = write("bounds.las", false, 500);
+        let mut bytes = fs::read(&path).unwrap();
+        // Max and min of X, Y and Z: six f64 from byte 179.
+        for field in bytes[179..227].chunks_mut(8) {
+            field.copy_from_slice(&f64::to_le_bytes(bound));
+        }
+        fs::write(&path, bytes).unwrap();
+        let cloud = read(&path, 1000).unwrap();
+        assert_eq!(cloud.origin, [1000.0, 2000.0, 0.0]);
+        check(&cloud, false, 1);
+        for (got, want) in cloud.min.iter().zip([1000.0, 2000.0, 0.0]) {
+            assert!((got - want).abs() < 1e-3);
+        }
+        for (got, want) in cloud.max.iter().zip([1099.0, 2002.0, 6.0]) {
+            assert!((got - want).abs() < 1e-3);
+        }
+    }
+}
+
+fn patch(bytes: &mut [u8], at: usize, value: &[u8]) {
+    bytes[at..at + value.len()].copy_from_slice(value);
+}
+
+fn rejected(name: &str, bytes: &[u8], reason: &str) {
+    let path = tmp(name);
     fs::write(&path, bytes).unwrap();
-    assert!(matches!(read(&path, 10), Err(LasioError::Backend { .. })));
+    match read(&path, 10) {
+        Err(LasioError::Backend { reason: got, .. }) => assert_eq!(got, reason, "{name}"),
+        other => panic!("{name}: {other:?}"),
+    }
+}
+
+/// Appends a 60-byte extended record header declaring `record` bytes after `gap` bytes.
+fn with_evlr(good: &[u8], gap: usize, record: u64, data: usize) -> Vec<u8> {
+    let mut bytes = good.to_vec();
+    bytes.resize(bytes.len() + gap, 0);
+    let start = bytes.len() as u64;
+    patch(&mut bytes, 235, &start.to_le_bytes());
+    patch(&mut bytes, 243, &1u32.to_le_bytes());
+    let mut head = [0u8; 60];
+    patch(&mut head, 20, &record.to_le_bytes());
+    bytes.extend_from_slice(&head);
+    bytes.resize(bytes.len() + data, 0);
+    bytes
 }
 
 #[test]
-fn huge_extended_record_length_is_an_error() {
-    let path = write("evlr.las", false, 1);
-    let mut bytes = fs::read(&path).unwrap();
-    let start = bytes.len() as u64;
-    bytes[235..243].copy_from_slice(&start.to_le_bytes());
-    bytes[243..247].copy_from_slice(&1u32.to_le_bytes());
-    let mut record = [0u8; 60];
-    record[20..28].copy_from_slice(&(1u64 << 60).to_le_bytes());
-    bytes.extend_from_slice(&record);
-    fs::write(&path, bytes).unwrap();
-    assert!(matches!(read(&path, 10), Err(LasioError::Backend { .. })));
+fn lying_header_fields_are_rejected_before_las_reads_them() {
+    let good = fs::read(write("lies.las", false, 3)).unwrap();
+    let lie = |at: usize, value: &[u8]| {
+        let mut bytes = good.clone();
+        patch(&mut bytes, at, value);
+        bytes
+    };
+    let header = "invalid header size or offset to point data";
+    let records = "records overlap the point data";
+    rejected("magic.las", &lie(0, b"XXXX"), "not a LAS 1.x file");
+    rejected("major.las", &lie(24, &[2]), "not a LAS 1.x file");
+    rejected("short.las", &good[..200], "file shorter than a LAS header");
+    rejected("headersize.las", &lie(94, &100u16.to_le_bytes()), header);
+    rejected("offset.las", &lie(96, &u32::MAX.to_le_bytes()), header);
+    // Inside the file but above the cap.
+    let mut big = lie(96, &(17u32 << 20).to_le_bytes());
+    big.resize(18 << 20, 0);
+    rejected("offsetcap.las", &big, header);
+    rejected("vlrcount.las", &lie(100, &u32::MAX.to_le_bytes()), records);
+    // The data length of the only VLR, 20 bytes into it (header size 375).
+    rejected(
+        "vlrlength.las",
+        &lie(375 + 20, &u16::MAX.to_le_bytes()),
+        records,
+    );
+
+    let evlr = "extended record too long";
+    rejected("evlrhuge.las", &with_evlr(&good, 0, 1 << 60, 0), evlr);
+    rejected("evlrpast.las", &with_evlr(&good, 0, 101, 100), evlr);
+    rejected(
+        "evlrcap.las",
+        &with_evlr(&good, 0, 65 << 20, 65 << 20),
+        evlr,
+    );
+    let mut outside = with_evlr(&good, 0, 0, 0);
+    patch(&mut outside, 235, &u64::MAX.to_le_bytes());
+    rejected(
+        "evlrstart.las",
+        &outside,
+        "extended record outside the file",
+    );
+    let follow = "extended record does not follow the points";
+    rejected("evlrgap.las", &with_evlr(&good, 17 << 20, 0, 0), follow);
+    let mut count = with_evlr(&good, 0, 0, 0);
+    patch(&mut count, 247, &u64::MAX.to_le_bytes());
+    rejected("evlrcount.las", &count, follow);
+}
+
+#[test]
+fn valid_records_and_older_versions_still_open() {
+    let good = fs::read(write("valid.las", false, 3)).unwrap();
+    let path = tmp("valid_evlr.las");
+    for gap in [0, 1000] {
+        fs::write(&path, with_evlr(&good, gap, 100, 100)).unwrap();
+        assert_eq!(read(&path, 10).unwrap().points.len(), 3, "gap {gap}");
+    }
+    // A LAS 1.2 file (227-byte header) from another program, with a 60 kB VLR.
+    let path = tmp("old.las");
+    let mut builder = las::Builder::from((1, 2));
+    builder.vlrs.push(las::Vlr {
+        user_id: "other".to_string(),
+        record_id: 1,
+        description: String::new(),
+        data: vec![7; 60_000],
+    });
+    let mut writer = las::Writer::from_path(&path, builder.into_header().unwrap()).unwrap();
+    writer
+        .write_point(las::Point {
+            x: 5.0,
+            ..Default::default()
+        })
+        .unwrap();
+    writer.close().unwrap();
+    let cloud = read(&path, 10).unwrap();
+    assert_eq!((cloud.points.len(), cloud.origin), (1, [5.0, 0.0, 0.0]));
 }
 
 /// Any single damaged byte run gives `Ok` or `Err`, never a panic or an abort.

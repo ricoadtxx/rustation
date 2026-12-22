@@ -135,12 +135,15 @@ pub fn pack(cloud: Cloud) -> (Info, Vec<Vertex>) {
             .unwrap_or(0),
         lines,
     };
+    // Some programs store 8-bit colour in the 16-bit LAS fields.
+    let wide = cloud.points.iter().any(|p| p.rgb.iter().any(|&c| c > 255));
+    let shift = if wide { 8 } else { 0 };
     let vertices = cloud
         .points
         .into_iter()
         .map(|p| {
-            // LAS colour is 16 bit; the screen shows the high byte.
-            let [r, g, b] = p.rgb.map(|c| (c >> 8) as u8);
+            // The screen shows the high byte of 16-bit colour.
+            let [r, g, b] = p.rgb.map(|c| (c >> shift) as u8);
             Vertex {
                 pos: p.pos,
                 attr: u32::from(p.intensity)
@@ -191,6 +194,28 @@ mod tests {
         assert_eq!(ColorMode::resolve(Some(Rgb), false), Height);
         assert_eq!(ColorMode::resolve(Some(Intensity), true), Intensity);
         assert_eq!(ColorMode::resolve(Some(Rgb), true), Rgb);
+    }
+
+    #[test]
+    fn eight_bit_colour_uses_the_low_byte() {
+        let cloud = |rgb| Cloud {
+            origin: [0.0; 3],
+            min: [0.0; 3],
+            max: [0.0; 3],
+            total: 1,
+            has_color: true,
+            time_origin: None,
+            points: vec![CloudPoint {
+                pos: [0.0; 3],
+                time_s: 0.0,
+                intensity: 0,
+                return_number: 1,
+                flight_line: 1,
+                rgb,
+            }],
+        };
+        assert_eq!(pack(cloud([255, 100, 1])).1[0].rgba, [255, 100, 1, 255]);
+        assert_eq!(pack(cloud([256, 100, 1])).1[0].rgba, [1, 0, 0, 255]);
     }
 
     #[test]

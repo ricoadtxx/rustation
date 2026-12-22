@@ -48,8 +48,8 @@ pub fn read_cloud(
     progress: &mut dyn FnMut(u64, u64) -> bool,   // (selesai, total); false membatalkan
 ) -> Result<Cloud, LasioError>;
 pub struct Cloud {
-    pub origin: [f64; 3],                         // pusat batas header
-    pub min: [f64; 3], pub max: [f64; 3],         // batas header
+    pub origin: [f64; 3],                         // titik tersimpan pertama, dibulatkan ke meter
+    pub min: [f64; 3], pub max: [f64; 3],         // batas titik tersimpan
     pub total: u64,                               // jumlah titik menurut header
     pub has_color: bool,
     pub time_origin: Option<GpsTime>,             // waktu untuk time_s == 0
@@ -73,8 +73,10 @@ pub struct CloudPoint {
 - Setiap titik ke-k disimpan, mulai dari titik pertama, dengan `k = ceil(total / max_points)`; `total` dari header. Berkas dibaca per batch (paling banyak 200000 titik atau 16 MiB), jadi memori sebanding dengan titik yang disimpan, bukan ukuran berkas. Semua titik tetap didekode.
 - `progress` dipanggil sebelum batch pertama dan sesudah tiap batch; pembatalan berlaku di batas batch.
 - `time_s` adalah selisih GPS time terhadap titik tersimpan pertama yang punya waktu, sebagai `f32` (cukup untuk tampilan: galat di bawah 1 ms pada 1 jam). `time_origin` hanya `Some` untuk Adjusted Standard GPS Time; berkas dengan GPS week time tetap memberi `time_s` relatif. Tanpa waktu, `time_s` = 0.
+- `origin` adalah titik tersimpan pertama yang dibulatkan ke meter; `min`/`max` dihitung dari titik tersimpan. Batas di header tidak dipakai sama sekali, karena program lain bisa menulisnya salah dan `f32` relatif terhadap origin yang jauh kehilangan presisi.
 - Berkas tanpa titik memberi `Cloud` kosong dengan `origin`, `min`, `max` nol.
-- Galat: batas atau transform header tidak hingga atau terbalik, koordinat tidak hingga, jumlah titik kurang dari header (berkas terpotong), panjang extended VLR melebihi berkas, dan berkas rusak lain. `las` dan `laz` bisa panic pada masukan rusak, jadi pembacaan dibungkus `catch_unwind` dan panic menjadi galat `Backend` (pesan panic tetap tercetak di stderr). Pemeriksaan extended VLR ada karena `las` mengalokasikan panjang yang tertulis sebelum membacanya, dan alokasi gagal menghentikan proses.
+- Sebelum `las` membaca apa pun, header mentah diperiksa, karena `las` 0.11 mempercayai ukuran yang tertulis: tanda `LASF` versi 1.x; `header_size` minimal sesuai versi (227, 235, atau 375); offset data titik di dalam berkas dan paling banyak 16 MiB; semua VLR muat sebelum offset itu; untuk LAS 1.4 dengan EVLR, EVLR pertama (satu-satunya yang dibaca `las`) berada di dalam berkas dengan panjang paling banyak 64 MiB; untuk berkas tidak terkompresi, EVLR itu mulai paling jauh 16 MiB sesudah akhir titik (`las` menyimpan sela itu di memori; pada LAZ tidak). Akibatnya EVLR pertama di atas 64 MiB (misalnya waveform internal) ditolak.
+- Galat lain: koordinat tidak hingga, jumlah titik kurang dari header (berkas terpotong), dan berkas rusak lain. `las` dan `laz` bisa panic pada masukan rusak, jadi pembacaan dibungkus `catch_unwind` dan panic menjadi galat `Backend` (pesan panic tetap tercetak di stderr).
 
 ## Konvensi
 - **Waktu:** Adjusted Standard GPS Time, yaitu GPST detik dikurangi 1e9, disimpan sebagai `f64` di kolom GPS time; global encoding bit 0 = 1. `t = (gps_time.as_ns() - 1_000_000_000_000_000_000) as f64 / 1e9`; pengurangan dalam integer nanodetik, jadi `f64` menyimpan sekitar 0,1 µs pada nilai saat ini. Di luar jangkauan `i64` galat.

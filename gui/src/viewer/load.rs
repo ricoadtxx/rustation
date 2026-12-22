@@ -7,9 +7,21 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use super::cloud::{Info, Vertex, load_points};
 
+/// Runs the wake-up when the worker ends, also by panic.
+struct WakeOnDrop<F: Fn()>(F);
+
+impl<F: Fn()> Drop for WakeOnDrop<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+/// `None`: the worker died without a result.
+pub type Failure = Option<String>;
+
 /// A running load. Dropping it cancels the worker.
 pub struct Load<T> {
-    result: Receiver<Result<(Info, T), String>>,
+    result: Receiver<Result<(Info, T), Failure>>,
     cancel: Arc<AtomicBool>,
     permille: Arc<AtomicU32>,
 }
@@ -28,18 +40,21 @@ impl<T: Send + 'static> Load<T> {
         let permille = Arc::new(AtomicU32::new(0));
         let (stop, shared) = (cancel.clone(), permille.clone());
         std::thread::spawn(move || {
+            // Locals drop in reverse order: the sender first, so the last wake-up sees
+            // the channel closed.
+            let wake = WakeOnDrop(wake);
+            let sender = sender;
             let loaded = load_points(&path, max_points, &stop, &mut |p| {
                 shared.store(p, Ordering::Relaxed);
-                wake();
+                (wake.0)();
             });
             if !stop.load(Ordering::Relaxed) {
                 let _ = sender.send(
                     loaded
                         .map(|(info, vertices)| (info, upload(&vertices)))
-                        .map_err(|e| e.to_string()),
+                        .map_err(|e| Some(e.to_string())),
                 );
             }
-            wake();
         });
         Self {
             result,
@@ -53,12 +68,12 @@ impl<T: Send + 'static> Load<T> {
         self.permille.load(Ordering::Relaxed) as f32 / 1000.0
     }
 
-    /// `None` while running. An error with an empty message means the worker died.
-    pub fn poll(&self) -> Option<Result<(Info, T), String>> {
+    /// `None` while running.
+    pub fn poll(&self) -> Option<Result<(Info, T), Failure>> {
         match self.result.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err(String::new())),
+            Err(TryRecvError::Disconnected) => Some(Err(None)),
         }
     }
 }
@@ -110,7 +125,7 @@ mod tests {
         path
     }
 
-    fn wait<T: Send + 'static>(load: &Load<T>) -> Result<(Info, T), String> {
+    fn wait<T: Send + 'static>(load: &Load<T>) -> Result<(Info, T), Failure> {
         let start = Instant::now();
         loop {
             if let Some(result) = load.poll() {
@@ -130,7 +145,32 @@ mod tests {
         assert_eq!(load.progress(), 1.0);
         std::fs::remove_file(&path).unwrap();
         let missing = Load::start(path, 10, || (), |v| v.len());
-        assert!(!wait(&missing).unwrap_err().is_empty());
+        assert!(wait(&missing).unwrap_err().is_some_and(|m| !m.is_empty()));
+    }
+
+    #[test]
+    fn a_panicking_upload_still_wakes_the_ui() {
+        let path = file("panic");
+        let (woke, wakes) = channel();
+        let load: Load<()> = Load::start(
+            path.clone(),
+            10,
+            move || {
+                let _ = woke.send(());
+            },
+            |_| panic!("upload failed"),
+        );
+        // Poll only when woken, as the UI does.
+        let result = loop {
+            wakes
+                .recv_timeout(Duration::from_secs(30))
+                .expect("no wake-up after the worker died");
+            if let Some(result) = load.poll() {
+                break result;
+            }
+        };
+        assert!(matches!(result, Err(None)));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
