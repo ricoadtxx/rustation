@@ -1,9 +1,12 @@
-//! Desktop application logic, independent of egui. The view is in `main.rs`. See `SPEC.md`.
+//! Desktop application: logic independent of egui, plus the theme (`style`) and the 3D viewer
+//! (`viewer`). The screens are in `main.rs`. See `SPEC.md`.
 
 pub mod job;
 pub mod options;
 pub mod probe;
 pub mod project;
 pub mod settings;
+pub mod style;
 pub mod text;
+pub mod viewer;
 pub mod yaml;

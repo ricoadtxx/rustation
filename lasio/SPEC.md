@@ -1,7 +1,7 @@
 # SPEC: rustation-lasio
 
 ## Tujuan
-Menulis point cloud ke LAS 1.4 PDRF 6 (tanpa warna) dan PDRF 7 (RGB 16 bit) atau LAZ, secara streaming. Titik langsung diteruskan ke penulis `las`; tidak ada buffer seluruh cloud.
+Menulis point cloud ke LAS 1.4 PDRF 6 (tanpa warna) dan PDRF 7 (RGB 16 bit) atau LAZ, secara streaming. Titik langsung diteruskan ke penulis `las`; tidak ada buffer seluruh cloud. Juga membaca `.las`/`.laz` dengan desimasi untuk ditampilkan.
 
 ## API publik
 ```rust
@@ -39,12 +39,44 @@ pub enum LasioError {
     Options(&'static str),
     Io { path: PathBuf, source: io::Error },
     Backend { path: PathBuf, reason: &'static str },
+    Cancelled,                                    // hanya dari read_cloud
+}
+
+pub fn read_cloud(
+    path: impl AsRef<Path>,
+    max_points: usize,                            // minimal 1
+    progress: &mut dyn FnMut(u64, u64) -> bool,   // (selesai, total); false membatalkan
+) -> Result<Cloud, LasioError>;
+pub struct Cloud {
+    pub origin: [f64; 3],                         // titik tersimpan pertama, dibulatkan ke meter
+    pub min: [f64; 3], pub max: [f64; 3],         // batas titik tersimpan
+    pub total: u64,                               // jumlah titik menurut header
+    pub has_color: bool,
+    pub time_origin: Option<GpsTime>,             // waktu untuk time_s == 0
+    pub points: Vec<CloudPoint>,
+}
+pub struct CloudPoint {
+    pub pos: [f32; 3],                            // meter relatif origin
+    pub time_s: f32,
+    pub intensity: u16,
+    pub return_number: u8,
+    pub flight_line: u16,                         // point_source_id
+    pub rgb: [u16; 3],                            // nol bila has_color false
 }
 ```
 - Ekstensi `.laz` (huruf besar/kecil tidak dibedakan) menulis LAZ, `.las` menulis LAS, selain itu galat `Options`.
 - `Summary::min`/`max` adalah nilai ekstrem titik yang ditulis (nol bila tidak ada titik). Header menyimpan batas yang sama, dilebarkan ke grid 1 mm oleh `las`.
 - `finish` wajib dipanggil. `Writer` yang dibuang tanpa `finish` menutup berkasnya (supaya `las` tidak panic), tetapi hasilnya tidak dianggap lengkap.
 - Tipe `las` tidak muncul di API publik.
+
+## Pembacaan untuk tampilan
+- Setiap titik ke-k disimpan, mulai dari titik pertama, dengan `k = ceil(total / max_points)`; `total` dari header. Berkas dibaca per batch (paling banyak 200000 titik atau 16 MiB), jadi memori sebanding dengan titik yang disimpan, bukan ukuran berkas. Semua titik tetap didekode.
+- `progress` dipanggil sebelum batch pertama dan sesudah tiap batch; pembatalan berlaku di batas batch.
+- `time_s` adalah selisih GPS time terhadap titik tersimpan pertama yang punya waktu, sebagai `f32` (cukup untuk tampilan: galat di bawah 1 ms pada 1 jam). `time_origin` hanya `Some` untuk Adjusted Standard GPS Time; berkas dengan GPS week time tetap memberi `time_s` relatif. Tanpa waktu, `time_s` = 0.
+- `origin` adalah titik tersimpan pertama yang dibulatkan ke meter; `min`/`max` dihitung dari titik tersimpan. Batas di header tidak dipakai sama sekali, karena program lain bisa menulisnya salah dan `f32` relatif terhadap origin yang jauh kehilangan presisi.
+- Berkas tanpa titik memberi `Cloud` kosong dengan `origin`, `min`, `max` nol.
+- Sebelum `las` membaca apa pun, header mentah diperiksa, karena `las` 0.11 mempercayai ukuran yang tertulis: tanda `LASF` versi 1.x; `header_size` minimal sesuai versi (227, 235, atau 375); offset data titik di dalam berkas dan paling banyak 16 MiB; semua VLR muat sebelum offset itu; untuk LAS 1.4 dengan EVLR, EVLR pertama (satu-satunya yang dibaca `las`) berada di dalam berkas dengan panjang paling banyak 64 MiB; untuk berkas tidak terkompresi, EVLR itu mulai paling jauh 16 MiB sesudah akhir titik (`las` menyimpan sela itu di memori; pada LAZ tidak). Akibatnya EVLR pertama di atas 64 MiB (misalnya waveform internal) ditolak.
+- Galat lain: koordinat tidak hingga, jumlah titik kurang dari header (berkas terpotong), dan berkas rusak lain. `las` dan `laz` bisa panic pada masukan rusak, jadi pembacaan dibungkus `catch_unwind` dan panic menjadi galat `Backend` (pesan panic tetap tercetak di stderr).
 
 ## Konvensi
 - **Waktu:** Adjusted Standard GPS Time, yaitu GPST detik dikurangi 1e9, disimpan sebagai `f64` di kolom GPS time; global encoding bit 0 = 1. `t = (gps_time.as_ns() - 1_000_000_000_000_000_000) as f64 / 1e9`; pengurangan dalam integer nanodetik, jadi `f64` menyimpan sekitar 0,1 µs pada nilai saat ini. Di luar jangkauan `i64` galat.
@@ -66,7 +98,7 @@ pub enum LasioError {
 `las::Writer::write_point` memasukkan satu titik per panggilan ke `laz::ParLasZipCompressor`, yang menumpuknya sampai satu chunk penuh (50000 titik) lalu memampatkannya di thread pemanggil. Jalur ini tidak memakai rayon sama sekali, sehingga keluaran tidak bisa bergantung pada jumlah thread. Rayon baru dipakai bila penulis `las` diberi blok titik besar lewat `write_points` (beberapa chunk dimampatkan paralel). Tes memeriksa kedua jalur: 1 thread lawan 4 thread memberi berkas identik. Bila lasio nanti memakai `write_points` untuk kecepatan, tes yang sama menjaga determinismenya.
 
 ## Non-goals
-- Membaca LAS untuk pemrosesan.
+- Membaca LAS untuk pemrosesan (`read_cloud` hanya untuk tampilan).
 - Format titik selain 6 dan 7.
 - Klasifikasi, extra bytes, NIR, waveform, COPC.
 - Memilih offset atau CRS (tugas pemanggil).

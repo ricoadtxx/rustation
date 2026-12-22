@@ -13,6 +13,9 @@ eframe = { version = "0.38.1", default-features = false, features = ["accesskit"
 yaml-rust2 = { workspace = true }
 # `read_gcp`: the GCP file is checked before a long run.
 rustation-geo = { path = "../geo" }
+bytemuck = { version = "1", features = ["derive"] }
+rustation-lasio = { path = "../lasio" }
+rustation-time = { path = "../time" }
 
 # wgpu backends differ per platform (ADR-005).
 [target.'cfg(windows)'.dependencies]
