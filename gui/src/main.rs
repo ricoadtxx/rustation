@@ -56,6 +56,13 @@ struct Fields {
     import: String,
 }
 
+/// What waits for the project to be saved.
+#[derive(Clone, Copy)]
+enum Leave {
+    Project,
+    App,
+}
+
 #[derive(Default)]
 struct App {
     settings: Settings,
@@ -68,6 +75,10 @@ struct App {
     /// The flight whose removal waits for a yes.
     confirm_remove: Option<usize>,
     confirm_close: bool,
+    /// Leaving was refused because the project could not be saved.
+    leaving: Option<Leave>,
+    /// The user chose to close without saving.
+    discarded: bool,
     closing: bool,
     /// What was last found on disk, and the look that is under way.
     files: Files,
@@ -124,13 +135,31 @@ impl App {
         ));
     }
 
-    /// Closes the project.
+    /// Closes the project; it stays open when it cannot be saved.
     fn go_home(&mut self, ctx: &egui::Context) {
         if self.project.is_none() {
             return;
         }
         self.commit_output();
-        self.save_project();
+        if self.save_project() {
+            self.close_project(ctx);
+        } else {
+            self.leaving = Some(Leave::Project);
+        }
+    }
+
+    /// Leaves although the project could not be saved.
+    fn discard(&mut self, ctx: &egui::Context, leave: Leave) {
+        match leave {
+            Leave::Project => self.close_project(ctx),
+            Leave::App => {
+                self.discarded = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    fn close_project(&mut self, ctx: &egui::Context) {
         self.forget();
         self.project = None;
         self.home_form = None;
@@ -145,11 +174,15 @@ impl App {
         }
     }
 
-    fn save_project(&mut self) {
+    /// `false`, with a notice, if there is a project and it could not be saved.
+    fn save_project(&mut self) -> bool {
+        self.leaving = None;
         if let Some(Err(e)) = self.project.as_ref().map(Project::save) {
             let detail = text::file_error(self.settings.lang, &e);
             self.notice = Some((Text::ProjectError, detail));
+            return false;
         }
+        true
     }
 
     /// Takes over the output folder field, if it holds a full path.
@@ -302,8 +335,6 @@ impl App {
         } else {
             self.notice = None;
             self.confirm_remove = None;
-            self.close_dialog();
-            self.return_focus = ctx.memory(|m| m.focused());
             self.batch = Some(batch);
         }
     }
@@ -312,7 +343,7 @@ impl App {
 impl eframe::App for App {
     // Closing with the cursor still in a field must not lose what was typed there.
     fn on_exit(&mut self) {
-        if self.project.is_some() {
+        if self.project.is_some() && !self.discarded {
             self.commit_output();
             self.save_project();
         }
@@ -367,7 +398,19 @@ impl eframe::App for App {
                 Arc::new(move || ctx.request_repaint()),
             ));
         }
-        if self.batch.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        if closing && self.batch.is_none() && self.project.is_some() && !self.discarded {
+            self.commit_output();
+            if !self.save_project() {
+                self.leaving = Some(Leave::App);
+                self.closing = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                ctx.request_repaint();
+            }
+        }
+        if self.batch.is_some() && closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -425,7 +468,7 @@ impl eframe::App for App {
         self.progress_card(&ctx);
         // Asked for after the screen is drawn, and a frame after the dialog, which still holds
         // the lower layers out of focus in the frame it closes.
-        if self.dialog.is_none() && self.batch.is_none() {
+        if self.dialog.is_none() && self.batch.is_none() && self.pending.is_none() {
             if let Some(id) = self.return_focus.take() {
                 self.give_focus = Some(id);
                 ctx.request_repaint();

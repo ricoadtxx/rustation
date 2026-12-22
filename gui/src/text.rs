@@ -81,6 +81,7 @@ texts! {
     ReadingProject => ("Membaca proyek...", "Reading the project..."),
     ProjectUnreadable => ("Proyek tidak bisa dibaca.", "The project cannot be read."),
     Close => ("Tutup", "Close"),
+    LeaveUnsaved => ("Tutup tanpa menyimpan", "Close without saving"),
     SettingsFor => ("Pengaturan untuk", "Settings for"),
     WholeProject => ("Seluruh proyek", "Whole project"),
     UsesProject => (

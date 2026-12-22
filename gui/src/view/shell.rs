@@ -50,7 +50,8 @@ impl App {
         let Some((title, detail)) = &self.notice else {
             return;
         };
-        let mut close = false;
+        let leave = self.leaving.filter(|_| *title == Text::ProjectError);
+        let (mut close, mut discard) = (false, false);
         style::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(title.get(lang)).strong().color(style::ERROR));
@@ -60,10 +61,19 @@ impl App {
                     .max_height(style::NOTICE_HEIGHT)
                     .show(ui, |ui| ui.label(detail));
             }
-            close = ui.button(Text::Dismiss.get(lang)).clicked();
+            ui.horizontal_wrapped(|ui| {
+                close = ui.button(Text::Dismiss.get(lang)).clicked();
+                discard = leave.is_some()
+                    && style::danger_button(ui, Text::LeaveUnsaved.get(lang)).clicked();
+            });
         });
-        if close {
+        if close || discard {
             self.notice = None;
+            self.leaving = None;
+        }
+        if discard && let Some(leave) = leave {
+            let ctx = ui.ctx().clone();
+            self.discard(&ctx, leave);
         }
     }
 

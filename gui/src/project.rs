@@ -143,6 +143,8 @@ pub struct Flight {
     pub calib: Option<Own>,
     /// The options the last finished result was made with.
     pub used: Values,
+    /// The output folder that holds that result, which the project's may no longer be.
+    pub made_in: Option<PathBuf>,
     /// Not saved: what [`check_flight`] found last.
     pub issues: Vec<Issue>,
 }
@@ -330,10 +332,15 @@ impl Project {
             };
             let (trajectory, calib) = (own("trajectory")?, own("calib")?);
             let used = values("used")?.unwrap_or_default();
+            let made_in = text(f, "made_in").map(PathBuf::from);
+            if made_in.as_ref().is_some_and(|d| !d.is_absolute()) {
+                return Err(bad("flights.made_in"));
+            }
             flights.push(Flight {
                 trajectory,
                 calib,
                 used,
+                made_in,
                 name,
                 state: if state == State::Running {
                     State::Interrupted
@@ -395,6 +402,9 @@ impl Project {
                 }
             }
             yaml::put(&mut h, "used", values_yaml(&f.used));
+            if let Some(dir) = &f.made_in {
+                yaml::put(&mut h, "made_in", path(dir));
+            }
             Yaml::Hash(h)
         });
         let mut h = Hash::new();
@@ -412,7 +422,8 @@ impl Project {
         let f = self.flights.get(i)?;
         let folder = f.report.iter().rev().find_map(|l| l.strip_prefix(OUTPUT))?;
         // the report comes from a file: only a plain folder name of the output folder
-        valid_name(folder).then(|| self.output.join(folder).join(format!("{}.laz", f.name)))
+        let output = f.made_in.as_ref().unwrap_or(&self.output);
+        valid_name(folder).then(|| output.join(folder).join(format!("{}.laz", f.name)))
     }
 
     /// The options that processing flight `i` would use now, canonical.
@@ -481,6 +492,7 @@ impl Project {
             trajectory: None,
             calib: None,
             used: Values::new(),
+            made_in: None,
             issues: check_flight(folder),
         });
         Ok(())
@@ -520,6 +532,7 @@ pub(crate) mod tests {
         assert_eq!(p.flights[1].name, "terbang satu é_2");
         p.flights[0].state = State::Done;
         p.flights[0].report = vec!["points_written: 10".into(), "crs: EPSG:1".into()];
+        p.flights[0].made_in = Some(root.join("hasil é"));
         p.flights[1].state = State::Failed;
         p.flights[1].error = vec![r#"error: C:\x\y "z": no"#.into(), "true".into(), "".into()];
         p.save().unwrap();

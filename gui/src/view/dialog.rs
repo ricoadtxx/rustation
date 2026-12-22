@@ -99,6 +99,8 @@ impl App {
             fresh: true,
         });
         self.return_focus = Some(from);
+        // a run must not start with a half-typed value
+        self.pending = None;
     }
 
     /// Also saves what a field with the cursor still in it holds.
@@ -210,6 +212,9 @@ impl App {
         if group.is_some() {
             choose_scope(ui, lang, &project.flights, scope);
         }
+        // egui keeps the undo history per id: it must not carry over to another set of values
+        let owner = scope.and_then(|i| project.flights.get(i));
+        let id = (project.dir.clone(), owner.map(|f| f.name.clone()));
         let mut save = false;
         let values = match (group, scope.and_then(|i| project.flights.get_mut(i))) {
             (Some(group), Some(flight)) => {
@@ -239,7 +244,7 @@ impl App {
         };
         if let Some(values) = values {
             let mut form = Form::new(lang, values, &self.files);
-            match page {
+            ui.push_id(id, |ui| match page {
                 Page::Payload => trajectory::payload(ui, &mut form),
                 Page::Base => {
                     if !form.relevant(Field::Lat) {
@@ -253,7 +258,7 @@ impl App {
                 Page::Camera => calibration::camera(ui, &mut form),
                 Page::Adjust => processing::adjustment(ui, &mut form),
                 Page::General => {}
-            }
+            });
             save |= form.save;
         } else {
             ui.label(Text::UsesProject.get(lang));

@@ -92,6 +92,11 @@ impl Viewer {
         self.error = None;
     }
 
+    /// The last load ended in an error.
+    pub fn failed(&self) -> bool {
+        self.error.is_some()
+    }
+
     fn poll(&mut self) {
         match self.load.as_ref().and_then(load::Load::poll) {
             None => return,
