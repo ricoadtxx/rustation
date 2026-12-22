@@ -5,15 +5,15 @@
 //! calibration values and file names are never printed.
 
 use std::io::{BufReader, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use rustation_geo::tolerance::{GCP_RADIUS_M, STRIP_CELL_M};
 use rustation_geo::wgs84::{Geodetic, ecef_to_geodetic};
 use rustation_geo::{
-    Adjustment, Body, GcpTally, Georeferencer, Ned, QUBE640_AXIS_MAP, Rot, Sample, StripTally,
-    SurveyLine, TieCollector, TiePoint, Trajectory, Utm, read_gcp, survey_lines,
-    trajectory_from_sbg,
+    Adjustment, Body, GcpResidual, GcpTally, Georeferencer, Ned, QUBE640_AXIS_MAP, Rot, Sample,
+    StripReport, StripTally, SurveyLine, TieCollector, TiePoint, Trajectory, Utm, read_gcp,
+    survey_lines, trajectory_from_sbg,
 };
 use rustation_ins::read_sbet;
 use rustation_lasio::{Options, Point, Writer};
@@ -21,8 +21,9 @@ use rustation_parse::calib::LidarCalibration;
 use rustation_parse::hesai::{DEFAULT_MIN_RANGE_M, HesaiReader};
 use rustation_time::{GpsTime, UtcDateTime};
 
-use crate::CliError;
-use crate::info::{fail, find_one, load_overrides, open, read_text, usage};
+use crate::info::{applied, fail, find_one, load_overrides, open, read_text, usage};
+use crate::report::write_report;
+use crate::{CliError, adjust_file};
 
 const NS_PER_S: f64 = 1e9;
 const NS_PER_DAY: i64 = 86_400_000_000_000;
@@ -48,6 +49,7 @@ struct Args<'a> {
     gcp: Option<&'a Path>,
     strips: bool,
     adjust: bool,
+    apply_adjust: Option<&'a Path>,
 }
 
 #[derive(Default)]
@@ -87,6 +89,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     let (mut flight, mut out, mut calib, mut overrides) = (None, None, None, None);
     let (mut zone, mut scan, mut from_s, mut to_s) = (None, None, None, None);
     let (mut trajectory, mut gcp, mut strips, mut adjust) = (None, None, false, false);
+    let mut apply = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if !a.starts_with('-') {
@@ -126,6 +129,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
             }
             "--trajectory" => trajectory.replace(Path::new(v)).is_some(),
             "--gcp" => gcp.replace(Path::new(v)).is_some(),
+            "--apply-adjust" => apply.replace(Path::new(v)).is_some(),
             "--from" => from_s.replace(parse_f64(v, a)?).is_some(),
             "--to" => to_s.replace(parse_f64(v, a)?).is_some(),
             _ => return Err(usage(format!("unknown option: {a}"))),
@@ -133,6 +137,9 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         if taken {
             return Err(dup());
         }
+    }
+    if adjust && apply.is_some() {
+        return Err(usage("--adjust and --apply-adjust cannot be combined"));
     }
     let flight = flight.ok_or_else(|| usage("process needs a flight folder"))?;
     let out = out.ok_or_else(|| usage("process needs -o <out.laz|out.las>"))?;
@@ -164,6 +171,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         gcp,
         strips: strips || adjust,
         adjust,
+        apply_adjust: apply,
     })
 }
 
@@ -189,6 +197,23 @@ fn creation_date(utc: &UtcDateTime) -> Result<(u16, u16), CliError> {
 pub fn run(args: &[String]) -> Result<(), CliError> {
     let a = parse_args(args)?;
     let start = Instant::now();
+    let trajectory = if a.trajectory.is_some() {
+        "sbet"
+    } else {
+        "sbg"
+    };
+    let calibration = if a.calib.is_some() { "user" } else { "flight" };
+    let overrides = applied(a.overrides.is_some());
+    // The corrections hold only on the inputs they were solved with.
+    let inputs = format!("{trajectory} {calibration} {overrides}");
+    // Saved corrections are read first: a bad file fails before the long work.
+    let saved = a
+        .apply_adjust
+        .map(|p| {
+            adjust_file::parse(&read_text(p, "adjust")?, &inputs)
+                .map_err(|e| fail(format!("adjust file: {e}")))
+        })
+        .transpose()?;
 
     let sbg = find_one(a.flight, "sbg", "flight folder")?
         .ok_or_else(|| fail("no *.sbg file in the flight folder"))?;
@@ -208,6 +233,14 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         None => sbg_traj,
     };
     let lines = survey_lines(&traj);
+    // Line ids belong to one trajectory; an id past its lines means the file is for another one.
+    if let Some(l) = saved.as_ref().and_then(|s| s.lines.last())
+        && usize::from(l.line) > lines.len()
+    {
+        return Err(fail(
+            "adjust file: more survey lines than this trajectory has",
+        ));
+    }
     let gcps = a
         .gcp
         .map(|p| read_gcp(&read_text(p, "gcp")?).map_err(|e| fail(e.to_string())))
@@ -270,15 +303,31 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         scan_pass(&scan, &g, None, &mut k)?;
         let ties = k.ties.take().ok_or_else(|| fail("no ties"))?;
         before = Some((k.strip.take(), k.gcp.take()));
-        adjustment = Some(ties.solve().map_err(|e| fail(e.to_string()))?);
+        let adj = ties.solve().map_err(|e| fail(e.to_string()))?;
+        // Written now: a failure in pass 2 must not lose the solution.
+        write_beside(a.out, "adjust.txt", &adjust_file::format(&adj, &inputs))?;
+        adjustment = Some(adj);
     }
-    let g = match &adjustment {
+    let g = match adjustment.as_ref().or(saved.as_ref()) {
         Some(adj) => g.with_boresight_delta(adj.delta_rad),
         None => g,
     };
+    // A report of an earlier run would describe the cloud that is about to be replaced.
+    match std::fs::remove_file(beside(a.out, "report.html")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(fail(format!("cannot replace the old report: {e}")));
+        }
+        _ => {}
+    }
     let mut sinks = new_sinks(true, false);
-    let n = scan_pass(&scan, &g, adjustment.as_ref(), &mut sinks)?;
-    let (tally, strip_tally) = (sinks.gcp.take(), sinks.strip.take());
+    let n = scan_pass(
+        &scan,
+        &g,
+        adjustment.as_ref().or(saved.as_ref()),
+        &mut sinks,
+    )?;
+    let gcp = sinks.gcp.take().map(GcpTally::finish);
+    let strip = sinks.strip.take().map(StripTally::finish);
     let written = sinks
         .writer
         .ok_or_else(|| fail("no return lies inside the trajectory and the time window"))?
@@ -288,13 +337,14 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         return Err(fail("point count differs from the writer's count"));
     }
 
+    let adjust = match (&adjustment, &saved) {
+        (Some(_), _) => "solved",
+        (None, Some(_)) => "applied",
+        _ => "none",
+    };
     let mut out = format!(
-        "trajectory: {}\nlines: {}\npackets: {}\npackets_bad_utc: {}\nreturns: {}\noutside_window: {}\nscan_angle_dropped: {}\noutside_trajectory: {}\npoints_written: {}\ncrs: EPSG:{}\nseconds: {:.1}\n",
-        if a.trajectory.is_some() {
-            "sbet"
-        } else {
-            "sbg"
-        },
+        "trajectory: {}\ncalibration: {calibration}\noverrides: {overrides}\nadjust: {adjust}\nlines: {}\npackets: {}\npackets_bad_utc: {}\nreturns: {}\noutside_window: {}\nscan_angle_dropped: {}\noutside_trajectory: {}\npoints_written: {}\ncrs: EPSG:{}\nseconds: {:.1}\n",
+        trajectory,
         lines.len(),
         n.packets,
         n.packets_bad_utc,
@@ -315,25 +365,44 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
             adj.robust_sigma_m,
             adj.gcp_used
         ));
-        write_adjust_file(a.out, adj)?;
     }
-    if let Some((strip, gcp)) = before {
-        if let Some(t) = strip {
-            out.push_str(&strip_summary(t, "strip_before"));
+    let mut report = Ok(());
+    if let Some((strip_before, gcp_before)) = before {
+        let strip_before = strip_before.map(StripTally::finish);
+        let gcp_before = gcp_before.map(GcpTally::finish);
+        if let Some(r) = &strip_before {
+            out.push_str(&strip_summary(r, "strip_before"));
         }
-        if let Some((_, Some(rmse))) = gcp.map(gcp_summary) {
+        if let Some((_, _, rmse)) = gcp_before.as_deref().and_then(gcp_stats) {
             out.push_str(&format!("gcp_before_rmse_dz_m: {rmse:.3}\n"));
         }
+        if let (Some(adj), Some(b), Some(after)) = (&adjustment, &strip_before, &strip) {
+            let run = [
+                ("trajectory", trajectory),
+                ("calibration", calibration),
+                ("overrides", overrides),
+            ];
+            let html = write_report(
+                &run,
+                b,
+                after,
+                gcp_before.as_deref().zip(gcp.as_deref()),
+                adj,
+            );
+            report = write_beside(a.out, "report.html", &html);
+        }
     }
-    if let Some(t) = tally {
-        out.push_str(&gcp_summary(t).0);
+    if let Some(r) = &gcp {
+        out.push_str(&gcp_summary(r));
     }
-    if let Some(t) = strip_tally {
-        out.push_str(&strip_summary(t, "strip"));
+    if let Some(r) = &strip {
+        out.push_str(&strip_summary(r, "strip"));
     }
     std::io::stdout()
         .write_all(out.as_bytes())
-        .map_err(|e| fail(format!("cannot write output: {e}")))
+        .map_err(|e| fail(format!("cannot write output: {e}")))?;
+    // Last: the cloud and the summary are complete even when the report cannot be written.
+    report
 }
 
 /// Fixed inputs of one pass over the `.hesai` file.
@@ -478,25 +547,15 @@ fn scan_pass(
     Ok(n)
 }
 
-/// `<out_stem>_adjust.txt` next to the output: calibration values, written to disk only, never printed.
-fn write_adjust_file(out: &Path, adj: &Adjustment) -> Result<(), CliError> {
+/// `<out_stem>_<suffix>` next to the output.
+fn beside(out: &Path, suffix: &str) -> PathBuf {
     let stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
-    let path = out.with_file_name(format!("{stem}_adjust.txt"));
-    let mut t = String::from(
-        "# RUSTATION strip adjustment. Contains calibration values: do not share.\n# boresight correction in degrees (roll pitch yaw, body frame); per line a (m, offset) and b (m, drift over the line).\n",
-    );
-    let [r, p, y] = adj.delta_rad.map(f64::to_degrees);
-    t.push_str(&format!(
-        "delta_deg {r:.6} {p:.6} {y:.6}\noffset_m {:.4}\n",
-        adj.offset_m
-    ));
-    for l in &adj.lines {
-        t.push_str(&format!(
-            "line {} a_m {:.4} b_m {:.4}\n",
-            l.line, l.a_m, l.b_m
-        ));
-    }
-    std::fs::write(&path, t).map_err(|e| fail(format!("cannot write the adjustment file: {e}")))
+    out.with_file_name(format!("{stem}_{suffix}"))
+}
+
+fn write_beside(out: &Path, suffix: &str, text: &str) -> Result<(), CliError> {
+    std::fs::write(beside(out, suffix), text)
+        .map_err(|e| fail(format!("cannot write {suffix}: {e}")))
 }
 
 /// Trajectory from an SBET file. SBET time is seconds of week: the week is the one that puts the
@@ -547,42 +606,45 @@ fn line_id_at(lines: &[SurveyLine], t: GpsTime) -> u16 {
     }
 }
 
+/// (GCPs used, mean dz, RMSE) over the GCPs that have a median; `None` with none.
+pub(crate) fn gcp_stats(res: &[GcpResidual]) -> Option<(usize, f64, f64)> {
+    let medians: Vec<f64> = res.iter().filter_map(|r| r.dz_median_m).collect();
+    if medians.is_empty() {
+        return None;
+    }
+    let n = medians.len() as f64;
+    let mean = medians.iter().sum::<f64>() / n;
+    let rmse = (medians.iter().map(|d| d * d).sum::<f64>() / n).sqrt();
+    Some((medians.len(), mean, rmse))
+}
+
 /// Residual lines of the GCP check: counts and dz only, never coordinates.
-fn gcp_summary(t: GcpTally) -> (String, Option<f64>) {
+fn gcp_summary(res: &[GcpResidual]) -> String {
     let mut s = String::new();
-    let mut medians = Vec::new();
-    for r in t.finish() {
+    for r in res {
         let k = r.index + 1;
         match r.dz_median_m {
-            Some(d) => {
-                s.push_str(&format!("gcp {k}: points {} dz_m {d:.3}\n", r.points));
-                medians.push(d);
-            }
+            Some(d) => s.push_str(&format!("gcp {k}: points {} dz_m {d:.3}\n", r.points)),
             None => s.push_str(&format!("gcp {k}: points {} dz_m none\n", r.points)),
         }
-        for (line, points, d) in r.per_line {
+        for &(line, points, d) in &r.per_line {
             s.push_str(&format!(
                 "gcp {k} line {line}: points {points} dz_m {d:.3}\n"
             ));
         }
     }
-    s.push_str(&format!("gcp_used: {}\n", medians.len()));
-    let mut rmse = None;
-    if !medians.is_empty() {
-        let n = medians.len() as f64;
-        let mean = medians.iter().sum::<f64>() / n;
-        let r = (medians.iter().map(|d| d * d).sum::<f64>() / n).sqrt();
+    let stats = gcp_stats(res);
+    s.push_str(&format!("gcp_used: {}\n", stats.map_or(0, |x| x.0)));
+    if let Some((_, mean, rmse)) = stats {
         s.push_str(&format!(
-            "gcp_mean_dz_m: {mean:.3}\ngcp_rmse_dz_m: {r:.3}\n"
+            "gcp_mean_dz_m: {mean:.3}\ngcp_rmse_dz_m: {rmse:.3}\n"
         ));
-        rmse = Some(r);
     }
-    (s, rmse)
+    s
 }
 
 /// Strip-to-strip dz lines: counts and dz statistics only, never coordinates.
-fn strip_summary(t: StripTally, prefix: &str) -> String {
-    let r = t.finish();
+fn strip_summary(r: &StripReport, prefix: &str) -> String {
     let mut s = format!("{prefix}_pairs: {}\n", r.pairs);
     for (k, v) in [
         ("mean_abs", r.mean_abs_m),
@@ -593,7 +655,7 @@ fn strip_summary(t: StripTally, prefix: &str) -> String {
             s.push_str(&format!("{prefix}_{k}_dz_m: {v:.3}\n"));
         }
     }
-    for (line, pairs, rmse) in r.per_line {
+    for &(line, pairs, rmse) in &r.per_line {
         s.push_str(&format!(
             "{prefix} line {line}: pairs {pairs} rmse_m {rmse:.3}\n"
         ));

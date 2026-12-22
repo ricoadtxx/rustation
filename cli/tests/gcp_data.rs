@@ -1,7 +1,7 @@
 //! GCP check of the full chain on sample1 with our SBET trajectory, over the whole flight. Needs
 //! `RUSTATION_DATA` (skip, or failure with `RUSTATION_REQUIRE_DATA=1`) and RTKLIB. Only residual
 //! lines (counts, dz) are printed; GCP coordinates and file names never are.
-//! Ignored by default (about 50 min in release: SBET plus a two-pass `process --adjust`). Run with
+//! Ignored by default (about 45 min in release: SBET, a two-pass `process --adjust`, one `--apply-adjust` pass). Run with
 //! `cargo test -p rustation-cli --release --test gcp_data -- --ignored`.
 //! Thresholds (5c, with `--adjust`): the adjusted GCP and strip RMSE are at most `VENDOR_FACTOR`
 //! times the vendor's final RMSE (MANIFEST), and the strip RMSE falls. Before 5c, 2026-12-22:
@@ -64,7 +64,14 @@ fn vendor_final_rmse(marker: &str) -> f64 {
         .expect("number")
 }
 
-fn run_process(flight: &Path, calib: &Path, out: &Path, gcp: &Path, sbet: &Path) -> String {
+fn run_process(
+    flight: &Path,
+    calib: &Path,
+    out: &Path,
+    gcp: &Path,
+    sbet: &Path,
+    mode: &[&str],
+) -> String {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustation"));
     cmd.arg("process")
         .arg(flight)
@@ -77,7 +84,7 @@ fn run_process(flight: &Path, calib: &Path, out: &Path, gcp: &Path, sbet: &Path)
         .arg("--trajectory")
         .arg(sbet)
         .arg("--strips")
-        .arg("--adjust");
+        .args(mode);
     let t = std::time::Instant::now();
     let res = cmd.output().expect("run rustation");
     let secs = t.elapsed().as_secs_f64();
@@ -95,7 +102,7 @@ fn run_process(flight: &Path, calib: &Path, out: &Path, gcp: &Path, sbet: &Path)
 }
 
 #[test]
-#[ignore = "about 30 min; run with --ignored"]
+#[ignore = "about 45 min; run with --ignored"]
 fn sample1_gcp_residuals() {
     let Some(sbg) = data_file("sample1/YS-20261126-084418.sbg") else {
         println!("skip sample1: data not available");
@@ -136,7 +143,34 @@ fn sample1_gcp_residuals() {
     let res = cmd.output().expect("run rustation");
     assert!(res.status.success(), "sbet exited with {:?}", res.status);
 
-    let so = run_process(flight, calib, &tmp.join("a.laz"), &gcp, &sbet);
+    let so = run_process(
+        flight,
+        calib,
+        &tmp.join("a.laz"),
+        &gcp,
+        &sbet,
+        &["--adjust"],
+    );
+    let report = fs::read_to_string(tmp.join("a_report.html")).expect("report");
+    assert!(report.contains("RMSE"));
+    // Leak guard: no correction names in the report.
+    assert!(!report.contains("delta") && !report.contains("a_m"));
+    let saved = tmp.join("a_adjust.txt");
+    let applied = run_process(
+        flight,
+        calib,
+        &tmp.join("b.laz"),
+        &gcp,
+        &sbet,
+        &["--apply-adjust", saved.to_str().expect("utf-8 path")],
+    );
+    for key in ["strip_rmse_dz_m", "gcp_rmse_dz_m"] {
+        let (x, y) = (value(&so, key), value(&applied, key));
+        assert!(
+            (x - y).abs() <= 0.002,
+            "{key}: adjust {x:.3} vs applied {y:.3}"
+        );
+    }
     assert!(value(&so, "gcp_used") >= 1.0);
     let (rmse, vendor) = (
         value(&so, "gcp_rmse_dz_m"),
