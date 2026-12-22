@@ -188,6 +188,21 @@ fn is_unfinished(name: &str) -> bool {
         .is_some_and(|p| p.eq_ignore_ascii_case(UNFINISHED))
 }
 
+/// Name and number of flights of the project in `dir`, for its card. It reads only the project
+/// file, not the flight folders.
+pub fn summary(dir: &Path) -> Result<(String, usize), FileError> {
+    let file = dir.join(FILE_NAME);
+    let h = yaml::read(&file)?;
+    let bad = |what: &str| yaml::fail(&file, Reason::BadKey(what.to_owned()));
+    let name = yaml::get(&h, "name")
+        .and_then(Yaml::as_str)
+        .ok_or_else(|| bad("name"))?;
+    let flights = yaml::get(&h, "flights")
+        .and_then(Yaml::as_vec)
+        .ok_or_else(|| bad("flights"))?;
+    Ok((name.to_owned(), flights.len()))
+}
+
 /// Folders of runs that never finished, or could not be renamed, in the output folder. They are
 /// shown to the user, never removed.
 pub fn leftovers(output: &Path) -> Vec<String> {
@@ -389,6 +404,15 @@ impl Project {
         yaml::put(&mut h, "options", values_yaml(&self.options));
         yaml::put(&mut h, "flights", Yaml::Array(flights.collect()));
         h
+    }
+
+    /// The `.laz` of the last finished result of flight `i`. Never one in an unfinished folder;
+    /// whether it is still there is for the reader to find out.
+    pub fn result_file(&self, i: usize) -> Option<PathBuf> {
+        let f = self.flights.get(i)?;
+        let folder = f.report.iter().rev().find_map(|l| l.strip_prefix(OUTPUT))?;
+        // the report comes from a file: only a plain folder name of the output folder
+        valid_name(folder).then(|| self.output.join(folder).join(format!("{}.laz", f.name)))
     }
 
     /// The options that processing flight `i` would use now, canonical.

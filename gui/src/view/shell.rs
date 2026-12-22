@@ -1,0 +1,143 @@
+//! What surrounds every screen: the icon rail, notices and the progress card.
+
+use crate::App;
+use crate::view::dialog::Kind;
+use eframe::egui::{self, RichText};
+use rustation_gui::style::{self, Icon};
+use rustation_gui::text::{self, Text};
+
+impl App {
+    pub(crate) fn rail(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.lang;
+        let ctx = ui.ctx().clone();
+        let open = self.project.is_some();
+        let dialog = self.dialog.as_ref().map(|d| d.kind);
+        ui.spacing_mut().item_spacing.y = style::RAIL_GAP;
+        let button = |ui: &mut egui::Ui, enabled, icon, name: Text, active| {
+            ui.add_enabled_ui(enabled, |ui| {
+                style::rail_button(ui, icon, name.get(lang), active)
+            })
+            .inner
+        };
+        if button(ui, true, Icon::Home, Text::Home, !open).clicked() {
+            self.go_home(&ctx);
+        }
+        if button(ui, open, Icon::Import, Text::Import, false).clicked() {
+            self.focus_import = true;
+        }
+        for (icon, name, kind) in [
+            (Icon::Trajectory, Text::Trajectory, Kind::Trajectory),
+            (Icon::Strips, Text::Strips, Kind::Strips),
+        ] {
+            let response = button(ui, open, icon, name, dialog == Some(kind));
+            if response.clicked() {
+                self.open_dialog(kind, response.id);
+            }
+        }
+        button(ui, false, Icon::Palette, Text::Colour, false);
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            let active = dialog == Some(Kind::Settings);
+            let response = button(ui, true, Icon::Gear, Text::Settings, active);
+            if response.clicked() {
+                self.open_dialog(Kind::Settings, response.id);
+            }
+        });
+    }
+
+    /// The notice, if there is one: title in words, details, close button.
+    pub(crate) fn notice(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.lang;
+        let Some((title, detail)) = &self.notice else {
+            return;
+        };
+        let mut close = false;
+        style::card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(title.get(lang)).strong().color(style::ERROR));
+            if !detail.is_empty() {
+                egui::ScrollArea::vertical()
+                    .id_salt("notice")
+                    .max_height(style::NOTICE_HEIGHT)
+                    .show(ui, |ui| ui.label(detail));
+            }
+            close = ui.button(Text::Dismiss.get(lang)).clicked();
+        });
+        if close {
+            self.notice = None;
+        }
+    }
+
+    pub(crate) fn progress_card(&mut self, ctx: &egui::Context) {
+        let lang = self.settings.lang;
+        if self.batch.is_none() {
+            return;
+        }
+        let margin = style::PROGRESS_CARD_MARGIN;
+        let room = ctx.content_rect().width() - 2.0 * style::DIALOG_GAP;
+        let width = style::PROGRESS_CARD_WIDTH.min(room) - margin.sum().x;
+        egui::Modal::new(egui::Id::unique("progress"))
+            .backdrop_color(style::BACKDROP)
+            .frame(style::dialog_frame(style::RADIUS_PROGRESS_CARD, margin))
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing.y = style::PROGRESS_CARD_GAP;
+                self.notice(ui);
+                let Some(batch) = &mut self.batch else {
+                    return;
+                };
+                // The card takes the focus, so the keyboard starts on the safe choice.
+                let take_focus = |ui: &egui::Ui, r: &egui::Response| {
+                    if ui.memory(|m| m.focused().is_none()) {
+                        r.request_focus();
+                    }
+                };
+                if self.confirm_close {
+                    ui.label(Text::ConfirmClose.get(lang));
+                    ui.horizontal(|ui| {
+                        let keep = ui.button(Text::KeepRunning.get(lang));
+                        take_focus(ui, &keep);
+                        if keep.clicked() {
+                            self.confirm_close = false;
+                        }
+                        if style::danger_button(ui, Text::StopAndClose.get(lang)).clicked() {
+                            self.confirm_close = false;
+                            self.closing = true;
+                            batch.cancel();
+                            ctx.request_repaint();
+                        }
+                    });
+                    return;
+                }
+                ui.label(RichText::new(Text::Processing.get(lang)).size(style::FONT_DIALOG));
+                let (i, n) = batch.position();
+                ui.label(text::flight_of(lang, i, n));
+                if let (Some(k), Some(p)) = (batch.flight(), &self.project) {
+                    ui.strong(&p.flights[k].name);
+                }
+                match batch.step() {
+                    (1, 2) => ui.label(Text::StepTrajectory.get(lang)),
+                    _ => ui.label(Text::StepCloud.get(lang)),
+                };
+                ui.add(
+                    match batch.progress() {
+                        Some(p) => egui::ProgressBar::new(p / 100.0).show_percentage(),
+                        None => egui::ProgressBar::new(0.0)
+                            .animate(true)
+                            .text(Text::Working.get(lang)),
+                    }
+                    .fill(style::ACCENT),
+                );
+                ui.label(text::elapsed(lang, batch.elapsed().as_secs()));
+                if batch.cancelling() {
+                    ui.label(Text::Cancelling.get(lang));
+                } else {
+                    let cancel = ui.button(Text::Cancel.get(lang));
+                    take_focus(ui, &cancel);
+                    if cancel.clicked() {
+                        batch.cancel();
+                        ctx.request_repaint();
+                    }
+                }
+            });
+    }
+}

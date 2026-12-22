@@ -74,7 +74,27 @@ texts! {
     Open => ("Buka", "Open"),
     Recent => ("Proyek terakhir", "Recent projects"),
     NoRecent => ("Belum ada proyek.", "No projects yet."),
-    CloseProject => ("Tutup proyek", "Close project"),
+    Home => ("Beranda", "Home"),
+    Colour => ("Pewarnaan (menyusul)", "Colouring (comes later)"),
+    SearchProjects => ("Cari proyek", "Search projects"),
+    NoMatch => ("Tidak ada proyek yang cocok.", "No project matches."),
+    ReadingProject => ("Membaca proyek...", "Reading the project..."),
+    ProjectUnreadable => ("Proyek tidak bisa dibaca.", "The project cannot be read."),
+    Close => ("Tutup", "Close"),
+    SettingsFor => ("Pengaturan untuk", "Settings for"),
+    WholeProject => ("Seluruh proyek", "Whole project"),
+    UsesProject => (
+        "Penerbangan ini memakai pengaturan proyek.",
+        "This flight uses the project's settings."
+    ),
+    NoteBaseOff => (
+        "Base station hanya dipakai untuk trajektori sendiri (halaman Sumber trajektori).",
+        "The base station is only used for an own trajectory (Trajectory source page)."
+    ),
+    ResultGone => (
+        "Folder atau berkas hasil tidak ada lagi: sudah dipindah, diganti nama, atau dihapus.",
+        "The result folder or file is gone: it was moved, renamed or deleted."
+    ),
     OutputFolder => ("Folder keluaran (jalur lengkap)", "Output folder (full path)"),
     Import => ("Tambah penerbangan", "Add flights"),
     FlightFolders => (
@@ -119,7 +139,7 @@ texts! {
     Failure => ("Pemrosesan gagal. Rincian:", "Processing failed. Details:"),
     Trajectory => ("Trajektori", "Trajectory"),
     Calibration => ("Kalibrasi", "Calibration"),
-    Options => ("Strip adjustment, GCP, dan sudut pindai", "Strip adjustment, GCP, and scan angle"),
+    Strips => ("Strip adjustment", "Strip adjustment"),
     PagePayload => ("Sumber trajektori", "Trajectory source"),
     PageBase => ("Base station", "Base station"),
     PageSummary => ("Ringkasan", "Summary"),
@@ -176,8 +196,8 @@ texts! {
     OverrideFile => ("Berkas penimpaan YAML", "Override YAML file"),
     OverrideTyped => ("Ketik nilai (halaman LiDAR dan Kamera)", "Typed values (LiDAR and Camera pages)"),
     NoteTypedOff => (
-        "Untuk mengisi nilai di sini, pilih \"Ketik nilai\" di halaman Umum.",
-        "To type values here, choose \"Typed values\" on the General page."
+        "Untuk mengisi nilai di sini, pilih \"Ketik nilai\" di halaman Kalibrasi.",
+        "To type values here, choose \"Typed values\" on the Calibration page."
     ),
     NoteLidar => (
         "Boresight adalah sudut pemasangan sensor; lever arm adalah jarak sensor dari acuan IMU. Nilai LiDAR yang diketik berlaku sebagai satu pemasangan untuk semua beam. Isi keenam angka atau kosongkan semua.",
@@ -229,11 +249,30 @@ texts! {
     PointTwoPx => ("2 px", "2 px"),
     PointOnePx => ("1 px", "1 px"),
     PointsShown => ("Titik tampil / total", "Points shown / total"),
-    ViewerEmpty => ("Belum ada point cloud.", "No point cloud yet."),
+    ViewerEmpty => (
+        "Pilih penerbangan yang sudah selesai untuk melihat point cloud.",
+        "Select a finished flight to see its point cloud."
+    ),
     ViewerNoPoints => ("Berkas tidak berisi titik.", "The file has no points."),
     ViewerLoading => ("Memuat point cloud", "Loading point cloud"),
     ViewerError => ("Point cloud tidak bisa dibuka", "Cannot open the point cloud"),
     ViewerStopped => ("Pemuatan berhenti tak terduga.", "Loading stopped unexpectedly."),
+}
+
+pub fn flight_count(lang: Lang, n: usize) -> String {
+    let en = if n == 1 { "flight" } else { "flights" };
+    format!("{n} {}", lang.pick("penerbangan", en))
+}
+
+pub fn open_named(lang: Lang, name: &str) -> String {
+    format!("{}: {name}", lang.pick("Buka", "Open"))
+}
+
+pub fn remove_recent(lang: Lang, name: &str) -> String {
+    format!(
+        "{}: {name}",
+        lang.pick("Hapus dari daftar", "Remove from list")
+    )
 }
 
 pub fn flight_of(lang: Lang, i: usize, n: usize) -> String {
@@ -592,6 +631,9 @@ mod tests {
                 result_kept(lang, "p"),
                 not_deleted(lang, "p"),
                 earlier_result(lang, "p"),
+                flight_count(lang, 1),
+                open_named(lang, "p"),
+                remove_recent(lang, "p"),
                 problem(lang, Problem::AllSix),
                 problem(lang, Problem::Gcp(GcpError::BadColumns { line: 2 })),
                 problem(lang, Problem::Range(0.0, 1.0)),
