@@ -2834,6 +2834,7 @@ dependencies = [
  "rustation-parse",
  "rustation-testdata",
  "rustation-time",
+ "tiff",
  "zune-core",
  "zune-jpeg",
 ]
@@ -2842,6 +2843,7 @@ dependencies = [
 name = "rustation-cli"
 version = "0.1.0-dev"
 dependencies = [
+ "rustation-camera",
  "rustation-geo",
  "rustation-gnss",
  "rustation-ins",
@@ -2849,6 +2851,7 @@ dependencies = [
  "rustation-parse",
  "rustation-testdata",
  "rustation-time",
+ "tiff",
 ]
 
 [[package]]

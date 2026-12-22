@@ -20,5 +20,6 @@ Daftar ADR Tahap 0 (ROADMAP.md):
 | [ADR-011](ADR-011-crs.md) | CRS keluaran | UTM WGS84 zona otomatis, TM Krüger orde 6 sendiri, tinggi ellipsoid | diterima |
 | [ADR-013](ADR-013-bahasa-ui.md) | Bahasa UI dan mekanisme teks | Indonesia + Inggris, dipilih di pengaturan; enum + `match`, tanpa dependensi | diterima |
 | [ADR-012](ADR-012-jpeg.md) | Dekoder JPEG foto udara | `zune-jpeg` 0.5 | diterima |
+| [ADR-014](ADR-014-tiff.md) | Pembaca TIFF untuk ortomosaik GeoTIFF | `tiff` 0.11 | diterima |
 
 Dependensi baru juga butuh ADR singkat: lisensi, ukuran, aktivitas proyek, alternatif (AGENTS.md §5).
