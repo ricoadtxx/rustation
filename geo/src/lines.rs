@@ -4,7 +4,9 @@
 use rustation_time::GpsTime;
 
 use crate::frame::{Ecef, Ned, Rot, Vec3};
-use crate::tolerance::{LINE_HEADING_RAD, LINE_MIN_DURATION_S, LINE_MIN_SPEED_MPS, MAX_GAP_NS};
+use crate::tolerance::{
+    LINE_HEADING_RAD, LINE_MIN_DURATION_S, LINE_MIN_SPEED_MPS, LINE_PARALLEL_RAD, MAX_GAP_NS,
+};
 use crate::trajectory::Trajectory;
 use crate::wgs84::ecef_to_geodetic;
 
@@ -70,25 +72,67 @@ struct Segment {
     sum: (f64, f64),
 }
 
-/// Survey lines of a trajectory, in time order, single pass.
+/// Survey lines of a trajectory, in time order: the straight segments (see `segments`) parallel to the
+/// flight's main axis within `LINE_PARALLEL_RAD`. The main axis is the segment heading whose
+/// parallel segments (out-and-back counts as parallel) hold the most flight time, ties to the
+/// earliest; transit and cross legs off that axis are dropped. A mode, not a mean: a flight with two
+/// blocks at right angles would average to a meaningless axis.
+///
+/// shortcut: one axis per flight, so lines of a second block at another angle are dropped; upgrade
+/// to per-block axes when such flights must be adjusted as a whole.
+pub fn survey_lines(traj: &Trajectory) -> Vec<SurveyLine> {
+    let segs = segments(traj);
+    let dur = |l: &SurveyLine| l.t1.as_ns() - l.t0.as_ns();
+    let support = |axis: f64| -> i64 {
+        segs.iter()
+            .filter(|(_, h)| parallel(*h, axis))
+            .map(|(l, _)| dur(l))
+            .sum()
+    };
+    let mut best: Option<(f64, i64)> = None;
+    for &(_, h) in &segs {
+        let s = support(h);
+        if best.is_none_or(|(_, b)| s > b) {
+            best = Some((h, s));
+        }
+    }
+    let Some((axis, _)) = best else {
+        return Vec::new();
+    };
+    segs.into_iter()
+        .filter(|(_, h)| parallel(*h, axis))
+        .map(|(l, _)| l)
+        .collect()
+}
+
+/// Whether two headings (radians) lie on the same axis within `LINE_PARALLEL_RAD`, either direction.
+fn parallel(a: f64, b: f64) -> bool {
+    let d = 2.0 * (a - b);
+    // axial difference in [0, pi/2]
+    d.sin().atan2(d.cos()).abs() / 2.0 <= LINE_PARALLEL_RAD
+}
+
+/// Straight segments of a trajectory with their mean heading (radians from north to east), in time
+/// order, single pass.
 ///
 /// A line starts at a sample with horizontal speed >= `LINE_MIN_SPEED_MPS` and ends when the speed
 /// drops below it, the heading differs from the line's mean heading by more than `LINE_HEADING_RAD`,
 /// or the trajectory has a gap longer than `MAX_GAP_NS`. After a heading break the next line starts at
 /// that same sample. Segments shorter than `LINE_MIN_DURATION_S` are dropped. Heading is measured
 /// from north towards east.
-pub fn survey_lines(traj: &Trajectory) -> Vec<SurveyLine> {
+fn segments(traj: &Trajectory) -> Vec<(SurveyLine, f64)> {
     let s = traj.samples();
     let mut lines = Vec::new();
     let mut seg: Option<Segment> = None;
-    let close = |seg: &mut Option<Segment>, lines: &mut Vec<SurveyLine>| {
+    let close = |seg: &mut Option<Segment>, lines: &mut Vec<(SurveyLine, f64)>| {
         if let Some(g) = seg.take()
             && (g.t_last.as_ns() - g.t0.as_ns()) as f64 / NS_PER_S >= LINE_MIN_DURATION_S
         {
-            lines.push(SurveyLine {
+            let line = SurveyLine {
                 t0: g.t0,
                 t1: g.t_last,
-            });
+            };
+            lines.push((line, g.sum.1.atan2(g.sum.0)));
         }
     };
     for (i, v) in velocities(traj).into_iter().enumerate() {
@@ -223,12 +267,12 @@ mod tests {
     #[test]
     fn heading_step_splits_or_ends_the_line() {
         // 15 degree step: both parts long enough, two lines; the second starts at the break
-        let lines = survey_lines(&traj(&[(40.0, 0.0, 5.0), (40.0, 15.0, 5.0)]));
-        assert_eq!(lines.len(), 2);
-        assert!(lines[1].t0 > lines[0].t1);
-        // remainder of 15 s is dropped: one line
+        let segs = segments(&traj(&[(40.0, 0.0, 5.0), (40.0, 15.0, 5.0)]));
+        assert_eq!(segs.len(), 2);
+        assert!(segs[1].0.t0 > segs[0].0.t1);
+        // remainder of 15 s is dropped: one segment
         assert_eq!(
-            survey_lines(&traj(&[(40.0, 0.0, 5.0), (15.0, 15.0, 5.0)])).len(),
+            segments(&traj(&[(40.0, 0.0, 5.0), (15.0, 15.0, 5.0)])).len(),
             1
         );
         // heading across north (358 -> 2 degrees) is a 4 degree change, not 356
@@ -236,6 +280,34 @@ mod tests {
             survey_lines(&traj(&[(40.0, 358.0, 5.0), (40.0, 2.0, 5.0)])).len(),
             1
         );
+    }
+
+    #[test]
+    fn legs_off_the_main_axis_are_dropped() {
+        // three out-and-back survey legs (N/S), a cross leg (E) and a transit 8 degrees off the axis
+        let lines = survey_lines(&traj(&[
+            (60.0, 0.0, 5.0),
+            (40.0, 90.0, 5.0),
+            (60.0, 180.0, 5.0),
+            (40.0, 188.0, 0.0),
+            (30.0, 188.0, 5.0),
+            (30.0, 0.0, 0.0),
+            (60.0, 0.0, 5.0),
+        ]));
+        assert_eq!(lines.len(), 3);
+        // a second block at right angles with less flight time does not move the axis
+        let lines = survey_lines(&traj(&[
+            (60.0, 0.0, 5.0),
+            (60.0, 180.0, 5.0),
+            (60.0, 0.0, 5.0),
+            (50.0, 90.0, 5.0),
+            (50.0, 270.0, 5.0),
+        ]));
+        assert_eq!(lines.len(), 3);
+        // the transit leg (heading 188, 8 degrees off) is a segment but not a survey line
+        let segs = segments(&traj(&[(60.0, 0.0, 5.0), (30.0, 188.0, 5.0)]));
+        assert_eq!(segs.len(), 2);
+        assert!((segs[1].1.to_degrees().rem_euclid(360.0) - 188.0).abs() < 1.0);
     }
 
     #[test]
