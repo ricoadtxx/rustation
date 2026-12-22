@@ -19,3 +19,17 @@ Per jalur (SBET): dz −0,15 sampai −0,44 m. Sebaran antar-GCP kecil (std seki
 
 ## Tes
 `cli/tests/gcp_data.rs` (diabaikan secara bawaan, sekitar 30 menit): `cargo test -p rustation-cli --release --test gcp_data -- --ignored`. Ambang: RMSE ≤ 1,5 × RMSE awal vendor dari MANIFEST.
+
+## Selisih antar-strip sebelum koreksi (langkah 5b)
+
+`process --strips`, sample1 dengan SBET kita, hanya return tunggal, sel 1 m, sel sah bila titik ≥ 5 dan std z ≤ 0,10 m (konstanta `geo::tolerance::STRIP_*`, asumsi). dz = selisih tinggi rata-rata dua jalur di sel yang sama.
+
+| | pasangan sel | mean abs dz (m) | std abs dz (m) | RMSE (m) |
+|---|---|---|---|---|
+| Kita (19 jalur) | 518 401 | 0,052 | 0,133 | 0,142 |
+| Vendor awal (14 strip, metode Robust) | — | 0,073 | 0,059 | 0,094 |
+
+- Mean kita lebih kecil daripada vendor, tetapi RMSE lebih besar karena ekor berat (std > mean). Metode vendor tidak sama (sel, pembobotan robust), jadi perbandingan ini kasar.
+- RMSE per jalur 0,086–0,269 m. Terburuk: jalur 2–4 (sedikit pasangan, kemungkinan jalur belok atau transit yang tidak dihitung vendor) dan 11–14 (0,20–0,23 m, kemungkinan pola sistematis yang menjadi sasaran boresight di 5c).
+- Memori puncak `process` dengan `--strips` sekitar 1,27 GB (sampel tiap 20 s).
+- Tes belum memasang ambang untuk angka sebelum koreksi; ambang dipasang pada hasil sesudah koreksi di 5c.

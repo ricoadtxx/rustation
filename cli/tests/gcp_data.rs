@@ -42,15 +42,15 @@ fn value(stdout: &str, key: &str) -> f64 {
         .unwrap_or_else(|| panic!("summary lacks {key}"))
 }
 
-/// Vendor initial GCP RMSE from the MANIFEST line "... RMSE a → b" (decimal comma): the value after
-/// the first "RMSE ".
-fn vendor_initial_rmse() -> f64 {
+/// Vendor initial RMSE from the MANIFEST line containing `marker`, "... RMSE a → b" (decimal comma):
+/// the value after the first "RMSE ".
+fn vendor_initial_rmse(marker: &str) -> f64 {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/MANIFEST.md");
     let text = fs::read_to_string(path).expect("read data/MANIFEST.md");
     let line = text
         .lines()
-        .find(|l| l.contains("Misadjustment GCP global"))
-        .expect("MANIFEST GCP line");
+        .find(|l| l.contains(marker))
+        .expect("MANIFEST line");
     let rest = line.split("RMSE ").nth(1).expect("RMSE value");
     rest.split_whitespace()
         .next()
@@ -71,17 +71,19 @@ fn run_process(flight: &Path, calib: &Path, out: &Path, gcp: &Path, sbet: &Path)
         .arg("--gcp")
         .arg(gcp)
         .arg("--trajectory")
-        .arg(sbet);
+        .arg(sbet)
+        .arg("--strips");
     let t = std::time::Instant::now();
     let res = cmd.output().expect("run rustation");
     let secs = t.elapsed().as_secs_f64();
     assert!(res.status.success(), "process exited with {:?}", res.status);
     let so = String::from_utf8(res.stdout).expect("utf-8 output");
     println!("process: wall_s={secs:.1}");
-    for l in so
-        .lines()
-        .filter(|l| l.starts_with("gcp") || l.starts_with("lines:") || l.starts_with("trajectory:"))
-    {
+    for l in so.lines().filter(|l| {
+        ["gcp", "lines:", "trajectory:", "strip"]
+            .iter()
+            .any(|p| l.starts_with(p))
+    }) {
         println!("{l}");
     }
     so
@@ -131,11 +133,22 @@ fn sample1_gcp_residuals() {
 
     let so = run_process(flight, calib, &tmp.join("a.laz"), &gcp, &sbet);
     assert!(value(&so, "gcp_used") >= 1.0);
-    let (rmse, vendor) = (value(&so, "gcp_rmse_dz_m"), vendor_initial_rmse());
+    let (rmse, vendor) = (
+        value(&so, "gcp_rmse_dz_m"),
+        vendor_initial_rmse("Misadjustment GCP global"),
+    );
     println!("vendor initial GCP RMSE (MANIFEST): {vendor:.3}");
     assert!(
         rmse <= VENDOR_FACTOR * vendor,
         "GCP RMSE {rmse:.3} above {VENDOR_FACTOR} x vendor {vendor:.3}"
     );
+    let (strip, vendor) = (
+        value(&so, "strip_rmse_dz_m"),
+        vendor_initial_rmse("Misadjustment antar-strip global"),
+    );
+    println!("vendor initial strip RMSE (MANIFEST): {vendor:.3}");
+    // Before adjustment this is a baseline only (2026-12-22: 0.142 m); the threshold is set on the
+    // adjusted result in step 5c.
+    assert!(strip.is_finite() && value(&so, "strip_pairs") >= 1.0);
     let _ = fs::remove_dir_all(&tmp);
 }
