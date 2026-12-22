@@ -96,9 +96,18 @@ pub fn survey_lines(traj: &Trajectory) -> Vec<SurveyLine> {
             best = Some((h, s));
         }
     }
-    let Some((axis, _)) = best else {
+    let Some((mode, _)) = best else {
         return Vec::new();
     };
+    // refine: duration-weighted axial mean of the mode's parallel segments, so an edge segment of the
+    // cluster does not shift the window
+    let (mut sx, mut sy) = (0.0, 0.0);
+    for (l, h) in segs.iter().filter(|(_, h)| parallel(*h, mode)) {
+        let w = dur(l) as f64;
+        sx += w * (2.0 * h).cos();
+        sy += w * (2.0 * h).sin();
+    }
+    let axis = sy.atan2(sx) / 2.0;
     segs.into_iter()
         .filter(|(_, h)| parallel(*h, axis))
         .map(|(l, _)| l)
@@ -308,6 +317,17 @@ mod tests {
         let segs = segments(&traj(&[(60.0, 0.0, 5.0), (30.0, 188.0, 5.0)]));
         assert_eq!(segs.len(), 2);
         assert!((segs[1].1.to_degrees().rem_euclid(360.0) - 188.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn parallel_is_axial_across_the_wrap() {
+        let d = |x: f64| x.to_radians();
+        assert!(parallel(d(358.0), d(2.0)));
+        assert!(parallel(d(358.0), d(182.0)));
+        assert!(parallel(0.0, std::f64::consts::PI));
+        assert!(!parallel(0.0, d(6.0)));
+        assert!(!parallel(0.0, std::f64::consts::FRAC_PI_2));
+        assert!(survey_lines(&traj(&[(60.0, 0.0, 0.0)])).is_empty());
     }
 
     #[test]
