@@ -124,8 +124,8 @@ fn r_ne(r_e: &Vector3<f64>) -> Matrix3<f64> {
 fn sigma(p: &M15, s: &NavSample) -> Sigma {
     let r = r_ne(&s.r_e);
     let [roll, pitch, _] = rpy(&(r.transpose() * s.c_eb));
-    let (sr, cr, tp) = (roll.sin(), roll.cos(), pitch.tan());
     let cp = pitch.cos().max(GIMBAL_COS_MIN);
+    let (sr, cr, tp) = (roll.sin(), roll.cos(), pitch.sin() / cp);
     let t = Matrix3::new(1.0, sr * tp, cr * tp, 0.0, cr, -sr, 0.0, sr / cp, cr / cp);
     let mut m = SMatrix::<f64, 9, 15>::zeros();
     m.fixed_view_mut::<3, 3>(0, IR).copy_from(&r.transpose());
@@ -217,6 +217,7 @@ pub fn smooth(fw: &Forward) -> Result<Smoothed, InsError> {
             t: r.t,
             s: *s,
             p: *p,
+            // at the forward post-update nominal: the smoothed one differs by s, a second-order effect
             sigma: sigma(p, &correct(&r.prior, &r.dx)),
         })
         .collect();
@@ -229,11 +230,18 @@ pub fn smooth(fw: &Forward) -> Result<Smoothed, InsError> {
     let mut nav = Vec::with_capacity(fw.nav.len());
     for x in &fw.nav {
         let c = match u.partition_point(|r| r.t <= x.t).checked_sub(1) {
+            // shortcut: samples before the first record share its correction (p0 is not smoothed
+            // back), at most one node interval of drift; add a start record if that shows in 4d
             None => s.first().zip(u.first()).map(|(s0, r0)| s0 + r0.dx),
             Some(k) => match (end(k), s.get(k), u.get(k), u.get(k + 1)) {
                 (Some(e), Some(sk), Some(r0), Some(r1)) => {
-                    let w =
-                        (x.t.as_ns() - r0.t.as_ns()) as f64 / (r1.t.as_ns() - r0.t.as_ns()) as f64;
+                    // two records at the same time (duplicated epoch): take the earlier correction
+                    let span = r1.t.as_ns() - r0.t.as_ns();
+                    let w = if span > 0 {
+                        (x.t.as_ns() - r0.t.as_ns()) as f64 / span as f64
+                    } else {
+                        0.0
+                    };
                     Some(sk * (1.0 - w) + e * w)
                 }
                 _ => None,
