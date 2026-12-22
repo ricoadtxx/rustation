@@ -11,7 +11,7 @@ Daftar ADR Tahap 0 (ROADMAP.md):
 | [ADR-002](ADR-002-rtklib.md) | Integrasi RTKLIB | RTKLIB-EX 2.5.1, proses eksternal | diterima; `convbin` dan `rnx2rtkp` terverifikasi |
 | [ADR-003](ADR-003-las-laz.md) | Library LAS/LAZ | `las` + `laz-parallel` | diterima |
 | [ADR-004](ADR-004-numerik-ins.md) | Aljabar linear dan desain filter INS | `nalgebra`; desain filter ditunda ke v0.1 langkah 4 | A diterima, B ditunda |
-| [ADR-005](ADR-005-gui.md) | Framework GUI | egui/eframe, syarat spike penampil | diterima bersyarat |
+| [ADR-005](ADR-005-gui.md) | Framework GUI | egui/eframe; pipeline sebagai proses anak | diterima; spike lulus di mesin dev |
 | [ADR-006](ADR-006-validasi.md) | Validasi terhadap CloudStation dan GCP | crate `validate`, metrik tetap, ambang dari baseline | diterima |
 | [ADR-007](ADR-007-lisensi.md) | Lisensi | GPL-3.0 | diterima |
 | [ADR-008](ADR-008-distribusi.md) | Distribusi Windows | zip + `.sha256` lewat `dist`, tanpa tanda tangan | diterima |

@@ -78,6 +78,12 @@ Keputusan pemilik untuk 2.1: waktu GPS = Adjusted Standard GPS Time, skala koord
 | 5d | Laporan dan proses ulang otomatis saat koreksi berubah | belum |
 ### Langkah 6: Pewarnaan
 ### Langkah 7: Aplikasi desktop dan paket Windows
-- Spike `spike/gui-pointcloud` sebelum GUI dikerjakan (syarat ADR-005). ADR bahasa UI dan mekanisme teks pesan dibuat sebelum string UI pertama.
 
-Langkah 5–7 dipecah menjadi tugas sesi saat langkah 4 selesai.
+| Sub-langkah | Isi | Status |
+|---|---|---|
+| 7.0 | Spike penampil (ADR-005) dan ADR bahasa UI (ADR-013) | selesai 2026-12-22 ([spike-gui.md](../research/spike-gui.md)) |
+| 7a | Kerangka aplikasi: pengaturan, dua bahasa, beranda proyek, impor banyak penerbangan yang bisa dilanjutkan, proses anak dengan overlay progres dan pembatalan | belum |
+| 7b | Wizard trajektori (koordinat base, cek tanda lintang/bujur, datum tinggi), pengaturan kalibrasi, GCP, dan strip adjustment | belum |
+| 7c | Timeline per jalur dan penampil 3D dengan mode warna | belum |
+| 7d | Dialog sumber warna (foto atau ortomosaik), setelah 6b dan 6c | belum |
+| 7e | Paket Windows lewat `dist` (ADR-008), panduan pengguna; tag rilis oleh pemilik | belum |
