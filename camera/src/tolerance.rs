@@ -8,3 +8,8 @@ pub const PIXEL: f64 = 1e-6;
 pub const ROTATION: f64 = 1e-12;
 /// Numeric frame examples, metres (tests).
 pub const EXAMPLE_M: f64 = 1e-6;
+/// Margins of the photo search bound: discretisation of the pixel bound, camera height over the
+/// point, and tilt (the down axis turns by distance / Earth radius over the flight). Larger values only cost time.
+pub const BOUND_MARGIN_PX: f64 = 8.0;
+pub const BOUND_MARGIN_ALT_M: f64 = 2.0;
+pub const BOUND_MARGIN_RAD: f64 = 0.01;

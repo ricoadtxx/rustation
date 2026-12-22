@@ -2842,6 +2842,7 @@ dependencies = [
 name = "rustation-cli"
 version = "0.1.0-dev"
 dependencies = [
+ "rustation-camera",
  "rustation-geo",
  "rustation-gnss",
  "rustation-ins",
