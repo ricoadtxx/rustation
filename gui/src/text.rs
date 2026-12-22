@@ -414,6 +414,11 @@ texts! {
         "Hasil terakhir penerbangan ini memuat koreksi strip adjustment.",
         "The last result of this flight was made with a strip correction."
     ),
+    UseAdjust => ("Pakai strip adjustment", "Use strip adjustment"),
+    RunSwitchesOn => (
+        "Menyalakan strip adjustment dan memproses penerbangan ini.",
+        "Switches strip adjustment on and processes this flight."
+    ),
     RemoveCorrection => ("Hapus koreksi", "Remove correction"),
     UseGcp => ("Pakai GCP (opsional)", "Use GCPs (optional)"),
     ReadingGcp => ("Membaca berkas GCP...", "Reading the GCP file..."),
@@ -646,6 +651,10 @@ pub fn blocked(lang: Lang, why: crate::edits::Blocked) -> &'static str {
         crate::edits::Blocked::NoTrack => lang.pick(
             "trajektori tidak bisa dimuat, sehingga suntingan jalur tidak bisa dipakai. Muat ulang trajektori (klik penerbangannya) atau hapus suntingan jalurnya.",
             "the trajectory cannot be loaded, so the line edits cannot be used. Reload the trajectory (click the flight) or remove its line edits.",
+        ),
+        crate::edits::Blocked::OneLine => lang.pick(
+            "strip adjustment butuh paling sedikit 2 jalur tercentang",
+            "strip adjustment needs at least 2 checked lines",
         ),
         crate::edits::Blocked::NoLine => lang.pick(
             "tidak ada jalur yang dicentang",

@@ -5,6 +5,7 @@ pub mod calib_view;
 pub mod edits;
 pub mod flights;
 pub mod job;
+pub mod open;
 pub mod options;
 pub mod probe;
 pub mod project;

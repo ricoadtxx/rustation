@@ -242,6 +242,11 @@ impl App {
             return;
         };
         values.insert(field, picked);
+        if field == Field::Gcp
+            && let Some(dialog) = &mut self.dialog
+        {
+            dialog.strips.gcp_picked();
+        }
         self.stale = true;
         self.save_project();
     }

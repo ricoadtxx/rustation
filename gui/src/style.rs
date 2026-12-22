@@ -109,6 +109,8 @@ pub const RESULT_SIZE: Vec2 = vec2(820.0, 720.0);
 /// Room for the buttons and the line that says why "Run" is off.
 pub const STRIP_FOOTER_HEIGHT: f32 = 72.0;
 pub const KPI_WIDTH: f32 = 200.0;
+/// Least width of a column of line checkboxes in the strip dialog.
+pub const LINE_COLUMN: f32 = 120.0;
 pub const STATUS_MARGIN: Margin = Margin::symmetric(8, 2);
 pub const TURN: Color32 = rgb(0xd5, 0xda, 0xe3);
 pub const TRANSIT: Color32 = rgb(0x7c, 0x85, 0x99);

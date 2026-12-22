@@ -7,6 +7,7 @@ use crate::view::pick::{Pick, path_field};
 use eframe::egui::{self, Color32, RichText, Role, WidgetInfo};
 use rustation_geo::SegmentKind;
 use rustation_gui::edits;
+use rustation_gui::open;
 use rustation_gui::options::{self, Field, Problem, get};
 use rustation_gui::strip_report::{self, Change, Verdict};
 use rustation_gui::style;
@@ -22,13 +23,57 @@ pub struct State {
     gcp_on: bool,
     /// The file of an unticked box, to give back.
     kept: String,
-    /// The points of the named file, read on a thread.
-    count: Option<(String, Count)>,
+    /// "Use strip adjustment" as shown; taken from the options when the dialog opens.
+    adjust: Option<bool>,
+    gcp: Count,
 }
 
-enum Count {
-    Reading(Receiver<Result<usize, Problem>>),
-    Done(Result<usize, Problem>),
+/// The points of the GCP file, read on a thread: when the dialog opens, the box is ticked, a
+/// file is picked or the field is left, and not while a name is being typed.
+#[derive(Default)]
+struct Count {
+    /// The file was read since the last of those.
+    read: bool,
+    reading: Option<Receiver<Result<usize, Problem>>>,
+    last: Option<Result<usize, Problem>>,
+}
+
+impl Count {
+    /// The name changes: what was read belongs to another one.
+    fn typing(&mut self) {
+        *self = Self {
+            read: true,
+            ..Default::default()
+        };
+    }
+
+    fn reread(&mut self) {
+        self.read = false;
+    }
+
+    /// Starts a read that is due and takes one that is done; `wake` runs when it ends.
+    fn poll(&mut self, path: &str, wake: impl FnOnce() + Send + 'static) {
+        if !self.read {
+            self.read = true;
+            let (send, receive) = channel();
+            let file = PathBuf::from(path);
+            std::thread::spawn(move || {
+                let _ = send.send(options::gcp_count(&file));
+                wake();
+            });
+            self.reading = Some(receive);
+        }
+        if let Some(done) = self.reading.as_ref().and_then(|r| r.try_recv().ok()) {
+            (self.reading, self.last) = (None, Some(done));
+        }
+    }
+}
+
+impl State {
+    /// A GCP file was picked: read it, also when it is the one already named.
+    pub fn gcp_picked(&mut self) {
+        self.gcp.reread();
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -111,7 +156,8 @@ impl App {
                             action = Some(Action::Save);
                         }
                         ui.add_enabled_ui(blocked.is_none(), |ui| {
-                            if style::primary_button(ui, Text::Run.get(lang)).clicked() {
+                            let run = style::primary_button(ui, Text::Run.get(lang));
+                            if run.on_hover_text(Text::RunSwitchesOn.get(lang)).clicked() {
                                 action = Some(Action::Run);
                             }
                         });
@@ -123,7 +169,7 @@ impl App {
         {
             action = Some(Action::Close);
         }
-        let flight = dialog.flight;
+        let (flight, shown) = (dialog.flight, dialog.strips.adjust);
         self.dialog = Some(dialog);
         let Some(action) = action else {
             return;
@@ -133,8 +179,10 @@ impl App {
         match (action, flight, report) {
             (Action::Close, ..) => self.close_dialog(),
             (Action::Save | Action::Run, ..) => {
-                if let Some(project) = &mut self.project {
-                    project.options.insert(Field::Adjust, "yes".into());
+                // nothing is shown without a flight: the choice stays as it is
+                let on = (action == Action::Run).then_some(true).or(shown);
+                if let (Some(project), Some(on)) = (&mut self.project, on) {
+                    options::set_adjust(&mut project.options, on);
                 }
                 self.close_dialog();
                 if action == Action::Run {
@@ -143,7 +191,14 @@ impl App {
                 }
             }
             (Action::Open, _, Some(report)) => {
-                if let Err(e) = open_default(&report) {
+                // the program wants the system's separators, and says nothing of a lost file
+                let report: PathBuf = report.components().collect();
+                let opened = if report.is_file() {
+                    open::path(&report)
+                } else {
+                    Err(std::io::ErrorKind::NotFound.into())
+                };
+                if let Err(e) = opened {
                     self.notice = Some((Text::ReportError, format!("{}: {e}", report.display())));
                 }
             }
@@ -161,41 +216,35 @@ impl App {
     fn strip_body(&mut self, ui: &mut egui::Ui, dialog: &mut Dialog) -> Option<Text> {
         let lang = self.settings.lang;
         let i = dialog.flight;
-        let flight = self
-            .project
-            .as_ref()
-            .zip(i)
-            .and_then(|(p, i)| p.flights.get(i));
+        let flight = self.project.as_ref().zip(i).and_then(|(p, i)| {
+            let solved = p.has_strip_result(i);
+            Some((p.flights.get(i)?, solved))
+        });
         ui.label(RichText::new(Text::Strips.get(lang)).size(style::FONT_DIALOG));
-        let Some((name, folder, solved)) = flight.map(|f| {
-            let solved = strip_report::has_result(&f.report);
-            (f.name.clone(), f.folder.clone(), solved)
-        }) else {
+        let Some((name, folder, solved)) =
+            flight.map(|(f, solved)| (f.name.clone(), f.folder.clone(), solved))
+        else {
             ui.label(Text::NoFlights.get(lang));
             return Some(Text::NoFlights);
         };
         ui.strong(name);
         ui.small(Text::StripForProject.get(lang));
 
-        let chosen = self
-            .project
-            .as_ref()
-            .is_some_and(|p| get(&p.options, Field::Adjust) == "yes");
-        if chosen || solved {
+        let project = self.project.as_ref();
+        let stored = project.is_some_and(|p| get(&p.options, Field::Adjust) == "yes");
+        let on = dialog.strips.adjust.get_or_insert(stored);
+        ui.checkbox(on, Text::UseAdjust.get(lang));
+        if *on || solved {
             card(ui, |ui| {
-                if chosen {
+                if *on {
                     ui.label(Text::CorrectionChosen.get(lang));
                 }
                 if solved {
                     ui.label(Text::CorrectionSaved.get(lang));
                 }
                 let button = egui::Button::new(Text::RemoveCorrection.get(lang));
-                if ui.add_enabled(chosen, button).clicked()
-                    && let Some(project) = &mut self.project
-                {
-                    project.options.remove(&Field::Adjust);
-                    self.stale = true;
-                    self.save_project();
+                if ui.add_enabled(*on, button).clicked() {
+                    *on = false;
                 }
             });
         }
@@ -269,20 +318,28 @@ impl App {
                 }
                 ui.label(text::lines_selected(lang, count, lines.len()));
             });
-            for &(k, s) in &lines {
-                let mut on = !s.skip;
-                let name = text::track_name(s.kind, s.number);
-                let duration = text::duration_s(track::seconds(s.t0, s.t1));
-                let label = format!("{name}   {duration}");
-                let response = ui.checkbox(&mut on, label);
-                let enabled = ui.is_enabled();
-                let accessible = text::process_line(lang, &name);
-                response
-                    .widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &accessible));
-                if response.changed() {
-                    changes.push((k, !on));
+            // filled column by column, which is also the order of Tab
+            let fits = (ui.available_width() / style::LINE_COLUMN) as usize;
+            let columns = fits.clamp(1, 4);
+            let rows = lines.len().div_ceil(columns).max(1);
+            ui.columns(columns, |cells| {
+                for (cell, chunk) in cells.iter_mut().zip(lines.chunks(rows)) {
+                    for &(k, s) in chunk {
+                        let mut on = !s.skip;
+                        let name = text::track_name(s.kind, s.number);
+                        let duration = text::duration_s(track::seconds(s.t0, s.t1));
+                        let response = cell.checkbox(&mut on, format!("{name}  {duration}"));
+                        let enabled = cell.is_enabled();
+                        let accessible = text::process_line(lang, &name);
+                        response.widget_info(|| {
+                            WidgetInfo::selected(Role::CheckBox, enabled, on, &accessible)
+                        });
+                        if response.changed() {
+                            changes.push((k, !on));
+                        }
+                    }
                 }
-            }
+            });
             ui.small(Text::StripSharedLines.get(lang));
         });
         if let Some(track) = track
@@ -311,6 +368,7 @@ impl App {
             if ui.checkbox(&mut on, Text::UseGcp.get(lang)).changed() {
                 if on {
                     path = std::mem::take(&mut state.kept);
+                    state.gcp.reread();
                 } else {
                     state.kept = std::mem::take(&mut path);
                 }
@@ -321,7 +379,11 @@ impl App {
                 let label = text::field_label(lang, Field::Gcp);
                 let (response, browse) = path_field(ui, lang, label, &mut path);
                 save |= response.lost_focus();
+                if response.lost_focus() {
+                    state.gcp.reread();
+                }
                 if response.changed() {
+                    state.gcp.typing();
                     project.options.insert(Field::Gcp, path.clone());
                 }
                 if browse {
@@ -342,33 +404,20 @@ impl App {
             if path.is_empty() {
                 return;
             }
-            if state.count.as_ref().is_none_or(|c| c.0 != path) {
-                let (send, receive) = channel();
-                let (file, ctx) = (path.clone(), ui.ctx().clone());
-                std::thread::spawn(move || {
-                    let _ = send.send(options::gcp_count(Path::new(&file)));
-                    ctx.request_repaint();
-                });
-                state.count = Some((path.clone(), Count::Reading(receive)));
-            }
-            let Some((_, count)) = &mut state.count else {
-                return;
-            };
-            if let Count::Reading(receive) = count
-                && let Ok(done) = receive.try_recv()
-            {
-                *count = Count::Done(done);
-            }
-            match count {
-                Count::Reading(_) => {
+            let ctx = ui.ctx().clone();
+            state.gcp.poll(&path, move || ctx.request_repaint());
+            match state.gcp.last {
+                None if state.gcp.reading.is_some() => {
                     ui.label(Text::ReadingGcp.get(lang));
                 }
-                Count::Done(Ok(n)) => {
+                // still being typed
+                None => {}
+                Some(Ok(n)) => {
                     ready = true;
-                    ui.label(text::gcp_points(lang, *n));
+                    ui.label(text::gcp_points(lang, n));
                 }
-                Count::Done(Err(problem)) => {
-                    let why = text::field_problem(lang, Field::Gcp, *problem);
+                Some(Err(problem)) => {
+                    let why = text::field_problem(lang, Field::Gcp, problem);
                     ui.label(RichText::new(why).color(style::ERROR));
                 }
             }
@@ -473,23 +522,33 @@ fn tile(ui: &mut egui::Ui, lang: Lang, title: Text, change: Change) {
     });
 }
 
-/// Opens a file or folder with the program the system has for it.
-pub(crate) fn open_default(path: &Path) -> std::io::Result<()> {
-    let program = if cfg!(windows) {
-        // shortcut: explorer reads a comma as a separator; ShellExecute if such a path turns up
-        "explorer"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    // explorer only takes the system's separators
-    let path: PathBuf = path.components().collect();
-    if !path.exists() {
-        return Err(std::io::ErrorKind::NotFound.into());
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(count: &mut Count, path: &str) -> Option<Result<usize, Problem>> {
+        count.poll(path, || {});
+        while count.reading.is_some() {
+            std::thread::yield_now();
+            count.poll(path, || {});
+        }
+        count.last
     }
-    std::process::Command::new(program)
-        .arg(path)
-        .spawn()
-        .map(drop)
+
+    #[test]
+    fn the_gcp_file_is_read_on_events_only() {
+        let file = std::env::temp_dir().join(format!("rustation-gcp-{}", std::process::id()));
+        std::fs::write(&file, "ID X Y Z\nA 1 2 3\n").unwrap();
+        let path = file.to_str().unwrap();
+        let mut count = Count::default();
+        assert_eq!(read(&mut count, path), Some(Ok(1)));
+        std::fs::write(&file, "ID X Y Z\nA 1 2 3\nB 1 2 3\n").unwrap();
+        // no event: not read again
+        assert_eq!(read(&mut count, path), Some(Ok(1)));
+        count.reread();
+        assert_eq!(read(&mut count, path), Some(Ok(2)));
+        count.typing();
+        assert_eq!(read(&mut count, path), None);
+        std::fs::remove_file(file).unwrap();
+    }
 }

@@ -2,6 +2,7 @@
 
 use crate::edits::{self, Edit};
 use crate::options::{self, Field, Group, Values};
+use crate::strip_report;
 use crate::yaml::{self, FileError, Reason};
 use std::path::{Path, PathBuf};
 use yaml_rust2::Yaml;
@@ -545,6 +546,13 @@ impl Project {
         valid_name(folder).then(|| output.join(folder).join(format!("{}.laz", f.name)))
     }
 
+    /// Whether flight `i` has a published result made with a solved strip adjustment; a failed
+    /// run can leave such a report without one.
+    pub fn has_strip_result(&self, i: usize) -> bool {
+        let report = self.flights.get(i).map(|f| f.report.as_slice());
+        report.is_some_and(strip_report::has_result) && self.result_file(i).is_some()
+    }
+
     /// The options that processing flight `i` would use now, canonical.
     pub fn effective(&self, i: usize) -> Values {
         let Some(f) = self.flights.get(i) else {
@@ -703,6 +711,10 @@ pub(crate) mod tests {
         p.flights[0].used_lines = Some(vec!["1.000000001 2.000000000".into()]);
         p.save().unwrap();
         assert_eq!(Project::open(&dir).unwrap(), p);
+        p.flights[0].report = vec!["adjust: solved".into()];
+        assert!(!p.has_strip_result(0));
+        p.flights[0].report.push("output: f".into());
+        assert!(p.has_strip_result(0));
         assert!(Project::create(&dir, "again").is_err());
         std::fs::remove_dir_all(root).unwrap();
     }

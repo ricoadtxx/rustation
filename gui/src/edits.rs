@@ -244,11 +244,17 @@ pub enum Blocked {
     NoTrack,
     /// No survey line is left checked.
     NoLine,
+    /// Strip adjustment compares lines and only one is checked.
+    OneLine,
 }
 
 /// The `--lines` rows of a run; `None` lets the pipeline detect the lines. `track` has `edits`
 /// applied.
-pub fn run_lines(track: Option<&Track>, edits: &[Edit]) -> Result<Option<Vec<String>>, Blocked> {
+pub fn run_lines(
+    track: Option<&Track>,
+    edits: &[Edit],
+    adjust: bool,
+) -> Result<Option<Vec<String>>, Blocked> {
     let Some(track) = track else {
         return if edits.is_empty() {
             Ok(None)
@@ -262,6 +268,9 @@ pub fn run_lines(track: Option<&Track>, edits: &[Edit]) -> Result<Option<Vec<Str
     let rows = lines_rows(track);
     if rows.is_empty() {
         return Err(Blocked::NoLine);
+    }
+    if adjust && rows.len() < 2 {
+        return Err(Blocked::OneLine);
     }
     Ok(Some(rows))
 }
@@ -609,27 +618,36 @@ mod tests {
             panic!("three lines");
         };
         let mut edits = Vec::new();
-        assert_eq!(run_lines(None, &edits), Ok(None));
+        assert_eq!(run_lines(None, &edits, false), Ok(None));
         assert!(!stale(&t, None));
         set_skip(&mut edits, &t, a, true);
-        assert_eq!(run_lines(None, &edits), Err(Blocked::NoTrack));
+        assert_eq!(run_lines(None, &edits, false), Err(Blocked::NoTrack));
         let shown = apply(&t, &edits);
         assert_eq!(
-            run_lines(Some(&shown), &edits),
+            run_lines(Some(&shown), &edits, false),
             Ok(Some(lines_rows(&shown)))
         );
         assert!(stale(&shown, None));
         assert!(!stale(&shown, Some(&lines_rows(&shown))));
         assert!(stale(&shown, Some(&lines_rows(&t))));
+        // two lines are left: enough for an adjustment, one is not
+        assert!(run_lines(Some(&shown), &edits, true).is_ok());
+        let [_, b, _] = lines(&t)[..] else {
+            panic!("three lines");
+        };
+        set_skip(&mut edits, &t, b, true);
+        let one = apply(&t, &edits);
+        assert_eq!(run_lines(Some(&one), &edits, true), Err(Blocked::OneLine));
+        assert!(run_lines(Some(&one), &edits, false).is_ok());
         for i in lines(&t) {
             set_skip(&mut edits, &t, i, true);
         }
         let shown = apply(&t, &edits);
-        assert_eq!(run_lines(Some(&shown), &edits), Err(Blocked::NoLine));
+        assert_eq!(run_lines(Some(&shown), &edits, false), Err(Blocked::NoLine));
         // a flight without any line of its own is left to the pipeline
         let none = Track::from_trajectory(&flight(&[(5.0, 0.0, 0.0)])).unwrap();
         assert!(none.auto.iter().all(|s| s.kind != Survey));
-        assert_eq!(run_lines(Some(&none), &[]), Ok(None));
+        assert_eq!(run_lines(Some(&none), &[], true), Ok(None));
     }
 
     #[test]

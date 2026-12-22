@@ -563,6 +563,15 @@ pub fn sbet_args(v: &Values) -> Option<Vec<OsString>> {
     Some(args)
 }
 
+/// Stores whether the strip adjustment is used.
+pub fn set_adjust(v: &mut Values, on: bool) {
+    if on {
+        v.insert(Field::Adjust, "yes".into());
+    } else {
+        v.remove(&Field::Adjust);
+    }
+}
+
 /// Arguments of `rustation process` after the flight and `-o`, without the trajectory and the
 /// typed override file (the job owns those paths).
 pub fn process_args(v: &Values) -> Vec<OsString> {
@@ -599,6 +608,15 @@ mod tests {
 
     fn values(list: &[(Field, &str)]) -> Values {
         list.iter().map(|&(f, s)| (f, s.to_owned())).collect()
+    }
+
+    #[test]
+    fn the_adjustment_choice_is_stored_both_ways() {
+        let mut v = values(&[(Gcp, "g")]);
+        set_adjust(&mut v, true);
+        assert_eq!(get(&v, Adjust), "yes");
+        set_adjust(&mut v, false);
+        assert_eq!(v, values(&[(Gcp, "g")]));
     }
 
     #[test]

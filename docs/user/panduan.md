@@ -127,9 +127,9 @@ Pilih penerbangan, lalu buka **Strip adjustment**.
 
 - **Jalur**: kotak centang yang sama dengan di pohon penerbangan, jadi jalur yang tidak dicentang juga tidak masuk point cloud. Perlu paling sedikit 2 jalur.
 - **Pakai GCP** (opsional): pilih berkasnya; jumlah titik yang terbaca ditampilkan. Baris pertama berkas harus persis `ID X Y Z`.
-- **Jalankan** menyimpan pilihan dan langsung memproses penerbangan itu. **Simpan** hanya menyimpan. Adjustment menyamakan tinggi antar jalur yang bertumpang dan mengoreksi boresight sensor, sehingga waktu proses sekitar dua kali lipat. Hanya efek tinggi yang dimodelkan.
+- **Pakai strip adjustment** (paling atas) menyalakan atau mematikannya. **Jalankan** selalu menyalakannya, menyimpan, dan langsung memproses penerbangan itu. **Simpan** hanya menyimpan yang tampil. Adjustment menyamakan tinggi antar jalur yang bertumpang dan mengoreksi boresight sensor, sehingga waktu proses sekitar dua kali lipat. Hanya efek tinggi yang dimodelkan.
 - **Batas sudut pindai** (di dialog yang sama): hanya titik sampai sudut ini yang ditulis. Kosongkan untuk semua.
-- Strip adjustment, GCP, dan batas sudut pindai berlaku untuk seluruh proyek. **Hapus koreksi** mematikan adjustment; tidak ada berkas yang dihapus.
+- Strip adjustment, GCP, dan batas sudut pindai berlaku untuk seluruh proyek. **Hapus koreksi** menghilangkan centang adjustment (tekan **Simpan** untuk menyimpannya); tidak ada berkas yang dihapus.
 - Tanpa strip adjustment, GCP hanya memeriksa point cloud. Dengan adjustment, GCP juga menggeser tingginya, sehingga RMSE GCP **bukan** uji akurasi yang independen. Sisihkan beberapa titik cek di luar berkas dan periksa sendiri di perangkat lunak GIS atau CAD.
 
 Setelah selesai, tombol **Hasil strip adjustment: <nama>** muncul di bawah penerbangan. Dialognya menampilkan angka sebelum dan sesudah, tabel per jalur, dan tombol untuk membuka atau menyimpan laporan HTML (bisa dicetak ke PDF).

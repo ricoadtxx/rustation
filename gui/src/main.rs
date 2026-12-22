@@ -346,8 +346,24 @@ impl App {
             return;
         };
         let wanted = again.map_or_else(|| Batch::waiting(project), |i| vec![i]);
+        // the chosen lines of each flight go with its run; a flight they stop is left out
+        let mut blocked = Vec::new();
+        let mut reasons = Vec::new();
+        for &i in &wanted {
+            let adjust = options::get(&project.effective(i), Field::Adjust) == "yes";
+            let flight = &mut project.flights[i];
+            let epsg = flight.epsg();
+            let track = self.tracks.edited(&flight.folder, &flight.edits, epsg);
+            match edits::run_lines(track.as_deref(), &flight.edits, adjust) {
+                Ok(rows) => flight.lines = rows,
+                Err(why) => {
+                    blocked.push(i);
+                    reasons.push(format!("{}: {}", flight.name, text::blocked(lang, why)));
+                }
+            }
+        }
         let mut incomplete = Vec::new();
-        for i in wanted {
+        for i in wanted.into_iter().filter(|i| !blocked.contains(i)) {
             let values = project.effective(i);
             let flight = &project.flights[i];
             let Some(files) = probe::flight_problems(&values, &flight.folder, &self.files) else {
@@ -367,22 +383,8 @@ impl App {
                 problems.map(|(f, p)| format!("{name}: {}", text::field_problem(lang, f, p))),
             );
         }
-        // the chosen lines of each flight go with its run
-        let mut blocked = Vec::new();
-        let mut reasons = Vec::new();
-        for i in again.map_or_else(|| Batch::waiting(project), |i| vec![i]) {
-            let flight = &mut project.flights[i];
-            let epsg = flight.epsg();
-            let track = self.tracks.edited(&flight.folder, &flight.edits, epsg);
-            match edits::run_lines(track.as_deref(), &flight.edits) {
-                Ok(rows) => flight.lines = rows,
-                Err(why) => {
-                    blocked.push(i);
-                    reasons.push(format!("{}: {}", flight.name, text::blocked(lang, why)));
-                }
-            }
-        }
         if !incomplete.is_empty() {
+            incomplete.extend(reasons);
             self.notice = Some((Text::SettingsIncomplete, incomplete.join("\n")));
             return;
         }

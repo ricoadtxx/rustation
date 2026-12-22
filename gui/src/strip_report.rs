@@ -158,14 +158,19 @@ pub fn rows(report: &[String]) -> Vec<Row> {
     rows
 }
 
-/// Copies the report. Copying a file onto itself would empty it on some systems.
+/// Copies the report to a temporary name beside `to` and renames it, so that a failed copy
+/// leaves what was there.
 pub fn copy_report(from: &Path, to: &Path) -> std::io::Result<()> {
-    if let (Ok(a), Ok(b)) = (from.canonicalize(), to.canonicalize())
-        && a == b
-    {
-        return Ok(());
+    let name = to.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut temp = std::ffi::OsString::from(".");
+    temp.push(name);
+    temp.push(format!(".{}.tmp", std::process::id()));
+    let temp = to.with_file_name(temp);
+    let done = std::fs::copy(from, &temp).and_then(|_| std::fs::rename(&temp, to));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&temp);
     }
-    std::fs::copy(from, to).map(drop)
+    done
 }
 
 #[cfg(test)]
@@ -223,6 +228,11 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "report");
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "report");
         assert!(copy_report(&dir.join("none"), &b).is_err());
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "report");
+        // a folder cannot be replaced: nothing is left behind
+        std::fs::create_dir(dir.join("c.html")).unwrap();
+        assert!(copy_report(&a, &dir.join("c.html")).is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

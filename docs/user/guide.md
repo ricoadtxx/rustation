@@ -127,9 +127,9 @@ Select the flight, then open **Strip adjustment**.
 
 - **Flight lines**: the same checkboxes as in the flight tree, so unchecked lines are also left out of the point cloud. At least 2 lines are needed.
 - **Use GCPs** (optional): choose the file; the number of points read is shown. The first line of the file must be exactly `ID X Y Z`.
-- **Run** stores the choices and processes that flight at once. **Save** only stores them. The adjustment matches the heights of overlapping lines and corrects the sensor boresight, so processing takes about twice as long. Only height effects are modelled.
+- **Use strip adjustment** (at the top) switches it on or off. **Run** always switches it on, stores, and processes that flight at once. **Save** only stores what is shown. The adjustment matches the heights of overlapping lines and corrects the sensor boresight, so processing takes about twice as long. Only height effects are modelled.
 - **Scan angle limit** (in the same dialog): write only points within this angle. Leave empty for all.
-- Strip adjustment, GCPs and the scan angle limit apply to the whole project. **Remove correction** switches the adjustment off; no file is deleted.
+- Strip adjustment, GCPs and the scan angle limit apply to the whole project. **Remove correction** unticks the adjustment (press **Save** to keep that); no file is deleted.
 - Without strip adjustment the GCPs only check the cloud. With it they also shift its height, so the GCP RMSE is then **not** an independent accuracy check. Keep some check points out of the file and verify them yourself in your GIS or CAD software.
 
 When it has finished, the button **Strip adjustment result: <name>** appears under the flight. The dialog shows the figures before and after, a table per line, and buttons to open or save the HTML report (it can be printed to PDF).

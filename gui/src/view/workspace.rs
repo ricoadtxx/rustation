@@ -3,14 +3,13 @@
 use crate::view::dialog::Kind;
 use crate::view::home::fitted;
 use crate::view::pick::{Pick, browse_button, path_field};
-use crate::view::strips::open_default;
 use crate::{App, typed};
 use eframe::egui::{self, Color32, RichText, Role, WidgetInfo};
 use rustation_geo::SegmentKind;
 use rustation_gui::edits;
 use rustation_gui::job::{KEPT, NOT_DELETED};
+use rustation_gui::open;
 use rustation_gui::project::{CUT, Flight, Issue, State};
-use rustation_gui::strip_report;
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
 use rustation_gui::track::{self, Load, Track, TrackSegment};
@@ -247,7 +246,7 @@ impl App {
     /// Shows `dir` in the file manager of the system.
     pub(crate) fn open_folder(&mut self, dir: &Path) {
         let done = if dir.is_dir() {
-            open_default(dir)
+            open::path(dir)
         } else {
             Err(std::io::ErrorKind::NotFound.into())
         };
@@ -427,7 +426,7 @@ impl App {
                         }
                     }
                 }
-                if strip_report::has_result(&f.report) {
+                if project.has_strip_result(i) {
                     let button = ui.button(text::strip_result_of(lang, &f.name));
                     if button.clicked() {
                         strips = Some((i, button.id));
