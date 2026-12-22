@@ -1,7 +1,7 @@
 # SPEC: rustation-cli
 
 ## Tujuan
-Biner `rustation`: antarmuka baris perintah untuk seluruh alur, dari berkas mentah sampai LAS berwarna. Subcommand: `info` (v0.1 langkah 1) dan `process` (langkah 2.5).
+Biner `rustation`: antarmuka baris perintah untuk seluruh alur, dari berkas mentah sampai LAS berwarna. Subcommand: `info` (v0.1 langkah 1), `process` (langkah 2.5), `ppk`, dan `sbet` (langkah 4c).
 
 ## API publik
 Biner `rustation`:
@@ -30,6 +30,9 @@ Biner `rustation`:
   - Berkas antara di `<out_stem>_ppk/` di samping keluaran: `rover.ubx`, `rover.obs`, `rover.nav`, `solution.pos` (hasil RTKLIB; `-o` adalah salinannya), `solution.pos.conf` (memuat posisi base), `solution_events.pos`. Folder ini diperlakukan seperti data penerbangan.
   - Jalur terbang: `geo::survey_lines` pada trajektori EKF dari `.sbg` yang sama. Fix % per jalur = epoch `.pos` dengan waktu di [t0, t1] jalur.
   - Keluaran stdout setelah sukses, hitungan dan persen saja: `epochs`, `base_antenna_h_m: <m, 3 desimal>`, `base_antenna_source: header|manual` (bukan data sensitif), `fix_pct`, `float_pct`, `single_pct` (seluruh penerbangan), `lines: <n>`, satu baris per jalur `line <k>: start_s <detik sejak awal trajektori, 1 desimal> duration_s <d> epochs <n> fix_pct <p>`, `lines_fix_pct` (semua epoch di dalam jalur mana pun), `seconds`. Tanpa posisi. Galat: tidak ada keluaran di stdout.
+- `sbet <folder_penerbangan> -o <out.sbet> --base-llh <lat,lon,h> [opsi base dan PPK yang sama dengan ppk]`: PPK (rantai `ppk`, berkas antara di `<out_stem>_ppk/`), `ins::read_imu`, `geo::trajectory_from_sbg` (hanya untuk awal filter), lever arm dari header `*.ys` (wajib ada), `ins::forward`, `ins::smooth`, lalu SBET (laju IMU) di `-o` dan smrmsg di `<out_stem>_smrmsg.out` (satu folder dengan `-o`). Format: `docs/research/sbet.md`. Ekstensi `-o` wajib `.sbet`.
+  - Galat pemakaian seperti `ppk` (pesan menyebut `sbet`); tanpa `*.ys` atau lever arm: galat (kode 1). Penerbangan melewati batas minggu GPS: galat (kode 1).
+  - Keluaran stdout setelah sukses, hitungan dan statistik saja: `ppk_epochs`, `ppk_fix_pct`, `updates_used`, `updates_rejected`, `updates_forced`, `mean_nis`, `sep_h_rms_m`, `sep_v_rms_m`, `sep_roll_pitch_rms_deg`, `sep_heading_rms_deg` (maju vs terhaluskan), `sigma_h_mean_m`, `sigma_v_mean_m`, `sigma_roll_mean_deg`, `sigma_pitch_mean_deg`, `sigma_heading_mean_deg` (rata-rata atas record smoother), `sbet_records`, `smrmsg_records`, `seconds`. Tanpa posisi, lever arm, atau nilai kalibrasi.
 - Argumen lain: mencetak galat dan usage ke stderr, lalu keluar dengan kode 2.
 
 ## Invariant

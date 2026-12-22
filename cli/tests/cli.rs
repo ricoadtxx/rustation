@@ -596,3 +596,47 @@ fn non_unicode_argument_is_a_usage_error() {
         .expect("run rustation");
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[test]
+fn help_lists_sbet() {
+    let out = rustation("--help");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("rustation sbet"));
+}
+
+#[test]
+fn sbet_usage_errors_exit_2() {
+    // the baseline is accepted by the parser (it then fails on the missing folder, exit 1)
+    assert_eq!(
+        run(&["sbet", "f", "-o", "out.sbet", "--base-llh", "1,2,3"])
+            .status
+            .code(),
+        Some(1)
+    );
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["sbet", "f", "--base-llh", "1,2,3"],
+        vec!["sbet", "f", "-o", "out.sbet"],
+        vec!["sbet", "f", "-o", "out.pos", "--base-llh", "1,2,3"],
+        vec!["sbet", "f", "-o", "out.sbet", "--base-llh", "91,0,0"],
+        vec!["sbet", "-o", "out.sbet", "--base-llh", "1,2,3"],
+        vec!["sbet", "f", "g", "-o", "out.sbet", "--base-llh", "1,2,3"],
+        vec![
+            "sbet",
+            "f",
+            "-o",
+            "out.sbet",
+            "--base-llh",
+            "1,2,3",
+            "--geoid-n",
+            "5",
+        ],
+        vec!["sbet", "f", "-o", "out.sbet", "--base-llh=-7.3456789,110,1"],
+        vec!["sbet", "f", "-o", "out.sbet", "-7.3456789,110,1", "x"],
+    ];
+    for args in cases {
+        let out = run(&args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty());
+        let (_, e) = text(&out);
+        assert!(!e.contains("3456789"), "{args:?}");
+    }
+}

@@ -98,7 +98,7 @@ fn sym(m: M15) -> M15 {
 }
 
 /// Roll, pitch, heading of `C_nb` (ZYX).
-fn rpy(m: &Matrix3<f64>) -> [f64; 3] {
+pub(crate) fn rpy(m: &Matrix3<f64>) -> [f64; 3] {
     [
         m[(2, 1)].atan2(m[(2, 2)]),
         -m[(2, 0)].clamp(-1.0, 1.0).asin(),
@@ -110,7 +110,7 @@ fn wrap(a: f64) -> f64 {
     a.sin().atan2(a.cos())
 }
 
-fn r_ne(r_e: &Vector3<f64>) -> Matrix3<f64> {
+pub(crate) fn r_ne(r_e: &Vector3<f64>) -> Matrix3<f64> {
     let g = ecef_to_geodetic(&Vec3::<Ecef>::new(r_e.x, r_e.y, r_e.z));
     Rot::<Ned, Ecef>::at(g.lat_rad, g.lon_rad).matrix()
 }

@@ -29,9 +29,9 @@ const NS_PER_S: f64 = 1e9;
 /// SNR mask bounds, dB-Hz (exclusive).
 const SNR_MAX_DBHZ: f64 = 100.0;
 
-struct Args<'a> {
-    flight: &'a Path,
-    out: &'a Path,
+pub(crate) struct Args<'a> {
+    pub(crate) flight: &'a Path,
+    pub(crate) out: &'a Path,
     base: BasePosition,
     base_obs: Option<&'a Path>,
     snr: Option<Option<f64>>,
@@ -111,7 +111,12 @@ fn shown(a: &str) -> &str {
     }
 }
 
-fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
+/// `cmd` (`ppk` or `sbet`) names the command in usage errors; `-o` must have extension `ext`.
+pub(crate) fn parse_args<'a>(
+    args: &'a [String],
+    cmd: &str,
+    ext: &str,
+) -> Result<Args<'a>, CliError> {
     let (mut flight, mut out, mut base, mut base_obs, mut snr) = (None, None, None, None, None);
     let mut ant_h: Option<Option<f64>> = None;
     let (mut height_type, mut geoid_n) = (None, None);
@@ -119,7 +124,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     while let Some(a) = it.next() {
         if !a.starts_with('-') {
             if flight.replace(Path::new(a)).is_some() {
-                return Err(usage("ppk takes one flight folder"));
+                return Err(usage(format!("{cmd} takes one flight folder")));
             }
             continue;
         }
@@ -158,9 +163,10 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
             return Err(usage(format!("{} given twice", shown(a))));
         }
     }
-    let flight = flight.ok_or_else(|| usage("ppk needs a flight folder"))?;
-    let out = out.ok_or_else(|| usage("ppk needs -o <out.pos>"))?;
-    let mut base = base.ok_or_else(|| usage("ppk needs --base-llh <lat,lon,h_ellipsoid>"))?;
+    let flight = flight.ok_or_else(|| usage(format!("{cmd} needs a flight folder")))?;
+    let out = out.ok_or_else(|| usage(format!("{cmd} needs -o <out.{ext}>")))?;
+    let mut base =
+        base.ok_or_else(|| usage(format!("{cmd} needs --base-llh <lat,lon,h_ellipsoid>")))?;
     let orthometric = height_type == Some(true);
     if orthometric != geoid_n.is_some() {
         return Err(usage(if orthometric {
@@ -177,9 +183,9 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     if !out
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("pos"))
+        .is_some_and(|e| e.eq_ignore_ascii_case(ext))
     {
-        return Err(usage("output extension must be .pos"));
+        return Err(usage(format!("output extension must be .{ext}")));
     }
     Ok(Args {
         flight,
@@ -221,7 +227,7 @@ fn find_base_obs(dir: &Path) -> Result<PathBuf, CliError> {
 }
 
 /// `<out_dir>/<out_stem>_ppk`
-fn work_dir(out: &Path) -> Result<PathBuf, CliError> {
+pub(crate) fn work_dir(out: &Path) -> Result<PathBuf, CliError> {
     let stem = out
         .file_stem()
         .and_then(|s| s.to_str())
@@ -229,7 +235,7 @@ fn work_dir(out: &Path) -> Result<PathBuf, CliError> {
     Ok(out.with_file_name(format!("{stem}_ppk")))
 }
 
-fn pct(n: usize, of: usize) -> f64 {
+pub(crate) fn pct(n: usize, of: usize) -> f64 {
     if of == 0 {
         0.0
     } else {
@@ -237,10 +243,18 @@ fn pct(n: usize, of: usize) -> f64 {
     }
 }
 
-pub fn run(args: &[String]) -> Result<(), CliError> {
-    let a = parse_args(args)?;
-    let start = Instant::now();
+/// Result of the PPK chain, shared by `ppk` and `sbet`.
+pub(crate) struct Solved {
+    pub(crate) sbg: PathBuf,
+    pub(crate) epochs: Vec<rustation_gnss::PosEpoch>,
+    geoid_n: Option<f64>,
+    geoid_source: &'static str,
+    ant_h: f64,
+    ant_source: &'static str,
+}
 
+/// Flight folder to a `.pos` solution in `<out_stem>_ppk/`. `copy_to` gets a copy of `solution.pos`.
+pub(crate) fn solve(a: &Args<'_>, copy_to: Option<&Path>) -> Result<Solved, CliError> {
     let sbg = find_one(a.flight, "sbg", "flight folder")?
         .ok_or_else(|| fail("no *.sbg file in the flight folder"))?;
     let base_obs = match a.base_obs {
@@ -312,9 +326,32 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         TOOL_TIMEOUT,
     )
     .map_err(|e| fail(e.to_string()))?;
-    fs::copy(&solution, a.out).map_err(|e| fail(format!("cannot write the output file: {e}")))?;
+    if let Some(out) = copy_to {
+        fs::copy(&solution, out).map_err(|e| fail(format!("cannot write the output file: {e}")))?;
+    }
     let epochs =
         read_pos(BufReader::new(open(&solution, "pos")?)).map_err(|e| fail(e.to_string()))?;
+    Ok(Solved {
+        sbg,
+        epochs,
+        geoid_n,
+        geoid_source,
+        ant_h: ant_enu[2],
+        ant_source,
+    })
+}
+
+pub fn run(args: &[String]) -> Result<(), CliError> {
+    let a = parse_args(args, "ppk", "pos")?;
+    let start = Instant::now();
+    let Solved {
+        sbg,
+        epochs,
+        geoid_n,
+        geoid_source,
+        ant_h,
+        ant_source,
+    } = solve(&a, Some(a.out))?;
 
     let (traj, _) = trajectory_from_sbg(BufReader::new(open(&sbg, "sbg")?))
         .map_err(|e| fail(format!("sbg: {e}")))?;
@@ -334,7 +371,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let mut out = format!(
         "epochs: {}\nbase_height_type: {height_type}\n{geoid_line}base_antenna_h_m: {:.3}\nbase_antenna_source: {ant_source}\nfix_pct: {:.2}\nfloat_pct: {:.2}\nsingle_pct: {:.2}\nlines: {}\n",
         all.epochs,
-        ant_enu[2],
+        ant_h,
         all.fix_pct,
         pct(count(Quality::Float), all.epochs),
         pct(count(Quality::Single), all.epochs),
