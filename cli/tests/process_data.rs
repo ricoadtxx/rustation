@@ -67,11 +67,15 @@ fn flight(sample: &str, stem: &str) {
     );
     assert_eq!(count(&so, "scan_angle_dropped"), 0);
     assert!(so.contains("crs: EPSG:32"));
+    assert!(so.contains("calibration: user\noverrides: none\nadjust: none\n"));
     for l in so.lines() {
         let key = l.split(':').next().unwrap_or_default();
         assert!(
             [
                 "trajectory",
+                "calibration",
+                "overrides",
+                "adjust",
                 "lines",
                 "packets",
                 "packets_bad_utc",

@@ -50,6 +50,7 @@ Per jalur (SBET): dz −0,15 sampai −0,44 m. Sebaran antar-GCP kecil (std seki
 - RMSE GCP sesudah ikatan tidak independen: offset dihitung dari kelima GCP yang sama, jadi angka itu mengukur sebaran antar-GCP (vendor memakai 1 GCP).
 - Sebelum dan sesudah tidak dihitung pada sel yang sama: sesudah koreksi lebih banyak sel lolos saring std (467 ribu → 1,53 juta pasangan).
 - Batas model: hanya efek vertikal; yaw praktis tidak teramati dan ditahan prior. Peningkatan berikut: bidang per sel (efek horizontal, yaw) bila jalur 7–9 perlu diperbaiki.
+- `--apply-adjust` dengan koreksi tersimpan memberi RMSE strip 0,109 m dan GCP 0,047 m, sama dengan `--adjust`, dalam 940 s (dua lintasan: 1683 s).
 - Ambang tes (`cli/tests/gcp_data.rs`, diabaikan bawaan): strip sesudah < sebelum, strip ≤ 1,5 × vendor akhir, GCP ≤ 1,5 × vendor akhir.
 
 ## Penelusuran bias tinggi −0,22 m (2026-12-22, belum terpecahkan)
