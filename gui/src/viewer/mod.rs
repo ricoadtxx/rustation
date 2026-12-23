@@ -208,8 +208,7 @@ impl Viewer {
         // counted together, so choosing another flight is not a new track
         let tracks = self.others.len() + usize::from(self.track.is_some());
         // the fit to a cloud stays
-        self.needs_fit |=
-            !self.moved && tracks > self.tracks_seen && self.clouds.loaded().next().is_none();
+        self.needs_fit |= !self.moved && tracks > self.tracks_seen && self.drawn().next().is_none();
         self.tracks_seen = tracks;
     }
 
@@ -372,6 +371,13 @@ impl Viewer {
     /// The clouds that have points.
     fn drawn(&self) -> impl Iterator<Item = (&Path, &Scene)> {
         self.clouds.loaded().filter(|(_, s)| s.info.shown > 0)
+    }
+
+    /// Those on screen: an isolated segment is shown alone.
+    fn visible(&self) -> impl Iterator<Item = (&Path, &Scene)> {
+        let alone = self.selected.is_some();
+        self.drawn()
+            .filter(move |d| !alone || self.flight.as_deref() == Some(d.0))
     }
 
     /// The scene's origin in map coordinates: the selected flight's cloud's, else another
@@ -564,7 +570,9 @@ impl Viewer {
         let content = cloud || self.track.is_some() || !self.others.is_empty();
         if rect.width() >= OVERLAY_MIN.x && rect.height() >= OVERLAY_MIN.y && content {
             let bar = self.view_bar(ui, rect, lang);
-            let progress = self.track.as_ref().and_then(|_| self.cloud_progress());
+            let progress = (cloud || self.track.is_some())
+                .then(|| self.cloud_progress())
+                .flatten();
             // over other clouds the message in the middle would hide them
             let failure = cloud.then(|| self.failure(lang)).flatten();
             if progress.is_some() || failure.is_some() {
@@ -661,12 +669,8 @@ impl Viewer {
         let view_proj = self.camera.view_proj(aspect);
         let ppp = ui.ctx().pixels_per_point();
         let (mode, height, intensity) = self.colors();
-        for (flight, scene) in self.drawn() {
+        for (flight, scene) in self.visible() {
             let selected = self.flight.as_deref() == Some(flight);
-            // an isolated segment is shown alone
-            if self.selected.is_some() && !selected {
-                continue;
-            }
             let info = &scene.info;
             let d = std::array::from_fn(|i| info.origin[i] - origin[i]);
             let mvp = camera::translate(view_proj, d);
@@ -725,9 +729,10 @@ impl Viewer {
         }
     }
 
-    /// The colour mode, and the ranges of height (absolute) and intensity over all clouds.
+    /// The colour mode, and the ranges of height (absolute) and intensity. The ranges are over
+    /// all clouds, also the hidden ones, so isolating a segment does not change its colours.
     fn colors(&self) -> (ColorMode, (f64, f64), (f64, f64)) {
-        let has_color = self.drawn().any(|(_, s)| s.info.has_color);
+        let has_color = self.visible().any(|(_, s)| s.info.has_color);
         let height = common_range(self.drawn().map(|(_, s)| (s.info.origin[2], s.info.height)));
         let intensity = common_range(self.drawn().map(|(_, s)| (0.0, s.info.intensity)));
         (ColorMode::resolve(self.mode, has_color), height, intensity)
@@ -1090,9 +1095,9 @@ impl Viewer {
             return;
         }
         let (mode, height_range, intensity) = self.colors();
-        let max_return = self.drawn().map(|(_, s)| s.info.max_return).max();
+        let max_return = self.visible().map(|(_, s)| s.info.max_return).max();
         // whose lines these are, when more than one flight is on screen
-        let name = (self.drawn().nth(1))
+        let name = (self.visible().nth(1))
             .and(self.scene())
             .and(self.info.first());
         // What is left below the view bar, inside the inset and the card margins.
