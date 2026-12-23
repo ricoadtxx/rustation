@@ -1,9 +1,9 @@
-# Builds rustation and rustation-gui and packs the Windows release zip with its .sha256 (ADR-008).
-# Needs cargo-about on PATH (release.yml pins the version). ASCII only: Windows PowerShell 5.1.
+# Builds rustation and rustation-gui and packs the Windows release zip and the installer, each with
+# its .sha256 (ADR-008). Needs Inno Setup 6.6 or later, and cargo-about on PATH (release.yml pins it). ASCII only: Windows PowerShell 5.1.
 param(
     # Folder holding convbin.exe and rnx2rtkp.exe.
     [string]$Rtklib = $env:RUSTATION_RTKLIB,
-    # Where the zip goes; the default is git-ignored.
+    # Where the zip and the installer go; the default is git-ignored.
     [string]$OutDir
 )
 
@@ -65,6 +65,9 @@ foreach ($t in $pinned.Keys) {
     if (-not (Test-Path -LiteralPath $path)) { throw "missing $t in the RTKLIB folder" }
     if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $pinned[$t]) { throw "$t is not the RTKLIB-EX 2.5.1 program (hash mismatch)" }
 }
+$iscc = @((Get-Command iscc.exe -ErrorAction SilentlyContinue).Source, "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+if (-not $iscc) { throw 'Inno Setup 6 is not installed (winget install JRSoftware.InnoSetup)' }
 if (-not $OutDir) { $OutDir = Join-Path $root 'target\dist' }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $OutDir = (Resolve-Path -LiteralPath $OutDir).Path
@@ -148,9 +151,15 @@ try {
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry, 'Optimal') | Out-Null
         }
     } finally { $archive.Dispose() }
-    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower()
-    [IO.File]::WriteAllText("$zip.sha256", "$hash  $name.zip`n")
-    Write-Host "made $name.zip ($((Get-Item -LiteralPath $zip).Length) bytes), sha256 $hash"
+
+    $setup = "rustation-$version-setup"
+    Invoke-Checked $iscc @('/Qp', "/DVersion=$version", "/DStage=$stage", "/DOutDir=$OutDir", "/DName=$setup", (Join-Path $PSScriptRoot 'installer.iss'))
+    foreach ($file in "$name.zip", "$setup.exe") {
+        $path = Join-Path $OutDir $file
+        $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower()
+        [IO.File]::WriteAllText("$path.sha256", "$hash  $file`n")
+        Write-Host "made $file ($((Get-Item -LiteralPath $path).Length) bytes), sha256 $hash"
+    }
 } finally {
     $env:CARGO_ENCODED_RUSTFLAGS = $oldFlags
     Set-Location $previous

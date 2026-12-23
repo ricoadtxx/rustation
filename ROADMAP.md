@@ -41,6 +41,7 @@ Added during v0.1:
 - [x] Two strip adjustment methods, Robust (default) and Precise.
 - [x] Removal of isolated points.
 - [x] All flights of a project together in the 3D view, and several flights exported as one file.
+- [x] Windows installer with everything included.
 - [x] "Run" in the colouring dialog processes every flight of the project that needs it.
 - [x] Base observation file shared between flights of one project.
 - [x] Warnings for a flight far from the others, in another UTM zone, or with a confusing name.
@@ -73,7 +74,7 @@ Exit criteria, open (these need a person):
 - [ ] The owner decides whether the height bias of about 0.2 m without GCP blocks the release ([issue 32](https://github.com/ricoadtxx/rustation/issues/32)). Until it is explained, heights need a GCP.
 
 Release:
-- [ ] The zip package is tried on a clean Windows PC.
+- [ ] The installer and the zip package are tried on a clean Windows PC.
 - [ ] The owner confirms the license check of the third-party components (Rust crates and RTKLIB).
 - [ ] The version changes from `0.1.0-dev` to `0.1.0` and the "Unreleased" part of the changelog moves under it.
 - [ ] The owner creates the tag `v0.1.0`, checks the draft release and publishes it.

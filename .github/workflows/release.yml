@@ -1,7 +1,7 @@
 name: release
 
 # A tag vX.Y.Z makes a draft release that the owner publishes (ADR-008). Pull requests that touch
-# the packaging and manual runs only upload the zip as a workflow artifact.
+# the packaging and manual runs only upload the zip and the installer as a workflow artifact.
 on:
   push:
     tags: ['v*.*.*']
@@ -48,12 +48,17 @@ jobs:
       - name: Smoke test
         shell: pwsh
         run: ./dist/smoke.ps1 (Get-Item target/dist/*.zip).FullName
+      - name: Smoke test of the installer
+        shell: pwsh
+        run: ./dist/smoke-installer.ps1 (Get-Item target/dist/*-setup.exe).FullName
       - uses: actions/upload-artifact@v7
         with:
           name: rustation-windows
           path: |
             target/dist/*.zip
             target/dist/*.zip.sha256
+            target/dist/*-setup.exe
+            target/dist/*-setup.exe.sha256
           if-no-files-found: error
 
   draft:
@@ -79,6 +84,6 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "$GITHUB_REF_NAME" *.zip *.zip.sha256
+          gh release create "$GITHUB_REF_NAME" *-setup.exe *-setup.exe.sha256 *.zip *.zip.sha256
           --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "RUSTATION $GITHUB_REF_NAME"
-          --notes "Unsigned build: Windows SmartScreen may warn, and Smart App Control may block it. Compare the SHA-256 of the zip with the .sha256 file before unpacking. User guide in the zip: docs/user/guide.md (English), docs/user/panduan.md (Indonesia)."
+          --notes "Unsigned build: Windows SmartScreen may warn, and Smart App Control may block it. Compare the SHA-256 of the installer or the zip with its .sha256 file before use. User guide in both: docs/user/guide.md (English), docs/user/panduan.md (Indonesia)."

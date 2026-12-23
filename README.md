@@ -23,7 +23,7 @@ User guide: [English](docs/user/guide.md), [Indonesian](docs/user/panduan.md).
 
 ## Download and install
 
-No release yet. Releases will be published on [GitHub Releases](https://github.com/ricoadtxx/rustation/releases) as a Windows x86_64 zip with a matching `.sha256` file: unpack it and run `rustation-gui.exe`. The builds are not signed, so Windows SmartScreen warns and Smart App Control may block them. See the [user guide](docs/user/guide.md).
+No release yet. Releases will be published on [GitHub Releases](https://github.com/ricoadtxx/rustation/releases) for Windows x86_64: an installer (`rustation-<version>-setup.exe`, no administrator rights needed) and a zip that runs without installation, each with a matching `.sha256` file. Both include RTKLIB. The builds are not signed, so Windows SmartScreen warns and Smart App Control may block them. See the [user guide](docs/user/guide.md).
 
 ## Build from source
 
@@ -34,7 +34,7 @@ cargo build --release --locked -p rustation-cli -p rustation-gui
 ./target/release/rustation --help
 ```
 
-PPK needs `convbin` and `rnx2rtkp` from RTKLIB-EX 2.5.1, in a folder `rtklib/` beside the program or named by the `RUSTATION_RTKLIB` environment variable. The release zip is made by `dist/package.ps1` (needs [cargo-about](https://github.com/EmbarkStudios/cargo-about)).
+PPK needs `convbin` and `rnx2rtkp` from RTKLIB-EX 2.5.1, in a folder `rtklib/` beside the program or named by the `RUSTATION_RTKLIB` environment variable. The release zip and installer are made by `dist/package.ps1` (needs [cargo-about](https://github.com/EmbarkStudios/cargo-about) and [Inno Setup 6](https://jrsoftware.org/isinfo.php)).
 
 ## Known limitations
 

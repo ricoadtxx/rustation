@@ -1,6 +1,6 @@
 # ADR-008 — Distribusi Windows
 
-- Status: diterima (2026-12-20); direvisi 2026-12-22 (lihat Revisi)
+- Status: diterima (2026-12-20); direvisi 2026-12-22 dan 2026-12-24 (lihat Revisi)
 - Tanggal: 2026-12-20
 - Pengambil keputusan: pemilik
 
@@ -44,6 +44,17 @@ Rincian:
 - Lisensi pihak ketiga (`THIRD-PARTY.html`) dibuat dengan `cargo-about` 0.9.3 (Embark, `MIT OR Apache-2.0`), alat build di CI, bukan dependensi program. Daftar lisensi yang diterima (`dist/about.toml`) harus termasuk dalam `deny.toml`.
 - `dist/LICENSE-RTKLIB.txt` adalah salinan utuh `license.txt` dari tag `v2.5.1` RTKLIB-EX.
 - RTKLIB diunduh dengan URL dan hash terkunci lewat `dist/get-rtklib.ps1`, juga dipakai `ci.yml`.
+
+## Revisi 2026-12-24: installer di samping zip
+
+Pemilik menilai folder dari zip tidak praktis dan memilih installer (opsi 5, Inno Setup). Alternatif yang ditolak: satu exe yang mengekstrak RTKLIB dan `rustation.exe` saat dijalankan, karena perilaku itu lebih mudah dicurigai antivirus.
+
+- `dist/installer.iss` membungkus folder yang sama dengan isi zip menjadi `rustation-<versi>-setup.exe`. Zip tetap diterbitkan untuk pemakaian tanpa pemasangan.
+- Dipasang per pengguna tanpa hak admin (`{localappdata}\Programs\RUSTATION`), dengan entri Start Menu dan ikon desktop opsional. Folder tujuan tidak bisa dipilih di wizard, supaya berkas lain dengan nama sama tidak tertimpa. Versi baru dipasang di atas versi lama lewat `AppId` yang tetap.
+- Uninstall menghapus program dan pendaftaran `.rstn` (ADR-016) hanya bila pendaftaran itu menunjuk ke salinan yang dihapus. Proyek, hasil, dan pengaturan tidak disentuh.
+- Inno Setup 6 berlisensi sendiri yang permisif (boleh untuk tujuan apa pun, termasuk komersial). Ia alat build, bukan dependensi program, dan sudah terpasang di runner `windows-latest` GitHub (6.7.1). Tidak menyediakan bahasa Indonesia secara resmi, jadi teks installer berbahasa Inggris.
+- Tetap tanpa tanda tangan: peringatan SmartScreen berlaku juga untuk installer.
+- `dist/smoke-installer.ps1` memasang, memeriksa, dan menghapus di CI.
 
 ## Pertanyaan untuk pemilik
 

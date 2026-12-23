@@ -18,17 +18,21 @@ Aplikasi ini belum menjamin akurasi. Periksa setiap hasil terhadap titik kontrol
 - Memori: pewarnaan dari foto butuh sekitar 2 GB.
 - Untuk pekerjaan survei: data observasi GNSS base station (RINEX) dan koordinat base station.
 
-## 3. Unduh, periksa, ekstrak
+## 3. Unduh, periksa, pasang
 
-1. Dari https://github.com/ricoadtxx/rustation/releases unduh `rustation-<versi>-x86_64-pc-windows-msvc.zip` dan berkas bernama sama berakhiran `.zip.sha256`.
+1. Dari https://github.com/ricoadtxx/rustation/releases unduh installer `rustation-<versi>-setup.exe` dan berkas bernama sama berakhiran `.exe.sha256`.
 2. Buka PowerShell di folder unduhan, jalankan dengan nama berkas yang sebenarnya:
    ```powershell
-   Get-FileHash .\rustation-<versi>-x86_64-pc-windows-msvc.zip -Algorithm SHA256
-   Get-Content .\rustation-<versi>-x86_64-pc-windows-msvc.zip.sha256
+   Get-FileHash .\rustation-<versi>-setup.exe -Algorithm SHA256
+   Get-Content .\rustation-<versi>-setup.exe.sha256
    ```
-   Kedua kode panjang itu harus sama (huruf besar atau kecil tidak masalah). Bila berbeda, hapus zip dan jangan dipakai.
-3. Klik kanan zip, pilih **Extract All** (Ekstrak Semua). Biarkan semua berkas tetap bersama: `rustation-gui.exe` membutuhkan `rustation.exe` dan folder `rtklib` di sampingnya.
-4. Jalankan `rustation-gui.exe`.
+   Kedua kode panjang itu harus sama (huruf besar atau kecil tidak masalah). Bila berbeda, hapus installer dan jangan dipakai.
+3. Klik dua kali installer dan ikuti langkahnya. Program dipasang hanya untuk akun Windows Anda dan tidak butuh hak admin. RTKLIB sudah termasuk.
+4. Jalankan **RUSTATION** dari Start Menu.
+
+Untuk memperbarui, jalankan installer yang lebih baru di atas versi lama. Untuk menghapus program, pakai **Settings** > **Apps** di Windows. Proyek, hasil, dan pengaturan program tetap ada pada kedua kasus.
+
+Ada juga versi tanpa pemasangan, `rustation-<versi>-x86_64-pc-windows-msvc.zip`: periksa dengan cara yang sama, pilih **Extract All** (Ekstrak Semua), lalu jalankan `rustation-gui.exe`. Biarkan semua berkas tetap bersama: ia membutuhkan `rustation.exe` dan folder `rtklib` di sampingnya.
 
 Program ini tidak bertanda tangan digital. Windows SmartScreen bisa menampilkan "Windows protected your PC": pilih **More info**, lalu **Run anyway**, hanya setelah kedua kode sama. Di Windows 11, **Smart App Control** bisa memblokir program sama sekali, tanpa pilihan "Run anyway". Beri tahu kami bila itu terjadi.
 
@@ -214,7 +218,7 @@ Bila dua penerbangan atau lebih dicentang, **Gabungkan jadi satu berkas** menuli
 | Yang terlihat | Tindakan |
 |---|---|
 | "Masalah: berkas .ys tidak ada" (atau `.sbg`, `.hesai`), atau "ada lebih dari satu berkas" | Folder penerbangan harus berisi tepat satu dari tiap jenis. |
-| "Program pemroses tidak ditemukan" | `rustation.exe` harus di samping `rustation-gui.exe`. Ekstrak ulang seluruh zip. |
+| "Program pemroses tidak ditemukan" | `rustation.exe` harus di samping `rustation-gui.exe`. Pasang ulang programnya, atau ekstrak ulang seluruh zip. |
 | Alat RTKLIB tidak ditemukan | Biarkan folder `rtklib` di samping program, dan kosongkan pengaturan folder RTKLIB. |
 | "Lengkapi pengaturan dulu" | Lihat pesan yang menyertainya dan pesan di bawah kolom. |
 | Posisi base lebih dari 100 km dari penerbangan | Periksa tanda lintang dan bujur, dan apakah keduanya tertukar. |

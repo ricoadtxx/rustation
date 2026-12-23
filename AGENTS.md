@@ -29,7 +29,7 @@ Bagian bertanda `TODO` diisi setelah riset (Tahap 0) dan ADR selesai. Jangan men
 - GUI: egui/eframe, dengan syarat spike penampil point cloud lulus (ADR-005).
 - Validasi: CloudStation dan GCP (ADR-006).
 - CRS: UTM WGS84 zona otomatis, tinggi ellipsoid, Transverse Mercator sendiri (ADR-011).
-- Distribusi: zip + `.sha256` lewat workflow rilis sendiri (`dist/package.ps1`) di GitHub Actions, tanpa tanda tangan untuk v0.1 (ADR-008). Toolchain dikunci di `rust-toolchain.toml` (ADR-001).
+- Distribusi: installer (Inno Setup) dan zip, masing-masing + `.sha256`, lewat workflow rilis sendiri (`dist/package.ps1`) di GitHub Actions, tanpa tanda tangan untuk v0.1 (ADR-008). Toolchain dikunci di `rust-toolchain.toml` (ADR-001).
 - Build/CI: GitHub Actions (macOS, Linux, dan Windows wajib hijau). Workflow `ci` untuk fmt, clippy, test.
 
 ## 4. Struktur repo
@@ -46,7 +46,7 @@ cli/         biner `rustation`
 gui/         aplikasi desktop (setelah ADR-005)
 validate/    pembanding terhadap CloudStation dan GCP, laporan
 testdata/    helper jalur data uji (dev-dependency)
-dist/        skrip paket rilis Windows (zip), notice lisensi
+dist/        skrip paket rilis Windows (installer, zip), notice lisensi
 docs/        adr/, plan/, research/, sessions/, user/
 tests/       fixture kecil di git (cuplikan 10–30 detik per format)
 data/        penerbangan sampel (terbuka dan hutan), di luar git; hanya MANIFEST.md yang masuk git
@@ -150,7 +150,7 @@ Usulan awal; pemilik boleh mengubahnya.
 - Main selalu hijau. Tidak ada push langsung ke main.
 - PR: ringkasan 3–5 baris, risiko, test yang ditambah, hasil benchmark atau perbandingan CloudStation/GCP bila relevan.
 - Perubahan yang terlihat pengguna dicatat di `CHANGELOG.md` bagian versi berikut.
-- Rilis: versi di `[workspace.package]` `Cargo.toml`. Mekanisme: tag `vX.Y.Z` memicu `.github/workflows/release.yml` yang membangun zip + `.sha256` dan membuat draft release (ADR-008). Pemilik yang mempublikasikan.
+- Rilis: versi di `[workspace.package]` `Cargo.toml`. Mekanisme: tag `vX.Y.Z` memicu `.github/workflows/release.yml` yang membangun installer dan zip + `.sha256` dan membuat draft release (ADR-008). Pemilik yang mempublikasikan.
 
 ## 14. Checkpoint manusia
 Wajib persetujuan manusia sebelum: menambah dependensi, mengubah pengaturan RTKLIB yang tervalidasi, mengubah sistem waktu atau konvensi frame/sudut, mengubah desain filter INS, mengubah format keluaran (SBET, LAS), mengubah API publik, mengubah toleransi numerik, menghapus test, perubahan lisensi, membuat atau mendorong tag rilis, atau menghapus branch. Review manusia rutin: tiap akhir fase + tiap 2 minggu baca ulang SPEC.md crate inti.
