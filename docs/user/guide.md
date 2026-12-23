@@ -94,6 +94,8 @@ The settings apply to the whole project. In a dialog, **Settings for** lets you 
 
 **Settings** > **General** > **Remove outlier points when processing** (needs an open project) is on by default and takes effect after **Save**. Isolated points, such as echoes far below the ground or above the surface, are left out of the result, so the 3D view and the export are both clean. Dense false clusters, such as a flock of birds or multipath groups, stay. Sparse far edges of the swath can lose points. The raw data is untouched, and processing takes longer because the raw file is read once more. Flights processed before, or with the other choice, show **Process again**.
 
+The result folder also holds `<flight>_view.las`, a smaller copy used only to show the result quickly in 3D. You may delete it; the application then reads the full file.
+
 ### Past flights
 
 The home screen has a second tab, **Past flights**. Press **Add data folder** and choose a folder that holds old flights. RUSTATION looks for flight folders up to 3 levels below it (at most 5000 folders per scan; it says so when that limit is reached) and lists them newest first, with the date and time in UTC, the size, whether an SBET or LAS/LAZ file lies in the flight folder, and the recent projects that already contain it. The search field filters the list. Check the flights you want and press **Add to project**, then choose a recent project or **New project**. Removing a data folder from the list, or anything else on this tab, never changes files on disk.

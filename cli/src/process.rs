@@ -6,6 +6,7 @@
 
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::Instant;
 
 use rustation_camera::{
@@ -16,13 +17,13 @@ use rustation_geo::tolerance::{GCP_RADIUS_M, OUTLIER_CELL_M, OUTLIER_MAX_OTHERS,
 use rustation_geo::wgs84::ecef_to_geodetic;
 use rustation_geo::{
     Adjustment, Ecef, GcpResidual, GcpTally, Georeferencer, LineDz, PointDensity, QUBE640_AXIS_MAP,
-    StripReport, StripTally, SurveyLine, TieCollector, TiePoint, Trajectory, Utm, Vec3, read_gcp,
-    survey_lines, trajectory_from_sbg,
+    StripReport, StripTally, SurveyLine, TieCollector, TiePoint, Trajectory, Utm, UtmPoint, Vec3,
+    read_gcp, survey_lines, trajectory_from_sbg,
 };
 use rustation_ins::read_sbet;
-use rustation_lasio::{Options, Point, SCALE_M, Writer};
+use rustation_lasio::{Options, Point, SCALE_M, ViewSample, Writer};
 use rustation_parse::calib::{CameraCalibration, LidarCalibration};
-use rustation_parse::hesai::{DEFAULT_MIN_RANGE_M, HesaiReader};
+use rustation_parse::hesai::{AngleTable, DEFAULT_MIN_RANGE_M, HesaiReader, LidarReturn, Packet};
 use rustation_parse::summary::sbg_event_times;
 use rustation_time::{GpsTime, UtcDateTime};
 
@@ -44,6 +45,16 @@ const MAX_PHOTO_LATENCY_S: f64 = 5.0;
 /// 8-bit photo value to 16-bit LAS colour (255 becomes 65535).
 const COLOR_SCALE: u16 = 257;
 
+/// Most points of the `--view` copy: what the desktop application shows in 3D.
+const VIEW_MAX_POINTS: usize = 5_000_000;
+
+/// Packets georeferenced as one piece of work: about 6000 returns, so handing it over costs nothing.
+const BATCH_PACKETS: usize = 256;
+/// Batches in flight per worker; with `MAX_WORKERS` this bounds the memory of a pass.
+const BATCHES_PER_WORKER: usize = 2;
+/// More threads than this wait for the reading and writing thread anyway.
+const MAX_WORKERS: usize = 16;
+
 /// Points coloured together, so that photos are chosen and decoded in parallel (about 40 MB).
 const COLOR_BATCH: usize = 1 << 18;
 
@@ -62,6 +73,7 @@ enum ColorSource {
 struct Args<'a> {
     flight: &'a Path,
     out: &'a Path,
+    view: Option<&'a Path>,
     calib: Option<&'a Path>,
     overrides: Option<&'a Path>,
     zone: Option<Utm>,
@@ -95,6 +107,18 @@ struct Counts {
     points_written: u64,
 }
 
+impl Counts {
+    /// The counters a worker fills; the others stay zero there.
+    fn add(&mut self, o: &Counts) {
+        self.packets_bad_utc += o.packets_bad_utc;
+        self.returns += o.returns;
+        self.outside_window += o.outside_window;
+        self.scan_angle_dropped += o.scan_angle_dropped;
+        self.outside_trajectory += o.outside_trajectory;
+        self.outliers_removed += o.outliers_removed;
+    }
+}
+
 fn parse_zone(s: &str) -> Result<Utm, CliError> {
     let bad = || usage("--zone must be <1..60><N|S>, e.g. 48S");
     let south = match s.chars().last() {
@@ -126,6 +150,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     let (mut photos, mut camera_calib, mut latency) = (None, None, None);
     let mut ortho = None;
     let mut lines = None;
+    let mut view = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if !a.starts_with('-') {
@@ -164,6 +189,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         let dup = || usage(format!("{a} given twice"));
         let taken = match a.as_str() {
             "-o" => out.replace(Path::new(v)).is_some(),
+            "--view" => view.replace(Path::new(v)).is_some(),
             "--calib" => calib.replace(Path::new(v)).is_some(),
             "--overrides" => overrides.replace(Path::new(v)).is_some(),
             "--zone" => zone.replace(parse_zone(v)?).is_some(),
@@ -212,12 +238,20 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     }
     let flight = flight.ok_or_else(|| usage("process needs a flight folder"))?;
     let out = out.ok_or_else(|| usage("process needs -o <out.laz|out.las>"))?;
-    let ext = out
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
-    if !matches!(ext.as_deref(), Some("las" | "laz")) {
+    let is_cloud = |p: &Path| {
+        let ext = p.extension().and_then(|e| e.to_str());
+        ext.is_some_and(|e| e.eq_ignore_ascii_case("las") || e.eq_ignore_ascii_case("laz"))
+    };
+    if !is_cloud(out) {
         return Err(usage("output extension must be .las or .laz"));
+    }
+    if let Some(view) = view {
+        if !is_cloud(view) {
+            return Err(usage("--view extension must be .las or .laz"));
+        }
+        if same_file_name(view, out) {
+            return Err(usage("--view and -o must be different files"));
+        }
     }
     if from_s.is_some_and(|f| f < 0.0) || to_s.is_some_and(|t| t < 0.0) {
         return Err(usage("--from and --to must be 0 or more"));
@@ -230,6 +264,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     Ok(Args {
         flight,
         out,
+        view,
         calib,
         overrides,
         zone,
@@ -250,6 +285,19 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         remove_outliers,
         progress,
     })
+}
+
+/// Whether two paths name one file, as far as the spelling tells (Windows ignores case).
+fn same_file_name(a: &Path, b: &Path) -> bool {
+    let name = |p: &Path| {
+        let p = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+        if cfg!(windows) {
+            p.to_string_lossy().replace('/', "\\").to_lowercase()
+        } else {
+            p.to_string_lossy().into_owned()
+        }
+    };
+    name(a) == name(b)
 }
 
 /// (year, day of year from 1) of a UTC date, from the time crate's own calendar.
@@ -306,10 +354,12 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         })
         .transpose()?;
     // Before the long work: the old reports are removed later, and a viewer may hold one open.
-    let old_reports = [
+    let mut old_reports = vec![
         beside(a.out, "strip_report.pdf"),
         beside(a.out, "report.html"),
     ];
+    // an earlier view of this output would show the cloud that is about to be replaced
+    old_reports.extend(a.view.map(Path::to_path_buf));
     for old in &old_reports {
         check_replaceable(old)?;
     }
@@ -429,6 +479,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         ties: ties.then(|| TieCollector::new(gcps.as_deref().unwrap_or(&[]))),
         density: None,
         writer: None,
+        view: None,
         write,
         color: None,
         pending: Default::default(),
@@ -454,7 +505,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     for old in &old_reports {
         match std::fs::remove_file(old) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(fail(format!("cannot replace the old report: {e}")));
+                return Err(fail(format!("cannot replace the old report or view: {e}")));
             }
             _ => {}
         }
@@ -476,6 +527,8 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let mut sinks = new_sinks(true, false);
     sinks.density = density;
     sinks.color = color.take();
+    let sample = |_| (ViewSample::new(VIEW_MAX_POINTS, offset_m), None);
+    sinks.view = a.view.map(sample);
     let scanned = scan_pass(
         &scan,
         &g,
@@ -507,6 +560,15 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         let _ = std::fs::remove_file(a.out);
     }
     let n = cloud?;
+    // Written at once, so that the report below cannot keep it from the user.
+    let view = match (a.view, sinks.view.take()) {
+        (Some(path), Some((sample, Some(options)))) => Some(
+            sample
+                .write(path, options)
+                .map_err(|e| fail(format!("view: {e}"))),
+        ),
+        _ => None,
+    };
     let gcp = sinks.gcp.take().map(GcpTally::finish);
     let strip = sinks.strip.take().map(StripTally::finish);
 
@@ -534,6 +596,10 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         utm.epsg(),
         start.elapsed().as_secs_f64()
     );
+    if let Some(Ok(points)) = &view {
+        let at = out.find("crs: ").unwrap_or(out.len());
+        out.insert_str(at, &format!("view_points: {points}\n"));
+    }
     let camera_calibration = if a.camera_calib.is_some() {
         "user"
     } else {
@@ -631,6 +697,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         .map_err(|e| fail(format!("cannot write output: {e}")))?;
     // Last: the cloud and the summary are complete even when the report cannot be written.
     report?;
+    view.transpose()?;
     if let Some(p) = &mut progress {
         p.report(100);
     }
@@ -761,6 +828,8 @@ struct Sinks {
     /// Filled by a pass that does not write; the writing pass drops the isolated points.
     density: Option<PointDensity>,
     writer: Option<Writer>,
+    /// The `--view` copy and the options of the file it copies.
+    view: Option<(ViewSample, Option<Options>)>,
     /// Create and fill the LAS/LAZ.
     write: bool,
     /// Colours the written points; the file is then PDRF 7.
@@ -769,8 +838,106 @@ struct Sinks {
     pending: (Vec<Point>, Vec<Vec3<Ecef>>),
 }
 
+/// A georeferenced return on its way to the tallies and the file.
+struct Georeffed {
+    r: LidarReturn,
+    angle: f64,
+    ecef: Vec3<Ecef>,
+    u: UtmPoint,
+    line_id: u16,
+    tau: f64,
+    /// Time of its packet: the creation date of the file.
+    utc: UtcDateTime,
+}
+
+/// What a worker makes of a run of packets: the counters of the returns it dropped, and the rest
+/// in file order.
+#[derive(Default)]
+struct Batch {
+    n: Counts,
+    points: Vec<Georeffed>,
+}
+
+/// The part of a pass that depends on one return only, so it runs on the worker threads.
+struct Georef<'a> {
+    c: &'a Scan<'a>,
+    g: &'a Georeferencer<'a>,
+    angles: &'a AngleTable,
+    adj: Option<&'a Adjustment>,
+    /// Of the writing pass with `--remove-outliers`: the isolated points are dropped here.
+    filter: Option<&'a PointDensity>,
+}
+
+impl Georef<'_> {
+    fn batch(&self, packets: &[Packet]) -> Batch {
+        let (c, g) = (self.c, self.g);
+        let mut out = Batch::default();
+        let n = &mut out.n;
+        for p in packets {
+            let Ok(rets) = p.returns(self.angles, c.leap, DEFAULT_MIN_RANGE_M) else {
+                n.packets_bad_utc += 1;
+                continue;
+            };
+            for r in rets {
+                n.returns += 1;
+                let t = r.time.as_ns();
+                if next_window(c.windows, t).is_none_or(|w| t < w.0) {
+                    n.outside_window += 1;
+                    continue;
+                }
+                // A channel outside 1..=32 cannot come from the reader; it counts as outside.
+                let Some(angle) = g.scan_angle_rad(&r) else {
+                    n.outside_trajectory += 1;
+                    continue;
+                };
+                if c.a.scan_angle_rad.is_some_and(|lim| angle.abs() > lim) {
+                    n.scan_angle_dropped += 1;
+                    continue;
+                }
+                let Some(ecef) = g.point(&r) else {
+                    n.outside_trajectory += 1;
+                    continue;
+                };
+                let mut u = c.utm.forward(&ecef_to_geodetic(&ecef));
+                let line_id = line_id_at(c.lines, r.time);
+                let line = usize::from(line_id)
+                    .checked_sub(1)
+                    .and_then(|i| c.lines.get(i));
+                let tau = line.map_or(0.0, |l| l.tau(r.time));
+                if let Some(adj) = self.adj {
+                    u.h_m += adj.height_m(line_id, tau);
+                }
+                if self.filter.is_some_and(|d| {
+                    d.is_isolated(u.easting_m, u.northing_m, u.h_m, OUTLIER_MAX_OTHERS)
+                }) {
+                    n.outliers_removed += 1;
+                    continue;
+                }
+                out.points.push(Georeffed {
+                    r,
+                    angle,
+                    ecef,
+                    u,
+                    line_id,
+                    tau,
+                    utc: p.utc,
+                });
+            }
+        }
+        out
+    }
+}
+
+/// The first window that does not end before `t`.
+fn next_window(windows: &[(i64, i64)], t: i64) -> Option<&(i64, i64)> {
+    windows.get(windows.partition_point(|w| w.1 < t))
+}
+
 /// Georeference every return of the `.hesai` file once. With `adj` the heights get the line
 /// correction `a + b tau` (the boresight correction is already in `g`).
+///
+/// The calling thread reads the packets and feeds the sinks; worker threads georeference. Batches
+/// go round the workers and are taken back in the same turn, so everything stays in file order.
 fn scan_pass(
     c: &Scan,
     g: &Georeferencer,
@@ -778,161 +945,211 @@ fn scan_pass(
     k: &mut Sinks,
     mut progress: Option<(&mut Progress, i64)>,
 ) -> Result<Counts, CliError> {
-    let (a, leap) = (c.a, c.leap);
+    let leap = c.leap;
     let hi = c.windows.last().map_or(i64::MIN, |w| w.1);
-    // the first window that does not end before `t`
-    let next = |t: i64| c.windows.get(c.windows.partition_point(|w| w.1 < t));
     let mut reader = HesaiReader::new(BufReader::with_capacity(1 << 20, open(c.hesai, "hesai")?))
         .map_err(|e| fail(format!("hesai: {e}")))?;
     let angles = reader.angles().clone();
+    let filter = if k.write { k.density.take() } else { None };
+    let georef = Georef {
+        c,
+        g,
+        angles: &angles,
+        adj,
+        filter: filter.as_ref(),
+    };
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_WORKERS);
     let mut n = Counts::default();
-    // shortcut: single-threaded; parallelism is left out until measurement shows a need.
-    while let Some(p) = reader
-        .next_packet()
-        .map_err(|e| fail(format!("hesai: {e}")))?
-    {
-        n.packets += 1;
-        let Ok(t_pkt) = GpsTime::from_utc(&p.utc, leap) else {
-            n.packets_bad_utc += 1;
-            continue;
-        };
-        // Returns lie up to a few ms before their packet time: stop only once well past the last window.
-        if t_pkt.as_ns() > hi.saturating_add(PACKET_MARGIN_NS) {
-            break;
-        }
-        // Packets well outside every window cannot hold returns in one: skip them unparsed.
-        if next(t_pkt.as_ns().saturating_sub(PACKET_MARGIN_NS))
-            .is_none_or(|w| t_pkt.as_ns() < w.0.saturating_sub(PACKET_MARGIN_NS))
-        {
-            continue;
-        }
-        if let Some((progress, pass)) = &mut progress {
-            progress.report(progress.percent(*pass, t_pkt.as_ns(), c.span));
-        }
-        let Ok(rets) = p.returns(&angles, leap, DEFAULT_MIN_RANGE_M) else {
-            n.packets_bad_utc += 1;
-            continue;
-        };
-        for r in rets {
-            n.returns += 1;
-            if next(r.time.as_ns()).is_none_or(|w| r.time.as_ns() < w.0) {
-                n.outside_window += 1;
-                continue;
-            }
-            // A channel outside 1..=32 cannot come from the reader; it counts as outside.
-            let Some(angle) = g.scan_angle_rad(&r) else {
-                n.outside_trajectory += 1;
-                continue;
-            };
-            if a.scan_angle_rad.is_some_and(|lim| angle.abs() > lim) {
-                n.scan_angle_dropped += 1;
-                continue;
-            }
-            let Some(ecef) = g.point(&r) else {
-                n.outside_trajectory += 1;
-                continue;
-            };
-            let mut u = c.utm.forward(&ecef_to_geodetic(&ecef));
-            let line_id = line_id_at(c.lines, r.time);
-            let line = usize::from(line_id)
-                .checked_sub(1)
-                .and_then(|i| c.lines.get(i));
-            let tau = line.map_or(0.0, |l| l.tau(r.time));
-            if let Some(adj) = adj {
-                u.h_m += adj.height_m(line_id, tau);
-            }
-            if let Some(d) = &mut k.density {
-                if !k.write {
-                    d.add(u.easting_m, u.northing_m, u.h_m);
-                    continue;
-                }
-                if d.is_isolated(u.easting_m, u.northing_m, u.h_m, OUTLIER_MAX_OTHERS) {
-                    n.outliers_removed += 1;
-                    continue;
-                }
-            }
-            let single = r.number_of_returns == 1;
-            if let Some(t) = &mut k.gcp {
-                t.add(u.easting_m, u.northing_m, u.h_m, line_id);
-            }
-            // Single returns only: hard surfaces and ground, fewer vegetation points.
-            if let Some(t) = k.strip.as_mut().filter(|_| single) {
-                t.add(u.easting_m, u.northing_m, u.h_m, line_id);
-            }
-            if let Some(t) = &mut k.ties
-                && t.wants(u.easting_m, u.northing_m, line_id, single)
-            {
-                let j = g
-                    .height_jacobian(&r)
-                    .ok_or_else(|| fail("no pose for a georeferenced return"))?;
-                let p = TiePoint { tau, z_m: u.h_m, j };
-                t.add(u.easting_m, u.northing_m, line_id, single, p);
-            }
-            n.points_written += 1;
-            if !k.write {
-                continue;
-            }
-            // Created at the first point: its return lies inside the trajectory, so its packet
-            // carries a real date (not a pre-lock virtual one); the system clock is never used.
-            let w = match &mut k.writer {
-                Some(w) => w,
-                None => k.writer.insert(
-                    Writer::create(
-                        a.out,
-                        Options {
-                            color: k.color.is_some(),
-                            offset_m: c.offset_m,
-                            wkt: c.wkt.to_string(),
-                            creation_date: creation_date(&p.utc)?,
-                        },
-                    )
-                    .map_err(|e| fail(e.to_string()))?,
-                ),
-            };
-            let mut point = Point {
-                x: u.easting_m,
-                y: u.northing_m,
-                z: u.h_m,
-                gps_time: r.time,
-                intensity: u16::from(r.reflectivity) * INTENSITY_SCALE,
-                return_number: r.return_number,
-                number_of_returns: r.number_of_returns,
-                scan_angle_rad: angle,
-                point_source_id: line_id,
-                rgb: None,
-            };
-            match &mut k.color {
-                // The point before the strip height correction: consistent with the photo poses.
-                Some(ColorSource::Photos(c)) => {
-                    k.pending.0.push(point);
-                    k.pending.1.push(ecef);
-                    if k.pending.0.len() >= COLOR_BATCH {
-                        write_colored(w, c, &mut k.pending)?;
+    std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                let (send_work, work) = mpsc::channel::<Vec<Packet>>();
+                let (send_done, done) = mpsc::channel();
+                let georef = &georef;
+                s.spawn(move || {
+                    for packets in work {
+                        if send_done.send(georef.batch(&packets)).is_err() {
+                            break;
+                        }
                     }
-                }
-                Some(ColorSource::Ortho {
-                    map,
-                    colored,
-                    uncolored,
-                }) => {
-                    // Looked up at the position the file will hold (rounded to the LAS scale).
-                    let stored = |v: f64, o: f64| o + ((v - o) / SCALE_M).round() * SCALE_M;
-                    let rgb = map.sample(
-                        stored(point.x, c.offset_m[0]),
-                        stored(point.y, c.offset_m[1]),
-                    );
-                    *(if rgb.is_some() { colored } else { uncolored }) += 1;
-                    point.rgb = Some(las_rgb(rgb));
-                    w.write(&point).map_err(|e| fail(e.to_string()))?;
-                }
-                None => w.write(&point).map_err(|e| fail(e.to_string()))?,
+                });
+                (send_work, done)
+            })
+            .collect();
+        let stopped = || fail("a georeferencing thread stopped");
+        // batches handed out and batches taken back
+        let (mut sent, mut taken) = (0usize, 0usize);
+        let take = |taken: &mut usize, n: &mut Counts, k: &mut Sinks| {
+            let batch = workers[*taken % threads].1.recv().map_err(|_| stopped())?;
+            *taken += 1;
+            consume(c, g, k, n, batch)
+        };
+        let mut packets = Vec::with_capacity(BATCH_PACKETS);
+        let failed = loop {
+            let p = match reader.next_packet() {
+                Ok(Some(p)) => p,
+                Ok(None) => break None,
+                // reported after the packets before it, as their errors come first
+                Err(e) => break Some(fail(format!("hesai: {e}"))),
+            };
+            n.packets += 1;
+            let Ok(t_pkt) = GpsTime::from_utc(&p.utc, leap) else {
+                n.packets_bad_utc += 1;
+                continue;
+            };
+            let t = t_pkt.as_ns();
+            // Returns lie up to a few ms before their packet time: stop only once well past the last window.
+            if t > hi.saturating_add(PACKET_MARGIN_NS) {
+                break None;
             }
+            // Packets well outside every window cannot hold returns in one: skip them unparsed.
+            if next_window(c.windows, t.saturating_sub(PACKET_MARGIN_NS))
+                .is_none_or(|w| t < w.0.saturating_sub(PACKET_MARGIN_NS))
+            {
+                continue;
+            }
+            if let Some((progress, pass)) = &mut progress {
+                progress.report(progress.percent(*pass, t, c.span));
+            }
+            packets.push(p);
+            if packets.len() == BATCH_PACKETS {
+                let full = std::mem::replace(&mut packets, Vec::with_capacity(BATCH_PACKETS));
+                workers[sent % threads]
+                    .0
+                    .send(full)
+                    .map_err(|_| stopped())?;
+                sent += 1;
+                if sent - taken == threads * BATCHES_PER_WORKER {
+                    take(&mut taken, &mut n, k)?;
+                }
+            }
+        };
+        if !packets.is_empty() {
+            workers[sent % threads]
+                .0
+                .send(packets)
+                .map_err(|_| stopped())?;
+            sent += 1;
         }
-    }
+        while taken < sent {
+            take(&mut taken, &mut n, k)?;
+        }
+        failed.map_or(Ok(()), Err)
+    })?;
     if let (Some(w), Some(ColorSource::Photos(c))) = (&mut k.writer, &mut k.color) {
-        write_colored(w, c, &mut k.pending)?;
+        write_colored(w, c, &mut k.pending, &mut k.view)?;
     }
     Ok(n)
+}
+
+/// Feed one batch to the sinks: the part of a pass that depends on the order of the returns.
+fn consume(
+    c: &Scan,
+    g: &Georeferencer,
+    k: &mut Sinks,
+    n: &mut Counts,
+    batch: Batch,
+) -> Result<(), CliError> {
+    let a = c.a;
+    n.add(&batch.n);
+    for Georeffed {
+        r,
+        angle,
+        ecef,
+        u,
+        line_id,
+        tau,
+        utc,
+    } in batch.points
+    {
+        // the counting pass of `--remove-outliers`
+        if !k.write
+            && let Some(d) = &mut k.density
+        {
+            d.add(u.easting_m, u.northing_m, u.h_m);
+            continue;
+        }
+        let single = r.number_of_returns == 1;
+        if let Some(t) = &mut k.gcp {
+            t.add(u.easting_m, u.northing_m, u.h_m, line_id);
+        }
+        // Single returns only: hard surfaces and ground, fewer vegetation points.
+        if let Some(t) = k.strip.as_mut().filter(|_| single) {
+            t.add(u.easting_m, u.northing_m, u.h_m, line_id);
+        }
+        if let Some(t) = &mut k.ties
+            && t.wants(u.easting_m, u.northing_m, line_id, single)
+        {
+            let j = g
+                .height_jacobian(&r)
+                .ok_or_else(|| fail("no pose for a georeferenced return"))?;
+            let p = TiePoint { tau, z_m: u.h_m, j };
+            t.add(u.easting_m, u.northing_m, line_id, single, p);
+        }
+        n.points_written += 1;
+        if !k.write {
+            continue;
+        }
+        // Created at the first point: its return lies inside the trajectory, so its packet
+        // carries a real date (not a pre-lock virtual one); the system clock is never used.
+        let w = match &mut k.writer {
+            Some(w) => w,
+            None => {
+                let options = Options {
+                    color: k.color.is_some(),
+                    offset_m: c.offset_m,
+                    wkt: c.wkt.to_string(),
+                    creation_date: creation_date(&utc)?,
+                };
+                if let Some((_, o)) = &mut k.view {
+                    *o = Some(options.clone());
+                }
+                k.writer
+                    .insert(Writer::create(a.out, options).map_err(|e| fail(e.to_string()))?)
+            }
+        };
+        let mut point = Point {
+            x: u.easting_m,
+            y: u.northing_m,
+            z: u.h_m,
+            gps_time: r.time,
+            intensity: u16::from(r.reflectivity) * INTENSITY_SCALE,
+            return_number: r.return_number,
+            number_of_returns: r.number_of_returns,
+            scan_angle_rad: angle,
+            point_source_id: line_id,
+            rgb: None,
+        };
+        match &mut k.color {
+            // The point before the strip height correction: consistent with the photo poses.
+            Some(ColorSource::Photos(c)) => {
+                k.pending.0.push(point);
+                k.pending.1.push(ecef);
+                if k.pending.0.len() >= COLOR_BATCH {
+                    write_colored(w, c, &mut k.pending, &mut k.view)?;
+                }
+            }
+            Some(ColorSource::Ortho {
+                map,
+                colored,
+                uncolored,
+            }) => {
+                // Looked up at the position the file will hold (rounded to the LAS scale).
+                let stored = |v: f64, o: f64| o + ((v - o) / SCALE_M).round() * SCALE_M;
+                let rgb = map.sample(
+                    stored(point.x, c.offset_m[0]),
+                    stored(point.y, c.offset_m[1]),
+                );
+                *(if rgb.is_some() { colored } else { uncolored }) += 1;
+                point.rgb = Some(las_rgb(rgb));
+                write_point(w, &mut k.view, &point)?;
+            }
+            None => write_point(w, &mut k.view, &point)?,
+        }
+    }
+    Ok(())
 }
 
 /// 8-bit colour as stored in LAS; black without one.
@@ -940,17 +1157,31 @@ fn las_rgb(rgb: Option<[u8; 3]>) -> [u16; 3] {
     rgb.map_or([0; 3], |v| v.map(|v| u16::from(v) * COLOR_SCALE))
 }
 
+/// To the cloud and, with `--view`, to its thinned copy.
+fn write_point(
+    w: &mut Writer,
+    view: &mut Option<(ViewSample, Option<Options>)>,
+    p: &Point,
+) -> Result<(), CliError> {
+    w.write(p).map_err(|e| fail(e.to_string()))?;
+    if let Some((sample, _)) = view {
+        sample.push(p);
+    }
+    Ok(())
+}
+
 /// Colour the waiting points (black where no photo covers them) and write them in order.
 fn write_colored(
     w: &mut Writer,
     c: &mut Photos,
     (points, ecef): &mut (Vec<Point>, Vec<Vec3<Ecef>>),
+    view: &mut Option<(ViewSample, Option<Options>)>,
 ) -> Result<(), CliError> {
     let colors = c.colors(ecef).map_err(|e| fail(e.to_string()))?;
     ecef.clear();
     for (mut p, rgb) in points.drain(..).zip(colors) {
         p.rgb = Some(las_rgb(rgb));
-        w.write(&p).map_err(|e| fail(e.to_string()))?;
+        write_point(w, view, &p)?;
     }
     Ok(())
 }

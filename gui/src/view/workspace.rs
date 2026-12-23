@@ -664,7 +664,14 @@ impl App {
             return;
         }
         match &wanted {
-            Some(path) => viewer.load(ctx, path.clone()),
+            Some(path) => {
+                let view = self
+                    .project
+                    .as_ref()
+                    .zip(self.selected)
+                    .and_then(|(p, i)| p.view_file(i));
+                viewer.load(ctx, path.clone(), view);
+            }
             None => viewer.clear(),
         }
         self.shown = wanted;

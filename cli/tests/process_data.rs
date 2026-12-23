@@ -115,6 +115,28 @@ fn flight(sample: &str, stem: &str) {
     assert!(clean.contains(&format!("outliers_removed: {removed}\npoints_written: ")));
     println!("{sample}: outliers_removed={removed}");
 
+    // the view copy changes nothing else; here the window is small enough to be copied whole
+    let view = tmp.join("v.laz");
+    let out = process(
+        dir,
+        calib,
+        &b,
+        &["--view", view.to_str().expect("utf-8 path")],
+    );
+    assert!(out.status.success());
+    let with_view = String::from_utf8(out.stdout).expect("utf-8 output");
+    assert_eq!(bytes, fs::read(&b).expect("read laz"));
+    assert_eq!(count(&with_view, "view_points"), written.min(5_000_000));
+    assert!(with_view.contains(&format!("points_written: {written}\nview_points: ")));
+    if written <= 5_000_000 {
+        // the same file but for the header bounds, which follow the stored coordinates
+        let mut a = bytes.clone();
+        let mut v = fs::read(&view).expect("read view");
+        a[179..227].fill(0);
+        v[179..227].fill(0);
+        assert_eq!(a, v, "view differs from the cloud");
+    }
+
     // a narrow scan-angle window keeps fewer points
     let out = process(dir, calib, &b, &["--scan-angle", "30"]);
     assert!(out.status.success());

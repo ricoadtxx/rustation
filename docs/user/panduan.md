@@ -94,6 +94,8 @@ Pengaturan berlaku untuk seluruh proyek. Di dalam dialog, **Pengaturan untuk** m
 
 **Pengaturan** > **Umum** > **Hapus titik outlier saat proses** (perlu proyek terbuka) menyala secara bawaan dan berlaku setelah **Simpan**. Titik terpencil, misalnya pantulan jauh di bawah tanah atau di atas permukaan, tidak ditulis ke hasil, jadi tampilan 3D dan ekspor sama-sama bersih. Gugusan palsu yang rapat, seperti kawanan burung atau kelompok multipath, tetap ada. Tepi sapuan yang jarang bisa kehilangan titik. Data mentah tidak disentuh, dan proses lebih lama karena berkas mentah dibaca sekali lagi. Penerbangan yang diproses sebelumnya, atau dengan pilihan lain, menampilkan **Proses lagi**.
 
+Folder hasil juga memuat `<penerbangan>_view.las`, salinan kecil yang hanya dipakai agar hasil cepat tampil di 3D. Berkas itu boleh dihapus; aplikasi lalu membaca berkas penuh.
+
 ### Penerbangan lama
 
 Beranda punya tab kedua, **Penerbangan lama**. Tekan **Tambah folder data** dan pilih folder yang berisi penerbangan lama. RUSTATION mencari folder penerbangan sampai 3 tingkat di bawahnya (paling banyak 5000 folder per pemindaian; bila batas itu tercapai, layar mengatakannya) dan menampilkannya dari yang terbaru, dengan tanggal dan jam UTC, ukuran, ada tidaknya berkas SBET atau LAS/LAZ di folder penerbangan, dan proyek terakhir yang sudah memuatnya. Kolom cari menyaring daftar. Centang penerbangan yang diinginkan, tekan **Tambah ke proyek**, lalu pilih proyek terakhir atau **Proyek baru**. Menghapus folder data dari daftar, atau apa pun di tab ini, tidak pernah mengubah berkas di disk.

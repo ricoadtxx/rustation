@@ -57,6 +57,11 @@ pub const CUT: &str = "report_cut";
 /// Report line that names the folder of a finished result.
 pub const OUTPUT: &str = "output: ";
 
+/// The view copy in a result folder, `<name>_view.las`.
+pub(crate) fn view_name(flight: &str) -> String {
+    format!("{flight}_view.las")
+}
+
 /// The first and last lines within the limits, with [`CUT`] where the middle was. The end of a
 /// report holds the GCP and strip numbers, so the last line always stays.
 pub(crate) fn cut(lines: &[String], max_lines: usize, max_bytes: usize) -> Vec<String> {
@@ -728,6 +733,16 @@ impl Project {
         // the report comes from a file: only a plain folder name of the output folder
         let output = f.made_in.as_ref().unwrap_or(&self.output);
         valid_name(folder).then(|| output.join(folder).join(format!("{}.laz", f.name)))
+    }
+
+    /// The thinned copy of that result which `process` writes for the 3D view, and the number of
+    /// points of the whole cloud. `None` when the report does not give the number; the file
+    /// itself may be missing (results of earlier versions).
+    pub fn view_file(&self, i: usize) -> Option<(PathBuf, u64)> {
+        let f = self.flights.get(i)?;
+        let total = strip_report::value(&f.report, "points_written")?;
+        let file = self.result_file(i)?;
+        Some((file.with_file_name(view_name(&f.name)), total.parse().ok()?))
     }
 
     /// Whether flight `i` has a published result made with a solved strip adjustment; a failed

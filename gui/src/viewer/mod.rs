@@ -9,6 +9,7 @@ mod timeline;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Align2, Color32, Key, Mesh, PointerButton, Pos2, Rect, RichText, Role, Sense, Shape,
@@ -28,6 +29,9 @@ use rustation_time::GpsTime;
 
 pub const DEFAULT_MAX_POINTS: usize = 5_000_000;
 pub const MAX_POINTS_LIMIT: usize = 20_000_000;
+
+/// A load shorter than this shows no progress: a flash of it looks like a fault.
+const LOADING_SHOWN_AFTER: Duration = Duration::from_secs(1);
 
 /// Keyboard step in logical pixels of equivalent drag, and in scroll units.
 const KEY_DRAG: f64 = 20.0;
@@ -75,6 +79,8 @@ struct Drag {
 }
 
 struct Scene {
+    /// The flight folder it was loaded for.
+    flight: Option<PathBuf>,
     info: Info,
     chunks: Arc<gpu::Chunks>,
 }
@@ -86,6 +92,8 @@ pub struct Viewer {
     camera: camera::Camera,
     scene: Option<Scene>,
     load: Option<load::Load<gpu::Chunks>>,
+    /// When that load began.
+    load_started: Instant,
     error: Option<load::Failure>,
     mode: Option<ColorMode>,
     point_size: PointSize,
@@ -125,6 +133,7 @@ impl Viewer {
             camera: camera::Camera::default(),
             scene: None,
             load: None,
+            load_started: Instant::now(),
             error: None,
             mode: None,
             point_size: PointSize::default(),
@@ -234,9 +243,10 @@ impl Viewer {
         self.info = rows;
     }
 
-    /// How far the running load is, `0..=1`.
+    /// How far the running load is, `0..=1`; `None` while it is too young to be mentioned.
     pub fn cloud_progress(&self) -> Option<f32> {
-        self.load.as_ref().map(load::Load::progress)
+        let load = self.load.as_ref()?;
+        (self.load_started.elapsed() >= LOADING_SHOWN_AFTER).then(|| load.progress())
     }
 
     /// Points shown and in the file, of the loaded cloud.
@@ -249,12 +259,19 @@ impl Viewer {
         self.max_points = max_points.clamp(1, MAX_POINTS_LIMIT);
     }
 
-    /// Starts loading `path` in the background, replacing the current cloud.
-    pub fn load(&mut self, ctx: &egui::Context, path: PathBuf) {
+    /// Starts loading `path` in the background. `view` is a thinned copy to show in its place and
+    /// the number of points of `path`. A cloud of the same flight stays until the new one is ready.
+    pub fn load(&mut self, ctx: &egui::Context, path: PathBuf, view: Option<(PathBuf, u64)>) {
+        let kept = self.scene.take().filter(|s| s.flight == self.flight);
         self.clear();
+        self.scene = kept;
+        self.load_started = Instant::now();
+        // shows the progress on time even if the reader is silent
+        ctx.request_repaint_after(LOADING_SHOWN_AFTER);
         let (ctx, device) = (ctx.clone(), self.device.clone());
         self.load = Some(load::Load::start(
             path,
+            view,
             self.max_points,
             move || ctx.request_repaint(),
             move |vertices| gpu::upload(&device, vertices),
@@ -281,12 +298,17 @@ impl Viewer {
             None => return,
             Some(Ok((info, chunks))) => {
                 self.scene = Some(Scene {
+                    flight: self.flight.clone(),
                     info,
                     chunks: Arc::new(chunks),
                 });
                 self.needs_fit |= !self.moved;
             }
-            Some(Err(message)) => self.error = Some(message),
+            Some(Err(message)) => {
+                // the cloud kept during the load is not this result
+                self.scene = None;
+                self.error = Some(message);
+            }
         }
         self.load = None;
     }
@@ -712,12 +734,15 @@ impl Viewer {
         if self.load.is_some() && self.track.is_some() {
             return;
         }
-        let text = if let Some(load) = &self.load {
-            format!(
-                "{} {:.0}%",
-                Text::ViewerLoading.get(lang),
-                load.progress() * 100.0
-            )
+        // a cloud kept while its successor loads stays clear of the message
+        if self.load.is_some() && self.scene.is_some() {
+            return;
+        }
+        let text = if self.load.is_some() {
+            let Some(progress) = self.cloud_progress() else {
+                return;
+            };
+            format!("{} {:.0}%", Text::ViewerLoading.get(lang), progress * 100.0)
         } else if let Some(error) = &self.error {
             match error {
                 load::Failure::Missing => Text::ResultGone.get(lang).to_owned(),

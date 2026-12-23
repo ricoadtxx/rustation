@@ -196,6 +196,12 @@ fn process_usage_errors_exit_2() {
         vec!["process", "d", "-o", "o.laz", "--strips", "--strips"],
         vec!["process", "d", "-o", "o.laz", "--adjust", "--adjust"],
         vec![
+            "process", "d", "-o", "o.laz", "--view", "v.laz", "--view", "w.laz",
+        ],
+        vec!["process", "d", "-o", "o.laz", "--view", "v.xyz"],
+        vec!["process", "d", "-o", "o.laz", "--view", "o.laz"],
+        vec!["process", "d", "-o", "o.laz", "--view"],
+        vec![
             "process",
             "d",
             "-o",

@@ -1,7 +1,9 @@
 //! Runs the pipeline as child processes, one flight at a time.
 
 use crate::options::{self, Values};
-use crate::project::{CUT, Flight, OUTPUT, Project, State, UNFINISHED, check_flight, cut};
+use crate::project::{
+    CUT, Flight, OUTPUT, Project, State, UNFINISHED, check_flight, cut, view_name,
+};
 use crate::station::same_file;
 use crate::yaml::FileError;
 use std::collections::{BTreeMap, VecDeque};
@@ -96,6 +98,7 @@ impl Job {
             process.extend(["--trajectory".into(), file(".sbet")]);
         }
         process.extend(options::process_args(&values));
+        process.extend(["--view".into(), temp.join(view_name(name)).into()]);
         let lines = flight.lines.clone().map(|rows| {
             let path = temp.join(format!("{name}_lines.txt"));
             process.extend(["--lines".into(), path.clone().into()]);
@@ -1568,6 +1571,8 @@ mod tests {
             let cmd = command(Path::new("rustation"), "", &job.steps[0]);
             let mut want = vec!["process".as_ref(), folder, "-o".as_ref(), laz.as_os_str()];
             want.extend(extra.iter().map(std::ffi::OsStr::new));
+            let view = job.temp.join("f0_view.las");
+            want.extend(["--view".as_ref(), view.as_os_str()]);
             want.push("--progress".as_ref());
             assert_eq!(cmd.get_args().collect::<Vec<_>>(), want);
         }
@@ -1594,6 +1599,8 @@ mod tests {
                 folder.as_os_str(),
                 "-o".as_ref(),
                 laz.as_os_str(),
+                "--view".as_ref(),
+                job.temp.join("f0_view.las").as_os_str(),
                 "--progress".as_ref()
             ]
         );
@@ -1612,8 +1619,8 @@ mod tests {
         }
         p.options.insert(Field::Adjust, "yes".into());
         let mut job = Job::new(&p.flights[0], &p.output, p.effective(0)).unwrap();
-        let [laz, sbet, yaml] =
-            [".laz", ".sbet", "_overrides.yaml"].map(|x| job.temp.join(format!("f0{x}")));
+        let [laz, sbet, yaml, view] = [".laz", ".sbet", "_overrides.yaml", "_view.las"]
+            .map(|x| job.temp.join(format!("f0{x}")));
         let want = |list: &[&std::ffi::OsStr]| {
             list.iter()
                 .map(|&a| a.to_owned())
@@ -1640,6 +1647,8 @@ mod tests {
                     sbet.as_ref(),
                     "--adjust".as_ref(),
                     "--remove-outliers".as_ref(),
+                    "--view".as_ref(),
+                    view.as_ref(),
                     "--overrides".as_ref(),
                     yaml.as_ref(),
                     "--progress".as_ref(),
