@@ -10,7 +10,7 @@ use rustation_gui::options::{self, Axis, DATUMS, Field, Problem, Values};
 use rustation_gui::probe::Files;
 use rustation_gui::project::Project;
 use rustation_gui::station::{
-    self, AutoBase, LONG_BASELINE_M, Looks, SbetRefusal, Station, check_sbet_file,
+    self, AutoBase, BaseReport, LONG_BASELINE_M, Looks, SbetRefusal, Station, check_sbet_file,
 };
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
@@ -58,8 +58,6 @@ pub struct Wizard {
     files: Files,
     looked: Option<Key>,
     looking: Option<(Key, Receiver<(Looks, Files)>)>,
-    /// The base file found in the flight folder was put into the field once.
-    filled: bool,
     message: Option<String>,
     /// "Make SBET" was pressed and waits for the file checks.
     go: bool,
@@ -94,7 +92,6 @@ impl Wizard {
             files: Files::new(),
             looked: None,
             looking: None,
-            filled: false,
             message: None,
             go: false,
         })
@@ -158,17 +155,6 @@ impl Wizard {
                 Err(TryRecvError::Empty) => return,
             }
         }
-        let folder = &self.flights[0].folder;
-        if !self.filled
-            && self
-                .values
-                .get(&Field::BaseObs)
-                .is_none_or(String::is_empty)
-            && let Some(AutoBase::One(path)) = self.auto(folder)
-        {
-            self.values.insert(Field::BaseObs, path);
-            self.filled = true;
-        }
         let key = (
             options::get(&self.values, Field::BaseObs).to_owned(),
             self.others,
@@ -194,13 +180,6 @@ impl Wizard {
             ctx.request_repaint();
         });
         self.looking = Some((key, receive));
-    }
-
-    /// The base file the pipeline would take for the flight in `folder` with the field empty.
-    fn auto(&self, folder: &Path) -> Option<AutoBase> {
-        let mut v = self.values.clone();
-        v.remove(&Field::BaseObs);
-        station::station(&v, folder, &self.looks)?.base?.auto
     }
 
     fn station(&self, t: &Target) -> Option<Station> {
@@ -251,8 +230,8 @@ impl Wizard {
             let found = self.station(t).ok_or(Block::Checking)?;
             if let Some(&(f, why)) = found.problems.iter().find(|p| of_page(&p.0)) {
                 let problem = text::field_problem(lang, f, why);
-                return Err(Block::Wrong(match i {
-                    0 => problem,
+                return Err(Block::Wrong(match (self.others, i) {
+                    (false, 0) => problem,
                     _ => format!("{}: {problem}", t.name),
                 }));
             }
@@ -313,6 +292,26 @@ fn notes_ui(ui: &mut egui::Ui, notes: &Notes) {
 /// One line of the form: label, field, and the note at the right of its field, or below it when
 /// there is no room for a note column.
 fn row(ui: &mut egui::Ui, label: &str, notes: &Notes, field: impl FnOnce(&mut egui::Ui, egui::Id)) {
+    form_row(ui, label, notes, false, field);
+}
+
+/// A [`row`] for a path: its field takes the note column too, the notes go below.
+fn long_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    notes: &Notes,
+    field: impl FnOnce(&mut egui::Ui, egui::Id),
+) {
+    form_row(ui, label, notes, true, field);
+}
+
+fn form_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    notes: &Notes,
+    long: bool,
+    field: impl FnOnce(&mut egui::Ui, egui::Id),
+) {
     let column = |ui: &mut egui::Ui, width: f32, add: &mut dyn FnMut(&mut egui::Ui)| {
         ui.vertical(|ui| {
             ui.set_width(width);
@@ -321,11 +320,12 @@ fn row(ui: &mut egui::Ui, label: &str, notes: &Notes, field: impl FnOnce(&mut eg
     };
     ui.horizontal_top(|ui| {
         let gap = ui.spacing().item_spacing.x;
-        let wide = ui.available_width()
+        let room = ui.available_width()
             >= style::WIZARD_LABEL_WIDTH
                 + style::WIZARD_FIELD_WIDTH
                 + style::WIZARD_NOTE_MIN
                 + 2.0 * gap;
+        let wide = room && !long;
         let mut id = egui::Id::NULL;
         column(ui, style::WIZARD_LABEL_WIDTH, &mut |ui| {
             id = ui.label(RichText::new(label).color(style::MUTED)).id;
@@ -358,6 +358,7 @@ fn path_row(
     lang: Lang,
     what: &str,
     value: &mut String,
+    hint: &str,
     id: egui::Id,
     changed: &mut bool,
 ) -> bool {
@@ -366,7 +367,9 @@ fn path_row(
         let width = ui.available_width() - style::WIZARD_BROWSE_SPACE - gap;
         let height = ui.spacing().interact_size.y;
         ui.allocate_ui(egui::vec2(width, height), |ui| {
-            let field = egui::TextEdit::singleline(value).desired_width(f32::INFINITY);
+            let field = egui::TextEdit::singleline(value)
+                .hint_text(hint)
+                .desired_width(f32::INFINITY);
             *changed = ui.add(field).labelled_by(id).changed();
         });
         browse_button(ui, lang, what)
@@ -448,34 +451,79 @@ fn position_notes(lang: Lang, found: Option<&Station>, notes: &mut Notes) {
     }
 }
 
+/// The marker of the base file and whether it covers the flight.
+fn base_notes(lang: Lang, base: &BaseReport) -> Notes {
+    let mut notes = Notes::new();
+    let file = base.file.as_ref();
+    if let Some(name) = file.and_then(|f| f.marker.as_ref()) {
+        notes.push((text::marker(lang, name), style::MUTED));
+    }
+    match base.covers {
+        Some(true) => notes.push(muted(lang, Text::SpanCovers)),
+        Some(false) => notes.push((Text::SpanShort.get(lang).to_owned(), style::WARN)),
+        None if file.is_some() => notes.push(muted(lang, Text::SpanUnknown)),
+        // without a file to read, what is wrong is said with the problems
+        None if matches!(base.auto, Some(AutoBase::None | AutoBase::Many)) => {}
+        None => notes.push((Text::NoBaseHeader.get(lang).to_owned(), style::WARN)),
+    }
+    notes
+}
+
+/// The antenna height of the header, or that there is none where one is needed.
+fn antenna_note(lang: Lang, base: &BaseReport, typed_height: bool) -> Option<(String, Color32)> {
+    match base.file.as_ref()?.antenna_height_m {
+        Some(h) => {
+            let used = if typed_height {
+                Text::AntennaNotUsed
+            } else {
+                Text::AntennaUsed
+            };
+            Some((text::antenna_header(lang, h, used), style::MUTED))
+        }
+        None if !typed_height => Some((Text::NoAntennaHeader.get(lang).to_owned(), style::WARN)),
+        None => None,
+    }
+}
+
+/// What is wrong or doubtful for one flight, for the list on the last page.
+fn flight_notes(lang: Lang, w: &Wizard, t: &Target) -> Notes {
+    let Some(found) = w.station(t) else {
+        return vec![muted(lang, Text::CheckingFiles)];
+    };
+    let mut notes: Notes = found
+        .problems
+        .iter()
+        .map(|&(f, why)| (text::field_problem(lang, f, why), style::ERROR))
+        .collect();
+    let mut more = Notes::new();
+    position_notes(lang, Some(&found), &mut more);
+    if let Some(base) = &found.base {
+        more.extend(base_notes(lang, base));
+        let typed_height = options::relevant(&w.values, Field::AntennaH);
+        more.extend(antenna_note(lang, base, typed_height));
+    }
+    notes.extend(more.into_iter().filter(|n| n.1 != style::MUTED));
+    notes
+}
+
 fn base_page(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, pick: &mut Option<Pick>) {
     let found = w.station(&w.flights[0]);
     let base = found.as_ref().and_then(|s| s.base.as_ref());
-    let file = base.and_then(|b| b.file.as_ref());
+    // shown in the empty field, never stored: each flight takes the file of its own folder
+    let auto = match base.and_then(|b| b.auto.as_ref()) {
+        // only the name: it is in the flight folder, and a whole path would be cut off
+        Some(AutoBase::One(path)) => Path::new(path).file_name().and_then(|n| n.to_str()),
+        _ => None,
+    };
 
     let mut notes = Notes::new();
-    match w.auto(&w.flights[0].folder) {
-        Some(AutoBase::One(path)) if path == options::get(&w.values, Field::BaseObs) => {
-            notes.push(muted(lang, Text::FoundInFlight));
-        }
-        _ => {}
+    if auto.is_some() {
+        notes.push(muted(lang, Text::FoundInFlight));
     }
     match base {
+        Some(base) => notes.extend(base_notes(lang, base)),
         None if found.is_none() => notes.push(muted(lang, Text::CheckingFiles)),
         None => {}
-        Some(base) => {
-            if let Some(name) = file.and_then(|f| f.marker.as_ref()) {
-                notes.push((text::marker(lang, name), style::MUTED));
-            }
-            match base.covers {
-                Some(true) => notes.push(muted(lang, Text::SpanCovers)),
-                Some(false) => notes.push((Text::SpanShort.get(lang).to_owned(), style::WARN)),
-                None if file.is_some() => notes.push(muted(lang, Text::SpanUnknown)),
-                // without a file to read, what is wrong is said below
-                None if matches!(base.auto, Some(AutoBase::None | AutoBase::Many)) => {}
-                None => notes.push((Text::NoBaseHeader.get(lang).to_owned(), style::WARN)),
-            }
-        }
     }
     for &(f, why) in found.iter().flat_map(|s| &s.problems) {
         if f == Field::BaseObs {
@@ -484,10 +532,11 @@ fn base_page(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, pick: &mut Option<Pi
     }
     notes.push(muted(lang, Text::NoteBaseObs));
     let label = Text::LabelBaseObs.get(lang);
-    row(ui, label, &notes, |ui, id| {
+    long_row(ui, label, &notes, |ui, id| {
         let mut s = w.values.get(&Field::BaseObs).cloned().unwrap_or_default();
         let mut changed = false;
-        if path_row(ui, lang, label, &mut s, id, &mut changed) {
+        let hint = auto.unwrap_or_default();
+        if path_row(ui, lang, label, &mut s, hint, id, &mut changed) {
             *pick = Some(Pick::SbetBase);
         }
         if changed {
@@ -571,20 +620,7 @@ fn base_page(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, pick: &mut Option<Pi
     });
     let typed_height = options::relevant(&w.values, Field::AntennaH);
     let mut notes = Notes::new();
-    match file.map(|f| f.antenna_height_m) {
-        Some(Some(h)) => {
-            let used = if typed_height {
-                Text::AntennaNotUsed
-            } else {
-                Text::AntennaUsed
-            };
-            notes.push((text::antenna_header(lang, h, used), style::MUTED));
-        }
-        Some(None) if !typed_height => {
-            notes.push((Text::NoAntennaHeader.get(lang).to_owned(), style::WARN));
-        }
-        _ => {}
-    }
+    notes.extend(base.and_then(|b| antenna_note(lang, b, typed_height)));
     notes.push(muted(lang, Text::NoteAntenna));
     row(ui, Text::LabelAntenna.get(lang), &notes, |ui, id| {
         let choices = [("", Text::AntennaHeader), ("typed", Text::AntennaTyped)];
@@ -625,9 +661,9 @@ fn payload_page(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard) {
 fn export_page(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, pick: &mut Option<Pick>) {
     let notes = vec![muted(lang, Text::NoteSbetOutput)];
     let label = Text::OutputFolder.get(lang);
-    row(ui, label, &notes, |ui, id| {
+    long_row(ui, label, &notes, |ui, id| {
         let mut changed = false;
-        if path_row(ui, lang, label, &mut w.output, id, &mut changed) {
+        if path_row(ui, lang, label, &mut w.output, "", id, &mut changed) {
             *pick = Some(Pick::SbetOutput);
         }
         if changed {
@@ -652,6 +688,15 @@ fn export_page(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, pick: &mut Option<
             .changed()
         {
             w.message = None;
+        }
+    }
+    if w.others {
+        for t in w.chosen() {
+            let notes = flight_notes(lang, w, t);
+            if !notes.is_empty() {
+                ui.strong(&t.name);
+                notes_ui(ui, &notes);
+            }
         }
     }
 }
@@ -752,10 +797,8 @@ impl App {
         // an edit or another page clears the message, and with it the waiting press
         w.go &= w.message.is_some();
         let run = (run || w.go) && !close && w.finish(lang);
-        if run {
-            self.make_sbet(ctx, &w);
-            close = true;
-        }
+        // without the pipeline the wizard stays, with what was typed
+        close |= run && self.make_sbet(ctx, &w);
         dialog.wizard = Some(w);
         self.dialog = Some(dialog);
         if close {
@@ -764,19 +807,20 @@ impl App {
         }
     }
 
-    /// Stores the flight's base station and starts the run.
-    fn make_sbet(&mut self, ctx: &egui::Context, w: &Wizard) {
+    /// Stores the flight's base station and starts the run; `false` when it cannot start.
+    fn make_sbet(&mut self, ctx: &egui::Context, w: &Wizard) -> bool {
         let Some((spawn, wake)) = self.pipeline(ctx) else {
-            return;
+            return false;
         };
         let Some(project) = &mut self.project else {
-            return;
+            return false;
         };
         project.keep_base(w.flights[0].index, &w.values);
         self.stale = true;
         self.card = None;
         self.batch = Some(Batch::sbet(w.targets(), w.values.clone(), spawn, wake));
         self.save_project();
+        true
     }
 
     /// How to start the pipeline; `None`, with a notice, when it is not there.
@@ -970,6 +1014,103 @@ mod tests {
         out
     }
 
+    /// What the last page or the base page says, as a screen reader gets it.
+    fn said(w: &mut Wizard, shown: usize) -> String {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        w.page = shown;
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            page(ui, Lang::En, w, &mut None);
+        });
+        out.textures_delta.clear();
+        let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+        let texts = nodes.iter().filter_map(|(_, n)| n.value().or(n.label()));
+        texts.collect::<Vec<_>>().join("\n")
+    }
+
+    /// Both flights ticked, the position typed, a base file in each folder.
+    fn two_flights(p: &Project) -> Wizard {
+        for f in &p.flights {
+            std::fs::write(f.folder.join("base.obs"), "").unwrap();
+        }
+        let mut w = Wizard::new(p, 0).unwrap();
+        w.others = true;
+        for (f, v) in [
+            (Field::Lat, "-1"),
+            (Field::Lon, "100"),
+            (Field::Height, "5"),
+        ] {
+            w.values.insert(f, v.to_owned());
+        }
+        looked(&mut w);
+        w
+    }
+
+    fn base_arg(w: &Wizard) -> Option<std::ffi::OsString> {
+        let args = options::sbet_args(&w.values).unwrap();
+        let at = args.iter().position(|a| a == "--base-obs")?;
+        args.get(at + 1).cloned()
+    }
+
+    #[test]
+    fn each_flight_takes_its_own_base_file_unless_one_is_typed() {
+        let (root, p) = project("own-base");
+        let mut w = two_flights(&p);
+        assert!(w.finish(Lang::En), "{:?}", w.message);
+        assert_eq!(w.base(), "");
+        assert_eq!(base_arg(&w), None);
+        // the note about the found file stays after later looks
+        looked(&mut w);
+        assert!(said(&mut w, 0).contains(Text::FoundInFlight.get(Lang::En)));
+
+        let typed = p.flights[0].folder.join("base.obs");
+        w.values
+            .insert(Field::BaseObs, typed.to_str().unwrap().to_owned());
+        looked(&mut w);
+        assert!(w.finish(Lang::En), "{:?}", w.message);
+        assert_eq!(base_arg(&w), Some(typed.into_os_string()));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_flight_without_a_base_file_blocks_and_is_listed() {
+        let (root, p) = project("no-base");
+        let mut w = two_flights(&p);
+        std::fs::remove_file(p.flights[1].folder.join("base.obs")).unwrap();
+        w.looked = None;
+        looked(&mut w);
+        w.page = 2;
+        assert!(!w.finish(Lang::En));
+        assert_eq!(w.page, 0);
+        let why = text::field_problem(Lang::En, Field::BaseObs, Problem::NoBaseObs);
+        assert_eq!(w.message, Some(format!("b: {why}")));
+        let listed = said(&mut w, 2);
+        assert!(
+            listed.contains("\nb\n") && listed.contains(&why),
+            "{listed}"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn without_the_pipeline_nothing_is_stored() {
+        // the test binary has no `rustation` beside it unless the workspace was built there
+        if job::cli_beside_exe().is_ok_and(|p| p.is_file()) {
+            return;
+        }
+        let (root, p) = project("no-cli");
+        let w = Wizard::new(&p, 0).unwrap();
+        let mut app = App {
+            project: Some(p),
+            ..Default::default()
+        };
+        assert!(!app.make_sbet(&egui::Context::default(), &w));
+        assert!(app.batch.is_none() && app.notice.is_some());
+        let project = app.project.as_ref().unwrap();
+        assert!(project.flights[0].trajectory.is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn cancel_discards_what_was_typed() {
         let (root, p) = project("cancel");
@@ -1011,6 +1152,7 @@ mod tests {
             for shown in 0..PAGES.len() {
                 let mut w = Wizard::new(&p, 0).unwrap();
                 w.page = shown;
+                w.others = true;
                 w.output = long.to_string_lossy().into_owned();
                 for (f, v) in [
                     (Field::HeightType, "orthometric"),

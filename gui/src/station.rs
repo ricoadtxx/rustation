@@ -12,7 +12,7 @@ use rustation_geo::{Ecef, Vec3, trajectory_from_sbg};
 use rustation_gnss::{Rtklib, find_base_obs, obs_header, obs_span};
 use rustation_ins::{read_sbet, sbet_trajectory};
 use rustation_time::GpsTime;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -87,6 +87,8 @@ pub struct Looks {
     pub rtklib: Option<bool>,
     /// By result file path, so that a changed flight list never pairs a flight with another's.
     pub outputs: BTreeMap<PathBuf, Output>,
+    /// The SBET files in use that have a report beside them.
+    pub sbet_reports: BTreeSet<PathBuf>,
 }
 
 impl Looks {
@@ -162,6 +164,22 @@ fn cached<T: Clone, S: PartialEq>(
     (now, value)
 }
 
+/// The report `sbet` writes beside its file.
+pub fn report_of(sbet: &Path) -> PathBuf {
+    let mut name = sbet.file_stem().unwrap_or_default().to_os_string();
+    name.push("_sbet_report.html");
+    sbet.with_file_name(name)
+}
+
+/// How much of the flight its SBET file in use covers, when that is below [`LOW_COVERAGE`].
+pub fn low_coverage(v: &Values, folder: &Path, looks: &Looks) -> Option<f64> {
+    if options::get(v, Field::Source) != "file" {
+        return None;
+    }
+    let coverage = station(v, folder, looks)?.coverage;
+    coverage.filter(|share| *share < LOW_COVERAGE)
+}
+
 /// Reads what the settings of each flight (folder and effective options) need. It can block and
 /// take seconds: not for the UI thread.
 pub fn look(
@@ -181,17 +199,13 @@ pub fn look(
     };
     for cloud in results.iter().flatten() {
         let output = {
-            let report = cloud.file_stem().map(|name| {
-                let mut report = name.to_os_string();
-                report.push("_sbet_report.html");
-                cloud.with_file_name(report)
-            });
+            let report = report_of(cloud);
             Output {
                 cloud: std::fs::metadata(cloud)
                     .ok()
                     .filter(|m| m.is_file())
                     .map(|m| (cloud.clone(), m.len())),
-                report: report.filter(|r| r.is_file()),
+                report: Some(report).filter(|r| r.is_file()),
             }
         };
         looks.outputs.insert(cloud.clone(), output);
@@ -200,6 +214,12 @@ pub fn look(
         let source = options::get(v, Field::Source);
         if source != "own" && source != "file" {
             continue;
+        }
+        if source == "file" {
+            let sbet = PathBuf::from(options::get(v, Field::SbetFile));
+            if report_of(&sbet).is_file() {
+                looks.sbet_reports.insert(sbet);
+            }
         }
         let sbg = sbg_of(folder);
         let sbg_stamp = sbg.as_deref().map(stamp).unwrap_or_default();
@@ -599,7 +619,16 @@ pub(crate) mod tests {
         // the flight is four seconds long
         std::fs::write(&file, sbet(SOW - 10.0, 30)).unwrap();
         assert_eq!(check_sbet_file(&root, path), Ok(()));
+        // the same file in use: no warning and, without a report beside it, none to open
+        let v = values(&[(Field::Source, "file"), (Field::SbetFile, path)]);
+        let looked = || look(&[(root.clone(), v.clone())], &[], "", &Looks::default());
+        let looks = looked();
+        assert_eq!(low_coverage(&v, &root, &looks), None);
+        assert!(looks.sbet_reports.is_empty());
+        std::fs::write(report_of(&file), "r").unwrap();
+        assert!(looked().sbet_reports.contains(&file));
         std::fs::write(&file, sbet(SOW + 3.0, 30)).unwrap();
+        assert!(low_coverage(&v, &root, &looked()).is_some());
         assert!(matches!(
             check_sbet_file(&root, path),
             Err(SbetRefusal::Coverage(s)) if s < LOW_COVERAGE

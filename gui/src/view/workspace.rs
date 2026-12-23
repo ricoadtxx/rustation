@@ -1,7 +1,7 @@
 //! The open project: the panel with the tree of its flights, and the 3D viewer beside it.
 
 use crate::App;
-use crate::view::cards::{self, Sheet};
+use crate::view::cards::Sheet;
 use crate::view::dialog::Kind;
 use crate::view::pick::Pick;
 use crate::view::tree::{self, Row};
@@ -11,6 +11,7 @@ use rustation_gui::edits;
 use rustation_gui::open;
 use rustation_gui::options::{self, Field};
 use rustation_gui::project::{Issue, State};
+use rustation_gui::station;
 use rustation_gui::style::{self, Icon};
 use rustation_gui::text::{self, Lang, Text};
 use rustation_gui::track::{Load, Track, TrackSegment};
@@ -399,20 +400,26 @@ impl App {
                 let folder = f.folder.display().to_string();
                 let menu = text::menu_of(lang, &f.name);
                 let trajectory = project.effective(i);
+                let low = station::low_coverage(&trajectory, &f.folder, &self.looks);
+                // one load check at a time: another choice would be overwritten by its end
+                let idle = self.loading_sbet.is_none();
                 let mut entries = |ui: &mut egui::Ui| {
-                    if ui.button(Text::LoadSbet.get(lang)).clicked() {
+                    let load = egui::Button::new(Text::LoadSbet.get(lang));
+                    if ui.add_enabled(idle, load).clicked() {
                         ask = Some(Ask::LoadSbet(i));
                         ui.close();
                     }
                     let source = options::get(&trajectory, Field::Source);
-                    if !source.is_empty() && ui.button(Text::UseSbg.get(lang)).clicked() {
+                    let sbg = egui::Button::new(Text::UseSbg.get(lang));
+                    if !source.is_empty() && ui.add_enabled(idle, sbg).clicked() {
                         ask = Some(Ask::UseSbg(i));
                         ui.close();
                     }
                     // of the SBET file in use, else of the result
                     let report = if source == "file" {
-                        let sbet = options::get(&trajectory, Field::SbetFile);
-                        Some(cards::report_of(Path::new(sbet)))
+                        let sbet = Path::new(options::get(&trajectory, Field::SbetFile));
+                        let there = self.looks.sbet_reports.contains(sbet);
+                        there.then(|| station::report_of(sbet))
                     } else {
                         let outputs = result_file.as_ref().and_then(|r| self.looks.outputs.get(r));
                         outputs.and_then(|o| o.report.clone())
@@ -492,7 +499,7 @@ impl App {
                 }
                 let failed =
                     selected && matches!(self.tracks.get(&f.folder), Some(Load::Failed(_)));
-                if !f.issues.is_empty() || rerun || !f.error.is_empty() || failed {
+                if !f.issues.is_empty() || rerun || !f.error.is_empty() || failed || low.is_some() {
                     below(ui, 2, |ui| {
                         for issue in &f.issues {
                             let problem = match *issue {
@@ -507,6 +514,9 @@ impl App {
                         }
                         if other_lines[i] {
                             warning(ui, Text::LinesChanged.get(lang));
+                        }
+                        if let Some(share) = low {
+                            warning(ui, &text::coverage(lang, share, true));
                         }
                         for line in f.error.iter().take(style::ERROR_ROWS) {
                             let line = RichText::new(line).small().color(style::ERROR);

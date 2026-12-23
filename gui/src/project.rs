@@ -779,11 +779,16 @@ impl Project {
         same.map(|(f, v)| (*f, v.clone())).collect()
     }
 
-    /// What the SBET wizard of flight `i` starts with: the flight's own base station if it has
-    /// one, else the project's; always as an own trajectory.
+    /// What the SBET wizard of flight `i` starts with: the base station in use (the flight's own
+    /// settings, or the project's while those are off), else one the wizard kept, else the
+    /// project's; always as an own trajectory.
     pub fn sbet_prefill(&self, i: usize) -> Values {
         let mut values = self.trajectory_values(i);
-        if !values.contains_key(&Field::Lat) {
+        let own = self.flights.get(i).and_then(|f| f.trajectory.as_ref());
+        let project_in_use = !own.is_some_and(|o| o.on)
+            && options::get(&self.options, Field::Source) == "own"
+            && self.options.contains_key(&Field::Lat);
+        if project_in_use || !values.contains_key(&Field::Lat) {
             values = self.options.clone();
             values.retain(|f, _| f.group() == Group::Trajectory);
         }
@@ -792,8 +797,12 @@ impl Project {
         values
     }
 
-    /// Keeps the base station typed for flight `i` without changing which trajectory it uses.
+    /// Keeps the base station typed for flight `i` without changing which trajectory it uses. A
+    /// flight that uses a base station already is left alone: only a made SBET replaces it.
     pub fn keep_base(&mut self, i: usize, base: &Values) {
+        if options::get(&self.effective(i), Field::Source) == "own" {
+            return;
+        }
         let Some(f) = self.flights.get_mut(i) else {
             return;
         };
@@ -1227,6 +1236,31 @@ pub(crate) mod tests {
             p.keep_base(i, &base);
             assert_eq!(p.effective(i), before);
             assert_eq!(options::get(&p.sbet_prefill(i), Field::Lat), "2");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_base_station_in_use_is_offered_and_not_replaced_before_success() {
+        let root = temp("base-in-use");
+        let mut p = Project::create(&root, "p").unwrap();
+        p.add_flight(&flight(&root, "a")).unwrap();
+        let station =
+            |lat: &str| Values::from([(Field::Source, "own".into()), (Field::Lat, lat.into())]);
+        // the flight's own settings are off and the project's base station is in use
+        p.flights[0].trajectory = Some(Own {
+            on: false,
+            values: station("1"),
+        });
+        p.options = station("2");
+        assert_eq!(options::get(&p.sbet_prefill(0), Field::Lat), "2");
+        for on in [false, true] {
+            if let Some(own) = &mut p.flights[0].trajectory {
+                own.on = on;
+            }
+            let before = p.effective(0);
+            p.keep_base(0, &station("3"));
+            assert_eq!(p.effective(0), before, "{on}");
         }
         std::fs::remove_dir_all(root).unwrap();
     }

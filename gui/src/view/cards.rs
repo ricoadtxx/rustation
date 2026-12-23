@@ -6,9 +6,10 @@ use crate::{App, typed};
 use eframe::egui::{self, RichText};
 use rustation_gui::job::{KEPT, NOT_DELETED};
 use rustation_gui::project::{CUT, Flight};
+use rustation_gui::station::report_of;
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sheet {
@@ -26,14 +27,17 @@ pub struct Card {
     fresh: bool,
 }
 
-/// The report `sbet` writes beside its file.
-pub fn report_of(sbet: &Path) -> PathBuf {
-    let mut name = sbet.file_stem().unwrap_or_default().to_os_string();
-    name.push("_sbet_report.html");
-    sbet.with_file_name(name)
+/// The error and report of a flight.
+/// A line about files a run left behind, in words; `None` for any other line.
+fn kept_note(lang: Lang, line: &str) -> Option<String> {
+    let kept = line.strip_prefix(KEPT);
+    let kept = kept.map(|path| text::result_kept(lang, path));
+    kept.or_else(|| {
+        let path = line.strip_prefix(NOT_DELETED)?;
+        Some(text::not_deleted(lang, path))
+    })
 }
 
-/// The error and report of a flight.
 fn result(ui: &mut egui::Ui, lang: Lang, f: &Flight) {
     if !f.error.is_empty() {
         ui.label(
@@ -49,10 +53,8 @@ fn result(ui: &mut egui::Ui, lang: Lang, f: &Flight) {
         ui.strong(text::earlier_result(lang, name));
     }
     for line in &f.report {
-        if let Some(path) = line.strip_prefix(KEPT) {
-            ui.strong(text::result_kept(lang, path));
-        } else if let Some(path) = line.strip_prefix(NOT_DELETED) {
-            ui.strong(text::not_deleted(lang, path));
+        if let Some(note) = kept_note(lang, line) {
+            ui.strong(note);
         } else if line == CUT {
             ui.strong(Text::ReportCut.get(lang));
         } else {
@@ -187,7 +189,10 @@ impl App {
                                             let name = RichText::new(name).color(style::ERROR);
                                             ui.strong(name);
                                             for line in error {
-                                                ui.monospace(line);
+                                                match kept_note(lang, line) {
+                                                    Some(note) => ui.label(note),
+                                                    None => ui.monospace(line),
+                                                };
                                             }
                                         }
                                     }
@@ -277,6 +282,7 @@ impl App {
 mod tests {
     use super::*;
     use rustation_gui::project::Project;
+    use std::path::Path;
 
     #[test]
     fn escape_drops_the_typed_output_folder() {
