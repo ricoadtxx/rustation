@@ -69,19 +69,15 @@ fn tick_step(total: f64, max: f64) -> f64 {
 
 impl Viewer {
     /// Whether there is anything for [`Viewer::timeline`] to show.
-    pub fn has_timeline(&mut self) -> bool {
-        self.poll();
+    pub fn has_timeline(&self) -> bool {
         self.track.as_ref().is_some_and(|t| !t.segments.is_empty())
-            || self
-                .scene
-                .as_ref()
-                .is_some_and(|s| !s.info.segments.is_empty())
+            || self.scene().is_some_and(|s| !s.info.segments.is_empty())
     }
 
     /// The timeline, filling the available space.
     pub fn timeline(&mut self, ui: &mut Ui, lang: Lang) {
         let track = self.track.clone().filter(|t| !t.segments.is_empty());
-        let cloud = match (&track, &self.scene) {
+        let cloud = match (&track, self.scene()) {
             (None, Some(scene)) => Some(Bar::of_cloud(lang, &scene.info)),
             (None, None) => return,
             _ => None,

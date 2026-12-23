@@ -15,7 +15,7 @@ use rustation_gui::station;
 use rustation_gui::style::{self, Icon};
 use rustation_gui::text::{self, Lang, Text};
 use rustation_gui::track::{Load, Track, TrackSegment};
-use rustation_gui::viewer::Viewer;
+use rustation_gui::viewer::{Viewer, Wanted};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -199,8 +199,20 @@ impl App {
             .map(|f| f.name.clone());
     }
 
-    /// Gives the viewer the selected flight, its track and the rows of the info card.
+    /// The UTM zone of the view and the flights whose results it shows.
+    fn view_flights(&self) -> (Option<u32>, Vec<usize>) {
+        let Some((project, i)) = self.project.as_ref().zip(self.selected) else {
+            return (None, Vec::new());
+        };
+        let track = project.flights.get(i);
+        let track = track.and_then(|f| self.tracks.track(&f.folder));
+        project.drawn_flights(i, track.map(|t| t.epsg))
+    }
+
+    /// Gives the viewer the selected flight, its track, those of the other flights in its zone,
+    /// and the rows of the info card.
     pub(crate) fn show_track(&mut self) {
+        let zone = self.view_flights().0;
         let Some(viewer) = &mut self.viewer else {
             return;
         };
@@ -210,7 +222,18 @@ impl App {
             .zip(self.selected)
             .and_then(|(p, i)| p.flights.get(i));
         let track = flight.and_then(|f| self.tracks.edited(&f.folder, &f.edits, f.epsg()));
-        viewer.set_flight(flight.map(|f| f.folder.as_path()), track.clone());
+        let mut others = Vec::new();
+        for (i, f) in self
+            .project
+            .iter()
+            .flat_map(|p| p.flights.iter().enumerate())
+        {
+            if self.selected != Some(i) {
+                let other = self.tracks.edited(&f.folder, &f.edits, f.epsg());
+                others.extend(other.filter(|t| Some(t.epsg) == zone));
+            }
+        }
+        viewer.set_flight(flight.map(|f| f.folder.as_path()), track.clone(), others);
         let adjust = self.project.as_ref().zip(self.selected);
         viewer.set_adjust(adjust.is_some_and(|(p, i)| p.adjusts(i)));
         let trajectory = self
@@ -226,7 +249,7 @@ impl App {
                 &trajectory,
                 track.as_deref(),
                 &f.report,
-                viewer.points().map(|p| p.0),
+                viewer.flight_points(),
                 self.results.get(&f.folder).copied(),
             )
         });
@@ -565,8 +588,9 @@ impl App {
             if let Some(f) = self.project.as_ref().and_then(|p| p.flights.get(i)) {
                 self.tracks.retry(&f.folder);
             }
-            if self.viewer.as_ref().is_some_and(Viewer::failed) {
-                self.shown = None;
+            let flight = self.project.as_ref().and_then(|p| p.flights.get(i));
+            if let Some((viewer, f)) = self.viewer.as_mut().zip(flight) {
+                viewer.retry(&f.folder);
             }
             ui.ctx().request_repaint();
         }
@@ -650,30 +674,22 @@ impl App {
         self.save_project();
     }
 
-    /// Loads the selected flight's result when it is another file than the one shown.
+    /// Gives the viewer the results to draw; it loads what is new.
     pub(crate) fn show_result(&mut self, ctx: &egui::Context) {
+        let (zone, drawn) = self.view_flights();
         let Some(viewer) = &mut self.viewer else {
             return;
         };
-        let wanted = self
-            .project
-            .as_ref()
-            .zip(self.selected)
-            .and_then(|(p, i)| p.result_file(i));
-        if wanted == self.shown {
-            return;
-        }
-        match &wanted {
-            Some(path) => {
-                let view = self
-                    .project
-                    .as_ref()
-                    .zip(self.selected)
-                    .and_then(|(p, i)| p.view_file(i));
-                viewer.load(ctx, path.clone(), view);
-            }
-            None => viewer.clear(),
-        }
-        self.shown = wanted;
+        let wanted = self.project.as_ref().map_or_else(Vec::new, |p| {
+            let wanted = drawn.iter().filter_map(|&i| {
+                Some(Wanted {
+                    flight: p.flights.get(i)?.folder.clone(),
+                    path: p.result_file(i)?,
+                    view: p.view_file(i),
+                })
+            });
+            wanted.collect()
+        });
+        viewer.set_clouds(ctx, zone, wanted);
     }
 }

@@ -64,7 +64,7 @@ Setiap kolom jalur punya tombol **Pilih...**. Jalur lengkap juga bisa diketik at
 5. Sudah punya SBET (misalnya dari CloudStation atau POSPac)? Pakai **Muat SBET...** (ikon di bawahnya, atau menu penerbangan) dan pilih berkas `.sbet` atau `.out`. Berkas yang mencakup kurang dari separuh penerbangan ditolak. **Pakai trajektori .sbg** di menu penerbangan kembali ke EKF.
 6. Bila perlu: **Strip adjustment** (bagian 8) dan **Pewarnaan** (bagian 9).
 7. Pilih **Proses** (bawah panel kiri; semua penerbangan yang belum selesai). Jendela progres menampilkan langkahnya; **Batalkan** menghentikan proses. Penerbangan yang sudah selesai dilewati lain kali.
-8. Klik penerbangan yang selesai untuk melihat point cloud di tampilan 3D. Angka-angkanya ada di **Hasil <nama>** (ikon di bawah penerbangan).
+8. Klik penerbangan yang selesai untuk melihat point cloud di tampilan 3D. Semua penerbangan proyek yang selesai tampil bersama. Angka-angkanya ada di **Hasil <nama>** (ikon di bawah penerbangan).
 
 ### Berkas proyek (.rstn)
 
@@ -72,7 +72,7 @@ Setiap proyek disimpan sebagai `<nama proyek>.rstn` di folder proyek. Berkas itu
 
 ### Penerbangan sebelum diproses
 
-Begitu sebuah penerbangan dipilih, trajektorinya digambar di tampilan 3D, dibaca dari berkas `.sbg`. Tidak perlu memproses dulu.
+Begitu sebuah penerbangan dipilih, trajektorinya digambar di tampilan 3D, dibaca dari berkas `.sbg`. Tidak perlu memproses dulu. Trajektori penerbangan lain di zona UTM yang sama tampil sebagai garis redup.
 
 - Di bawah penerbangan di panel kiri ada jalur surveinya (J01, J02 ...) dan grup tertutup **Transit** (T01 ...: belokan dan transit). Klik satu jalur di sana atau di tampilan 3D untuk menampilkannya sendiri; klik lagi atau tekan Escape untuk menampilkan semua. Bila point cloud sudah dimuat, hanya titik jalur itu yang tersisa.
 - **Timeline** di bawah tampilan 3D punya penanda waktu merah: klik atau seret di sumbu waktu, atau pakai tombol panah (1 detik, 10 detik dengan Shift). Titik merah menunjukkan posisinya di trajektori. Tanpa jalur terpilih hanya sumbu waktu seluruh penerbangan yang tampil.
@@ -187,6 +187,8 @@ Angka di **Hasil** (nama angka berbahasa Inggris):
 | `points_colored`, `points_uncolored` | dengan pewarnaan: banyaknya titik yang mendapat warna |
 
 Setelah setiap proses dengan berkas GCP, periksa `gcp_used` dan, dengan strip adjustment, `adjust_gcp_used`: keduanya harus di atas 0 dan sama dengan jumlah titik di berkas. GCP yang titik di sekitarnya terlalu sedikit dilewati tanpa galat. Angka 0 biasanya berarti zona UTM salah, kolom X dan Y tertukar, atau titik di luar area terbang; dengan `adjust_gcp_used: 0` tinggi **tidak** diikat ke GCP mana pun.
+
+Tampilan 3D menampilkan hasil semua penerbangan proyek yang selesai, bersama-sama. Batas 5 juta titik yang ditampilkan dibagi di antara mereka. Penerbangan di zona UTM yang berbeda dari penerbangan terpilih tidak ikut tampil. Perbedaan tinggi antar penerbangan tidak dikoreksi. Saat satu jalur ditampilkan sendiri, penerbangan lain disembunyikan.
 
 Di tampilan 3D, ikon di atas adalah **Tampak atas**, **Perspektif**, **Paskan**, dan **Grid tanah**, diikuti menu warna titik (tinggi, intensitas, jalur terbang, nomor return, atau RGB) dan menu ukuran titik (otomatis, 1 px, atau 2 px). Klik satu jalur untuk menampilkannya sendiri; **Tampilkan semua** di timeline mengembalikan.
 

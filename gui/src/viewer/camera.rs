@@ -123,6 +123,12 @@ impl Camera {
     }
 }
 
+/// `m` for points relative to another origin, at `by` from the one `m` is about.
+pub fn translate(mut m: Mat4, by: [f64; 3]) -> Mat4 {
+    m[3] = std::array::from_fn(|r| m[0][r] * by[0] + m[1][r] * by[1] + m[2][r] * by[2] + m[3][r]);
+    m
+}
+
 /// Re-maps the matrix of a widget to the part of it that is on screen, because the GPU
 /// viewport cannot extend beyond the screen. Rectangles are `[left, top, width, height]`.
 pub fn crop(m: Mat4, full: [f64; 4], visible: [f64; 4]) -> [[f32; 4]; 4] {
@@ -211,6 +217,24 @@ mod tests {
                     assert!(p[2] > 0.0 && p[2] < 1.0);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn clouds_of_different_origins_meet_on_screen() {
+        let mut cam = Camera::default();
+        cam.fit([-200.0; 3], [200.0; 3], 1.5);
+        let scene = [500_000.0, 1_000_000.0, 100.0];
+        let world = [500_040.0, 1_000_070.0, 112.0];
+        let through = |origin: [f64; 3]| {
+            let by = std::array::from_fn(|i| origin[i] - scene[i]);
+            let local = std::array::from_fn(|i| world[i] - origin[i]);
+            project(translate(cam.view_proj(1.5), by), local)
+        };
+        let direct = project(cam.view_proj(1.5), [40.0, 70.0, 12.0]);
+        for origin in [scene, [500_150.0, 999_900.0, 130.0]] {
+            let p = through(origin);
+            assert!((0..3).all(|i| (p[i] - direct[i]).abs() < 1e-9), "{p:?}");
         }
     }
 

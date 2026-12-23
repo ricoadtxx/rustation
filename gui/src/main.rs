@@ -131,9 +131,8 @@ struct App {
     tracks: Tracks,
     /// Number of result files, by flight folder.
     results: BTreeMap<PathBuf, usize>,
-    /// The flight whose result the viewer shows, and the file it was given.
+    /// The flight being looked at.
     selected: Option<usize>,
-    shown: Option<PathBuf>,
     dialog: Option<Dialog>,
     /// Set while the settings dialog holds changes that are not saved; nothing is written then.
     before: Option<Before>,
@@ -284,11 +283,10 @@ impl App {
         self.said = None;
         self.dragged = None;
         self.selected = None;
-        self.shown = None;
         self.tracks.clear();
         self.results.clear();
         if let Some(viewer) = &mut self.viewer {
-            viewer.set_flight(None, None);
+            viewer.set_flight(None, None, Vec::new());
             viewer.clear();
         }
     }
@@ -573,9 +571,12 @@ impl eframe::App for App {
                 let detail = text::file_error(self.settings.lang, &e);
                 self.notice = Some((Text::ProjectError, detail));
             }
-            // a run of the selected flight ended: read its result again
-            if running == self.selected && batch.flight() != running {
-                self.shown = None;
+            // a run of a flight ended: read its result again
+            if batch.flight() != running
+                && let Some(flight) = running.and_then(|i| project.flights.get(i))
+                && let Some(viewer) = &mut self.viewer
+            {
+                viewer.reread(&flight.folder);
             }
             if batch.is_finished() {
                 let outcomes = batch.take_outcomes();

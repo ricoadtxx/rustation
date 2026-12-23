@@ -64,7 +64,7 @@ Every path field has a **Browse...** button. You can also type or paste full pat
 5. Already have an SBET (for example from CloudStation or POSPac)? Use **Load SBET...** (the icon below, or the menu of the flight) and choose the `.sbet` or `.out` file. A file that covers less than half of the flight is refused. **Use the .sbg trajectory** in the menu of the flight goes back to the EKF.
 6. Optional: **Strip adjustment** (section 8) and **Colouring** (section 9).
 7. Choose **Process** (bottom of the left panel; all flights that are not done). A progress window shows the step; **Cancel** stops the run. Flights already done are skipped next time.
-8. Click a finished flight to see its cloud in the 3D view. Its figures are under **Result <name>** (icon below the flight).
+8. Click a finished flight to see its cloud in the 3D view. All finished flights of the project are shown together. Its figures are under **Result <name>** (icon below the flight).
 
 ### The project file (.rstn)
 
@@ -72,7 +72,7 @@ Each project is saved as `<project name>.rstn` in its project folder. The file h
 
 ### The flight before processing
 
-As soon as a flight is selected, its trajectory is drawn in the 3D view, read from the `.sbg` file. No processing is needed.
+As soon as a flight is selected, its trajectory is drawn in the 3D view, read from the `.sbg` file. No processing is needed. The trajectories of the other flights in the same UTM zone are drawn as dim lines.
 
 - Under the flight in the left panel are its survey lines (J01, J02 ...) and a closed group **Transit** (T01 ...: turns and transit). Click a line there or in the 3D view to show it alone; click it again or press Escape to show all. With a point cloud loaded, only the points of that line stay.
 - The **timeline** below the 3D view has a red time marker: click or drag on the time axis, or use the arrow keys (1 second, 10 seconds with Shift). A red dot shows the position on the trajectory. Without a chosen line it shows only the time axis of the whole flight.
@@ -187,6 +187,8 @@ Figures under **Result**:
 | `points_colored`, `points_uncolored` | with colouring: how many points got a colour |
 
 After every run with a GCP file, check `gcp_used` and, with strip adjustment, `adjust_gcp_used`: both must be above 0 and equal the number of points in the file. A GCP with too few points around it is left out without an error. 0 usually means a wrong UTM zone, swapped X and Y columns, or points outside the flown area; with `adjust_gcp_used: 0` the height was **not** tied to any GCP.
+
+The 3D view shows the results of all finished flights of the project together. The limit of 5 million shown points is shared between them. Flights in another UTM zone than the selected one are not shown with it. Height differences between flights are not corrected. While one line is shown alone, the other flights are hidden.
 
 In the 3D view the icons at the top are **Top view**, **Perspective**, **Fit** and **Ground grid**, followed by the point colour menu (height, intensity, flight line, return number or RGB) and the point size menu (automatic, 1 px or 2 px). Click a line to show it alone; **Show all** on the timeline restores.
 
