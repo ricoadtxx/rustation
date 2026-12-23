@@ -18,17 +18,21 @@ The application has no accuracy guarantee yet. Check every result against your o
 - Memory: colouring from photos needs about 2 GB.
 - For survey work: GNSS observations of a base station (RINEX) and the base station coordinates.
 
-## 3. Download, check and unpack
+## 3. Download, check and install
 
-1. From https://github.com/ricoadtxx/rustation/releases download `rustation-<version>-x86_64-pc-windows-msvc.zip` and the file with the same name ending in `.zip.sha256`.
+1. From https://github.com/ricoadtxx/rustation/releases download the installer `rustation-<version>-setup.exe` and the file with the same name ending in `.exe.sha256`.
 2. Open PowerShell in the download folder and run, with the real file name:
    ```powershell
-   Get-FileHash .\rustation-<version>-x86_64-pc-windows-msvc.zip -Algorithm SHA256
-   Get-Content .\rustation-<version>-x86_64-pc-windows-msvc.zip.sha256
+   Get-FileHash .\rustation-<version>-setup.exe -Algorithm SHA256
+   Get-Content .\rustation-<version>-setup.exe.sha256
    ```
-   The two long codes must be the same (upper or lower case does not matter). If they differ, delete the zip and do not use it.
-3. Right-click the zip, choose **Extract All**. Keep all files together: `rustation-gui.exe` needs `rustation.exe` and the `rtklib` folder beside it.
-4. Start `rustation-gui.exe`.
+   The two long codes must be the same (upper or lower case does not matter). If they differ, delete the installer and do not use it.
+3. Double click the installer and follow the steps. It installs for your Windows account only and needs no administrator rights. RTKLIB is included.
+4. Start **RUSTATION** from the Start menu.
+
+To update, run the newer installer over the old version. To remove the program, use **Settings** > **Apps** in Windows. Projects, results and the program settings stay in both cases.
+
+There is also a version without installation, `rustation-<version>-x86_64-pc-windows-msvc.zip`: check it the same way, choose **Extract All** and start `rustation-gui.exe`. Keep all files together: it needs `rustation.exe` and the `rtklib` folder beside it.
 
 The programs are not digitally signed. Windows SmartScreen may show "Windows protected your PC": choose **More info**, then **Run anyway**, only after the codes matched. On Windows 11, **Smart App Control** may block the programs completely, without a "Run anyway" choice. Tell us if that happens.
 
@@ -214,7 +218,7 @@ With two or more flights ticked, **Merge into one file** writes them as a single
 | What you see | What to do |
 |---|---|
 | "Problem: the .ys file is missing" (or `.sbg`, `.hesai`), or "more than one" | The flight folder must hold exactly one of each. |
-| "Processing program not found" | `rustation.exe` must be beside `rustation-gui.exe`. Extract the whole zip again. |
+| "Processing program not found" | `rustation.exe` must be beside `rustation-gui.exe`. Install the program again, or extract the whole zip again. |
 | RTKLIB tools not found | Keep the `rtklib` folder beside the programs, and leave the RTKLIB folder setting empty. |
 | "Complete the settings first" | See the message with it and the messages under the fields. |
 | Base position more than 100 km from the flight | Check the sign of latitude and longitude and that they are not swapped. |
