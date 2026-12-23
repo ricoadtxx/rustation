@@ -40,6 +40,8 @@ pub struct TrackSegment {
     pub edited: bool,
     /// A survey line that is not processed.
     pub skip: bool,
+    /// The user gave this survey line another range than the automatic one.
+    pub ranged: bool,
 }
 
 #[derive(Clone)]
@@ -140,6 +142,7 @@ impl Track {
                     length_m: track.length_between(s.t0, s.t1),
                     edited: false,
                     skip: false,
+                    ranged: false,
                 }
             })
             .collect();

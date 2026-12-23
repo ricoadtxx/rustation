@@ -1,7 +1,9 @@
-//! The segments of the loaded cloud along the time axis; one can be shown alone.
+//! The timeline below the view. With a trajectory: the time axis of the flight with the playhead,
+//! and for the active survey line its range, which can be dragged. Without one: the segments of
+//! the loaded cloud along the time axis, one of which can be shown alone.
 //!
-//! Every segment is its own focusable widget, so egui gives Tab and arrow key navigation,
-//! Enter and Space, and a screen reader name per segment.
+//! Everything that can be clicked or dragged is a focusable widget, so egui gives Tab navigation,
+//! Enter and Space, and a screen reader name for each.
 
 use eframe::egui::{
     self, Align2, Color32, FontId, Key, Rect, RichText, Role, Sense, Shape, Stroke, StrokeKind, Ui,
@@ -13,9 +15,9 @@ use rustation_time::GpsTime;
 use super::cloud::{CLASS_COLORS, Info, Segment, SegmentKind};
 use super::{Drag, Request, Viewer, color32};
 use crate::edits::{self, Grip};
-use crate::style;
+use crate::style::{self, Icon};
 use crate::text::{self, Lang, Text};
-use crate::track::{self, Track, TrackSegment};
+use crate::track::{self, Track};
 
 /// Horizontal extent of every segment in `0..width`, which stands for `axis.1` seconds from
 /// `axis.0` on; segments in start order. True to time, except that each is at least `min` wide
@@ -79,17 +81,18 @@ impl Viewer {
     /// The timeline, filling the available space.
     pub fn timeline(&mut self, ui: &mut Ui, lang: Lang) {
         let track = self.track.clone().filter(|t| !t.segments.is_empty());
+        let cloud = match (&track, &self.scene) {
+            (None, Some(scene)) => Some(Bar::of_cloud(lang, &scene.info)),
+            (None, None) => return,
+            _ => None,
+        };
         // the line whose range can be changed
         let line = track.as_ref().zip(self.selected).filter(|(t, i)| {
             let s = t.segments.get(*i);
             s.is_some_and(|s| s.kind == TrackKind::Survey && s.number > 0)
         });
-        let bar = match (&track, &self.scene) {
-            (Some(track), _) => Bar::of_track(lang, track),
-            (_, Some(scene)) => Bar::of_cloud(lang, &scene.info),
-            _ => return,
-        };
         let (mut selected, mut playhead) = (self.selected, self.playhead);
+        let mut snap = self.snap;
         let mut drag = self.drag.filter(|d| Some(d.segment) == selected);
         let mut request = None;
         // A resizable panel takes the size of its content, so content that is a fraction of a
@@ -97,21 +100,31 @@ impl Viewer {
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
-                let range = line.map(|(track, segment)| Range {
-                    track,
-                    segment,
-                    drag: &mut drag,
-                    request: &mut request,
-                });
-                contents(ui, lang, &bar, &mut selected, &mut playhead, range)
+                if let Some(bar) = &cloud {
+                    cloud_contents(ui, lang, bar, &mut selected);
+                } else if let Some(t) = &track {
+                    let range = line.map(|(track, segment)| Range {
+                        track,
+                        segment,
+                        snap: &mut snap,
+                        drag: &mut drag,
+                        request: &mut request,
+                    });
+                    track_contents(ui, lang, t, &mut selected, &mut playhead, range);
+                }
             });
-        self.drag = drag;
+        // a release nothing saw (the window was locked) must not leave a drag behind
+        self.drag = drag.filter(|_| ui.input(|i| i.pointer.any_down()));
         if request.is_some() {
             self.request = request;
         }
-        if selected != self.selected || playhead.total_cmp(&self.playhead).is_ne() {
+        if selected != self.selected
+            || snap != self.snap
+            || playhead.total_cmp(&self.playhead).is_ne()
+        {
             self.selected = selected;
             self.playhead = playhead;
+            self.snap = snap;
             // The header was drawn with the old state.
             ui.ctx().request_repaint();
         }
@@ -123,12 +136,14 @@ struct Range<'a> {
     track: &'a Track,
     /// Its index into the track's segments, with a duration.
     segment: usize,
+    /// Whether dragged ends go to the borders of the survey lines.
+    snap: &'a mut bool,
     drag: &'a mut Option<Drag>,
     request: &'a mut Option<Request>,
 }
 
 /// Room around the line: a share of its duration, and at least seconds.
-const ZOOM_MARGIN: (f64, f64) = (0.25, 5.0);
+const ZOOM_MARGIN: (f64, f64) = (0.25, 20.0);
 
 /// Keyboard step of a handle, and with Shift.
 const KEY_STEP_NS: (i64, i64) = (100_000_000, 1_000_000_000);
@@ -147,6 +162,19 @@ impl Range<'_> {
             (a - margin).max(0.0),
             (b + margin).min(self.track.duration_s()),
         )
+    }
+
+    /// Where the automatic survey lines begin and end; none with snapping off.
+    fn borders(&self) -> Vec<GpsTime> {
+        if !*self.snap {
+            return Vec::new();
+        }
+        let lines = self
+            .track
+            .auto
+            .iter()
+            .filter(|s| s.kind == TrackKind::Survey);
+        lines.flat_map(|s| [s.t0, s.t1]).collect()
     }
 
     /// Escape during a drag gives the line the range it had before.
@@ -199,7 +227,7 @@ impl Range<'_> {
         else {
             return;
         };
-        let snaps: Vec<GpsTime> = self.track.auto.iter().flat_map(|s| [s.t0, s.t1]).collect();
+        let snaps = self.borders();
         let range = edits::drag(
             grip,
             drag.from,
@@ -227,6 +255,7 @@ impl Range<'_> {
                 response.id,
                 egui::EventFilter {
                     horizontal_arrows: true,
+                    escape: true,
                     ..Default::default()
                 },
             );
@@ -262,8 +291,6 @@ struct Bar {
     /// Tooltip and screen reader name of each.
     details: Vec<String>,
     fills: Vec<Color32>,
-    /// GPST at time 0 of the axis, for the playhead; only a track has one.
-    start: Option<GpsTime>,
     /// Where the bar begins, in the seconds of `segments`, and how many it shows.
     axis: (f32, f64),
 }
@@ -304,201 +331,73 @@ impl Bar {
                 .iter()
                 .map(|s| fill(s.kind, number(s)))
                 .collect(),
-            start: None,
-        }
-    }
-
-    fn of_track(lang: Lang, track: &Track) -> Self {
-        let kind = |s: &TrackSegment| match s.kind {
-            TrackKind::Survey => SegmentKind::Survey,
-            TrackKind::Turn => SegmentKind::Turn,
-            TrackKind::Transit => SegmentKind::Transit,
-        };
-        let since = |t| track::seconds(track.start(), t);
-        let survey = |s: &TrackSegment| (s.kind == TrackKind::Survey).then_some(s.number);
-        // those the edits left no room for are not on the bar
-        let (index, shown): (Vec<usize>, Vec<&TrackSegment>) = track
-            .segments
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.number > 0)
-            .unzip();
-        Self {
-            // the whole flight, whatever the segments cover
-            axis: (0.0, track.duration_s().max(f64::EPSILON)),
-            index,
-            segments: shown
-                .iter()
-                .map(|s| Segment {
-                    kind: kind(s),
-                    line: survey(s),
-                    start_s: since(s.t0) as f32,
-                    end_s: since(s.t1) as f32,
-                    points: 0,
-                })
-                .collect(),
-            labels: shown
-                .iter()
-                .map(|s| survey(s).map(|n| text::track_name(s.kind, n)))
-                .collect(),
-            details: shown
-                .iter()
-                .map(|s| text::track_detail(lang, s, since(s.t0)))
-                .collect(),
-            fills: shown
-                .iter()
-                .map(|s| {
-                    if s.skip {
-                        style::TRACK_OTHER
-                    } else {
-                        fill(kind(s), usize::from(s.number.saturating_sub(1)))
-                    }
-                })
-                .collect(),
-            start: Some(track.start()),
         }
     }
 }
 
-/// The header, the bar with its axis, and the line about the isolated segment.
-fn contents(
-    ui: &mut Ui,
-    lang: Lang,
-    shown: &Bar,
-    selected: &mut Option<usize>,
-    playhead: &mut f64,
-    mut range: Option<Range<'_>>,
-) {
+/// The title of the panel and the "show all" icon, which needs a shown segment.
+fn title(ui: &mut Ui, lang: Lang, counts: &str, selected: &mut Option<usize>) -> bool {
+    ui.set_min_height(style::VIEW_BUTTON);
+    ui.label(
+        RichText::new(Text::Timeline.get(lang))
+            .size(style::FONT_CARD_TITLE)
+            .strong(),
+    )
+    .on_hover_text(counts);
+    let show_all = ui.add_enabled_ui(selected.is_some(), |ui| {
+        style::view_button(ui, Icon::Fit, Text::ShowAll.get(lang), false)
+    });
+    show_all.inner.clicked()
+}
+
+/// The segments of a cloud without a trajectory: header, bar, axis and the shown segment.
+fn cloud_contents(ui: &mut Ui, lang: Lang, shown: &Bar, selected: &mut Option<usize>) {
     let segments = &shown.segments;
     if segments.is_empty() {
         return;
     }
     let count = |kind| segments.iter().filter(|s| s.kind == kind).count();
+    let counts = text::segment_counts(
+        lang,
+        count(SegmentKind::Survey),
+        count(SegmentKind::Turn),
+        count(SegmentKind::Transit),
+    );
     let id = ui.scope_id();
     let segment_id = |i: usize| id.with(("segment", i));
-    let window = range.as_ref().map(Range::window);
-    // before anything else takes the key
-    if let Some(range) = &mut range {
-        range.cancel(ui);
-    }
-    ui.horizontal_wrapped(|ui| {
-        // Centres the texts on the button.
-        ui.set_row_height(ui.spacing().interact_size.y);
-        ui.label(
-            RichText::new(Text::Timeline.get(lang))
-                .size(style::FONT_CARD_TITLE)
-                .strong(),
-        );
-        let counts = text::segment_counts(
-            lang,
-            count(SegmentKind::Survey),
-            count(SegmentKind::Turn),
-            count(SegmentKind::Transit),
-        );
-        ui.label(RichText::new(counts).color(style::MUTED));
-        let button = egui::Button::new(Text::ShowAll.get(lang));
-        if ui.add_enabled(selected.is_some(), button).clicked() {
-            // The button is disabled now and would drop the keyboard focus.
-            if let Some(i) = selected.take() {
-                ui.memory_mut(|m| m.request_focus(segment_id(i)));
-            }
+    ui.horizontal(|ui| {
+        // The button is disabled after the click and would drop the keyboard focus.
+        if title(ui, lang, &counts, selected)
+            && let Some(i) = selected.take()
+        {
+            ui.memory_mut(|m| m.request_focus(segment_id(i)));
         }
-        if let Some(range) = &mut range {
-            let s = range.track.segments[range.segment];
-            ui.label(RichText::new(text::track_name(s.kind, s.number)).strong());
-            ui.label(text::gps_range(lang, s.t0, s.t1));
-            if s.edited {
-                let marks = text::marks(lang, &s);
-                let marks = marks.trim_start_matches(", ");
-                ui.label(RichText::new(marks).color(style::WARN));
-            }
-            let auto = range.track.auto[range.segment];
-            let changed = (s.t0, s.t1) != (auto.t0, auto.t1);
-            let button = egui::Button::new(Text::ResetLine.get(lang));
-            let room = edits::can_reset(range.track, range.segment);
-            let response = ui.add_enabled(changed && room, button);
-            if response
-                .on_disabled_hover_text(if room { "" } else { Text::NoRoom.get(lang) })
-                .clicked()
-            {
-                *range.request = Some(Request {
-                    segment: range.segment,
-                    range: None,
-                    done: true,
-                });
-            }
-        }
+        let counts = RichText::new(&counts).color(style::MUTED);
+        ui.add(egui::Label::new(counts).truncate());
     });
 
     // Room below the bar for the axis and the line about the isolated segment.
     let row = ui.text_style_height(&egui::TextStyle::Small);
-    // zoomed, the header says what is shown and the dimension line is above the bar
-    let below = match window {
-        Some(_) => row,
-        None => row + ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y,
-    };
-    let above = window.map_or(0.0, |_| row);
+    let below = row + ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
     // Room around the bar for the outlines.
     let edge = 2.0 * style::FOCUS_WIDTH;
-    let height = (ui.available_height() - below - above)
+    let height = (ui.available_height() - below)
         .floor()
         .max(style::TIMELINE_BAR_MIN + 2.0 * edge);
-    let (area, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), above + height + row),
-        Sense::hover(),
+    let (area, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height + row), Sense::hover());
+    let bar = Rect::from_min_size(area.min, vec2(area.width(), height)).shrink(edge);
+    let extents = spans(
+        segments,
+        shown.axis,
+        bar.width(),
+        style::TIMELINE_SEGMENT_MIN,
     );
-    let bar = Rect::from_min_size(area.min + vec2(0.0, above), vec2(area.width(), height));
-    let bar = bar.shrink(edge);
-    // the seconds at both ends of the bar
-    let (lo, hi) = window.unwrap_or((0.0, shown.axis.1));
-    let span = (hi - lo).max(f64::EPSILON);
-    let x_of = |t: f64| bar.left() + ((t - lo) / span) as f32 * bar.width();
-
     let mut outlines = Vec::new();
-    let extents = match window {
-        // true to time, cut at the ends of the bar
-        Some(_) => segments
-            .iter()
-            .map(|s| {
-                let at = |t: f32| x_of(f64::from(t).clamp(lo, hi)) - bar.left();
-                (at(s.start_s), at(s.end_s))
-            })
-            .collect(),
-        None => spans(
-            segments,
-            shown.axis,
-            bar.width(),
-            style::TIMELINE_SEGMENT_MIN,
-        ),
-    };
-    if shown.start.is_some() {
-        // shows where no segment covers the flight
-        let strip = vec2(bar.width(), bar.height() * style::TIMELINE_TRANSIT_HEIGHT);
-        let strip = Rect::from_center_size(bar.center(), strip);
-        ui.painter().rect_filled(strip, 1.0, style::TRACK_OTHER);
-    }
     for (k, (s, (x0, x1))) in segments.iter().zip(extents).enumerate() {
-        if window.is_some() && (f64::from(s.end_s) <= lo || f64::from(s.start_s) >= hi) {
-            continue;
-        }
         let i = shown.index[k];
         let rect = Rect::from_x_y_ranges(bar.left() + x0..=bar.left() + x1, bar.y_range());
-        // the line shown large can be dragged as a whole
-        let movable = range.as_ref().is_some_and(|r| r.segment == i);
-        let sense = if movable {
-            Sense::click_and_drag()
-        } else {
-            Sense::click()
-        };
-        let response = ui.interact(rect, segment_id(i), sense);
-        if movable && let Some(range) = &mut range {
-            range.pointer(
-                ui,
-                &response,
-                Grip::Body,
-                span * 1e9 / f64::from(bar.width()),
-            );
-        }
+        let response = ui.interact(rect, segment_id(i), Sense::click());
         if response.clicked() {
             // For Escape; a pointer click does not focus by itself.
             response.request_focus();
@@ -563,67 +462,178 @@ fn contents(
             .rect_stroke(rect, 1.0, stroke, StrokeKind::Outside);
     }
 
-    if let Some(range) = &mut range {
-        handles(ui, lang, id, bar, &x_of, span, range);
+    let total = shown.axis.1;
+    let step = tick_step(
+        total,
+        f64::from(bar.width() / style::TIMELINE_TICK_SPACE).max(1.0),
+    );
+    let x_of = |t: f64| bar.left() + (t / total) as f32 * bar.width();
+    for k in 0..=(total / step) as u32 {
+        let t = f64::from(k) * step;
+        tick(ui, bar, x_of(t), area.top() + height, text::clock(t));
     }
 
-    let total = shown.axis.1;
+    // Empty with all shown, so the bar does not move.
+    let detail = selected
+        .and_then(|i| shown.index.iter().position(|&n| n == i))
+        .and_then(|k| shown.details.get(k));
+    let line = detail.map_or_else(String::new, |d| text::showing(lang, d));
+    ui.add(egui::Label::new(line).truncate());
+}
+
+/// A label of the time axis: centred on `x`, but inside the bar at the ends.
+fn tick(ui: &Ui, bar: Rect, x: f32, top: f32, label: String) {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label, FontId::proportional(style::FONT_SMALL), style::MUTED);
+    let left = (x - galley.size().x / 2.0)
+        .min(bar.right() - galley.size().x)
+        .max(bar.left());
+    ui.painter().galley(pos2(left, top), galley, style::MUTED);
+    ui.painter().vline(
+        x,
+        Align2::CENTER_BOTTOM.pos_in_rect(&bar).y..=top,
+        Stroke::new(1.0, style::FIELD_BORDER),
+    );
+}
+
+/// The header, the time axis with the playhead, and the range of the active line.
+fn track_contents(
+    ui: &mut Ui,
+    lang: Lang,
+    track: &Track,
+    selected: &mut Option<usize>,
+    playhead: &mut f64,
+    mut range: Option<Range<'_>>,
+) {
+    let count = |kind| {
+        let of = |s: &&track::TrackSegment| s.kind == kind && s.number > 0;
+        track.segments.iter().filter(of).count()
+    };
+    let counts = text::segment_counts(
+        lang,
+        count(TrackKind::Survey),
+        count(TrackKind::Turn),
+        count(TrackKind::Transit),
+    );
+    let id = ui.scope_id();
+    let window = range.as_ref().map(Range::window);
+    // before anything else takes the key
+    if let Some(range) = &mut range {
+        range.cancel(ui);
+    }
+    ui.horizontal(|ui| {
+        if title(ui, lang, &counts, selected) {
+            *selected = None;
+            ui.memory_mut(|m| m.request_focus(id.with("playhead")));
+        }
+        let Some(range) = &mut range else {
+            let hint = RichText::new(Text::TimelineHint.get(lang)).color(style::MUTED);
+            ui.add(egui::Label::new(hint).truncate())
+                .on_hover_text(&counts);
+            return;
+        };
+        let s = range.track.segments[range.segment];
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let auto = range.track.auto[range.segment];
+            let changed = (s.t0, s.t1) != (auto.t0, auto.t1);
+            let room = edits::can_reset(range.track, range.segment);
+            let reset = ui.add_enabled_ui(changed && room, |ui| {
+                style::view_button(ui, Icon::Undo, Text::ResetLine.get(lang), false)
+            });
+            if reset
+                .inner
+                .on_disabled_hover_text(if room { "" } else { Text::NoRoom.get(lang) })
+                .clicked()
+            {
+                *range.request = Some(Request {
+                    segment: range.segment,
+                    range: None,
+                    done: true,
+                });
+            }
+            let name = Text::SnapToLines.get(lang);
+            if style::view_button(ui, Icon::Snap, name, *range.snap).clicked() {
+                *range.snap = !*range.snap;
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                if s.edited {
+                    let header = text::line_header(&s);
+                    ui.label(header);
+                    let mark = RichText::new(Text::Edited.get(lang)).color(style::EDITED);
+                    ui.add(egui::Label::new(mark).truncate());
+                } else {
+                    ui.add(egui::Label::new(text::line_header(&s)).truncate());
+                }
+            });
+        });
+    });
+
+    // the dimension line above the bar, the axis below it
+    let row = ui.text_style_height(&egui::TextStyle::Small);
+    let edge = 2.0 * style::FOCUS_WIDTH;
+    let height = (ui.available_height() - 2.0 * row)
+        .floor()
+        .max(style::TIMELINE_BAR_MIN + 2.0 * edge);
+    let (area, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), row + height + row),
+        Sense::hover(),
+    );
+    let bar = Rect::from_min_size(area.min + vec2(0.0, row), vec2(area.width(), height));
+    let bar = bar.shrink(edge);
+    let total = track.duration_s();
+    // the seconds at both ends of the bar
+    let (lo, hi) = window.unwrap_or((0.0, total));
+    let span = (hi - lo).max(f64::EPSILON);
+    let x_of = |t: f64| bar.left() + ((t - lo) / span) as f32 * bar.width();
+    ui.painter()
+        .rect_filled(bar, style::RADIUS_BUTTON, style::SIDEBAR);
+
+    // under the range, which takes the pointer where the two meet
+    let plot = Rect::from_x_y_ranges(bar.x_range(), bar.top()..=area.bottom());
+    let playhead_response = ui.interact(plot, id.with("playhead"), Sense::click_and_drag());
+    playhead_input(ui, &playhead_response, bar, (lo, span), total, playhead);
+
+    // hh:mm:ss of the GPS day, on round values of it
+    let start = track.start();
+    let day_s = start.week_sow().1.rem_euclid(86_400.0);
     let step = tick_step(
         span,
         f64::from(bar.width() / style::TIMELINE_TICK_SPACE).max(1.0),
     );
-    for k in (lo / step).ceil() as u32..=(hi / step) as u32 {
-        let t = f64::from(k) * step;
-        let x = x_of(t);
-        let galley = ui.painter().layout_no_wrap(
-            text::clock(t),
-            FontId::proportional(style::FONT_SMALL),
-            style::MUTED,
-        );
-        // Centred on its time, but inside the bar at the ends.
-        let left = (x - galley.size().x / 2.0)
-            .min(bar.right() - galley.size().x)
-            .max(bar.left());
-        let top = area.top() + above + height;
-        ui.painter().galley(pos2(left, top), galley, style::MUTED);
-        ui.painter().vline(
-            x,
-            Align2::CENTER_BOTTOM.pos_in_rect(&bar).y..=top,
-            Stroke::new(1.0, style::FIELD_BORDER),
-        );
+    let mut k = ((day_s + lo) / step).ceil();
+    while k * step - day_s <= hi {
+        let label = text::hms((k * step).rem_euclid(86_400.0));
+        tick(ui, bar, x_of(k * step - day_s), bar.bottom() + edge, label);
+        k += 1.0;
     }
 
-    if let Some(start) = shown.start {
-        let axis = Rect::from_x_y_ranges(bar.x_range(), bar.bottom()..=area.bottom());
-        let response = ui.interact(axis, id.with("playhead"), Sense::click_and_drag());
-        playhead_input(ui, &response, bar, (lo, span), total, playhead);
-        if (lo..=hi).contains(playhead) {
-            let x = x_of(*playhead);
-            ui.painter().vline(
-                x,
-                bar.top()..=area.bottom(),
-                Stroke::new(1.0, style::PLAYHEAD),
-            );
-            let (h, y) = (style::PLAYHEAD_HANDLE, bar.bottom());
-            ui.painter().add(Shape::convex_polygon(
-                vec![
-                    pos2(x, y),
-                    pos2(x + h, y + 2.0 * h),
-                    pos2(x - h, y + 2.0 * h),
-                ],
-                style::PLAYHEAD,
-                Stroke::NONE,
-            ));
-        }
-        if response.has_focus() {
-            ui.painter()
-                .rect_stroke(axis, 1.0, style::focus_stroke(), StrokeKind::Inside);
-        }
-        let label = text::playhead(lang, *playhead);
-        response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), *playhead, &label));
-        let t = GpsTime::from_ns(start.as_ns() + (*playhead * 1e9) as i64);
-        response.on_hover_text(format!("{label}\n{}", text::gps_time_of_day(lang, t)));
+    if let Some(range) = &mut range {
+        line_range(ui, lang, id, bar, (lo, span), range, selected, playhead);
     }
+
+    if (lo..=hi).contains(playhead) {
+        let x = x_of(*playhead);
+        ui.painter().vline(
+            x,
+            bar.top()..=bar.bottom(),
+            Stroke::new(style::TRACK_WIDTH, style::PLAYHEAD),
+        );
+        let (h, y) = (style::PLAYHEAD_HANDLE, bar.bottom());
+        ui.painter().add(Shape::convex_polygon(
+            vec![pos2(x, y - 2.0 * h), pos2(x + h, y), pos2(x - h, y)],
+            style::PLAYHEAD,
+            Stroke::NONE,
+        ));
+    }
+    if playhead_response.has_focus() {
+        ui.painter()
+            .rect_stroke(plot, 1.0, style::focus_stroke(), StrokeKind::Inside);
+    }
+    let label = text::playhead(lang, *playhead);
+    playhead_response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), *playhead, &label));
+    let t = GpsTime::from_ns(start.as_ns() + (*playhead * 1e9) as i64);
+    playhead_response.on_hover_text(format!("{label}\n{}", text::gps_time_of_day(lang, t)));
 
     // a drag that ended elsewhere, for example with the window losing the pointer
     if let Some(range) = &mut range
@@ -635,43 +645,90 @@ fn contents(
         range.ask((s.t0, s.t1), true);
         *range.drag = None;
     }
-
-    if window.is_none() {
-        // Empty with all shown, so the bar does not move.
-        let detail = selected
-            .and_then(|i| shown.index.iter().position(|&n| n == i))
-            .and_then(|k| shown.details.get(k));
-        let line = detail.map_or_else(String::new, |d| text::showing(lang, d));
-        ui.add(egui::Label::new(line).truncate());
-    }
 }
 
-/// The handles at both ends of the line, and its dimension line above the bar.
-fn handles(
+/// The region over the range of the active line, its two edges and its dimension line, and the
+/// borders of the survey lines that an end snaps to. `shown` is the first second on the bar and
+/// how many it shows.
+#[allow(clippy::too_many_arguments)]
+fn line_range(
     ui: &mut Ui,
     lang: Lang,
     id: egui::Id,
     bar: Rect,
-    x_of: &impl Fn(f64) -> f32,
-    span: f64,
+    shown: (f64, f64),
     range: &mut Range<'_>,
+    selected: &mut Option<usize>,
+    playhead: &mut f64,
 ) {
     let s = range.track.segments[range.segment];
     let name = text::track_name(s.kind, s.number);
-    let since = |t| track::seconds(range.track.start(), t);
+    let start = range.track.start();
+    let since = |t| track::seconds(start, t);
+    let (lo, span) = shown;
+    let x_of = |t: f64| bar.left() + ((t - lo) / span) as f32 * bar.width();
     let px_ns = span * 1e9 / f64::from(bar.width());
     let (x0, x1) = (x_of(since(s.t0)), x_of(since(s.t1)));
+    let color = if s.ranged {
+        style::EDITED
+    } else {
+        style::ACCENT_TEXT
+    };
+
+    for t in range.borders() {
+        let x = x_of(since(t));
+        if bar.x_range().contains(x) {
+            ui.painter().extend(Shape::dashed_line(
+                &[pos2(x, bar.top()), pos2(x, bar.bottom())],
+                Stroke::new(1.0, style::FIELD_BORDER),
+                style::DIMENSION_ARROW,
+                style::DIMENSION_ARROW,
+            ));
+        }
+    }
+
+    let region = Rect::from_x_y_ranges(x0..=x1, bar.y_range()).intersect(bar);
+    let body = ui.interact(region, id.with("body"), Sense::click_and_drag());
+    range.pointer(ui, &body, Grip::Body, px_ns);
+    range.keys(ui, &body, Grip::Body);
+    if body.clicked()
+        && let Some(p) = body.interact_pointer_pos()
+    {
+        *playhead = lo + f64::from((p.x - bar.left()) / bar.width().max(1.0)) * span;
+    }
+    if body.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+        *selected = None;
+    }
+    let fill = color.gamma_multiply(style::RANGE_FILL);
+    ui.painter().rect_filled(region, 0.0, fill);
+    if body.has_focus() {
+        ui.painter()
+            .rect_stroke(region, 0.0, style::focus_stroke(), StrokeKind::Inside);
+    }
+    let detail = text::track_detail(lang, &s, since(s.t0));
+    body.widget_info(|| WidgetInfo::selected(Role::Button, ui.is_enabled(), true, &detail));
+    body.on_hover_cursor(egui::CursorIcon::Grab)
+        .on_hover_text(text::track_tip(&s));
+
     let ends = [
         (
             Grip::Start,
             "start",
             x0,
             s.t0,
+            1.0,
             text::line_start(lang, &name),
         ),
-        (Grip::End, "end", x1, s.t1, text::line_end(lang, &name)),
+        (
+            Grip::End,
+            "end",
+            x1,
+            s.t1,
+            -1.0,
+            text::line_end(lang, &name),
+        ),
     ];
-    for (grip, key, x, t, label) in ends {
+    for (grip, key, x, t, inward, label) in ends {
         let rect = Rect::from_center_size(
             pos2(x, bar.center().y),
             vec2(style::RANGE_HANDLE, bar.height()),
@@ -679,7 +736,22 @@ fn handles(
         let response = ui.interact(rect, id.with(key), Sense::click_and_drag());
         range.pointer(ui, &response, grip, px_ns);
         range.keys(ui, &response, grip);
-        ui.painter().rect_filled(rect, 2.0, style::ACCENT_TEXT);
+        if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            *selected = None;
+        }
+        // the edge and its mark, which points into the range
+        ui.painter()
+            .vline(x, bar.y_range(), Stroke::new(style::FOCUS_WIDTH, color));
+        let (size, y) = (style::RANGE_HANDLE, bar.center().y);
+        ui.painter().add(Shape::convex_polygon(
+            vec![
+                pos2(x, y - size),
+                pos2(x + inward * size, y),
+                pos2(x, y + size),
+            ],
+            color,
+            Stroke::NONE,
+        ));
         if response.has_focus() {
             ui.painter()
                 .rect_stroke(rect, 2.0, style::focus_stroke(), StrokeKind::Outside);
@@ -692,11 +764,11 @@ fn handles(
     }
     // the dimension line: an arrow from end to end, broken by its label
     let y = bar.top() - ui.text_style_height(&egui::TextStyle::Small) / 2.0 - style::FOCUS_WIDTH;
-    let stroke = Stroke::new(1.0, style::TEXT);
+    let stroke = Stroke::new(1.0, color);
     let galley = ui.painter().layout_no_wrap(
         text::dimension(&s),
         FontId::proportional(style::FONT_SMALL),
-        style::TEXT,
+        color,
     );
     let middle = (x0 + x1) / 2.0;
     let half = galley.size().x / 2.0 + style::DIMENSION_ARROW;
@@ -713,12 +785,12 @@ fn handles(
                 pos2(tip + inward * head, y - head / 2.0),
                 pos2(tip + inward * head, y + head / 2.0),
             ],
-            style::TEXT,
+            color,
             Stroke::NONE,
         ));
     }
     let at = pos2(middle, y) - galley.size() / 2.0;
-    ui.painter().galley(at, galley, style::TEXT);
+    ui.painter().galley(at, galley, color);
 }
 
 /// A click or drag on the axis moves the playhead; arrows step 1 s, with Shift 10 s. The bar
@@ -764,21 +836,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_track_gives_numbered_bars_and_a_playhead() {
+    fn the_axis_keeps_the_playhead_in_the_flight() {
         let traj = crate::track::tests::flight(&[(60.0, 0.0, 5.0), (60.0, 180.0, 5.0)]);
-        let bar = Bar::of_track(Lang::En, &Track::from_trajectory(&traj).unwrap());
-        let labels: Vec<_> = bar.labels.iter().flatten().collect();
-        assert_eq!(labels, ["J01", "J02"]);
-        assert!(bar.start.is_some() && bar.details.len() == bar.segments.len());
+        let track = Track::from_trajectory(&traj).unwrap();
         let ctx = egui::Context::default();
         style::apply(&ctx);
+        ctx.enable_accesskit();
         let (mut selected, mut playhead) = (None, 500.0);
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            contents(ui, Lang::En, &bar, &mut selected, &mut playhead, None);
+            track_contents(ui, Lang::En, &track, &mut selected, &mut playhead, None);
         });
         out.textures_delta.clear();
-        // kept on the axis
         assert_eq!(playhead, 120.0);
+        let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+        for name in [
+            Text::ShowAll.get(Lang::En),
+            &text::playhead(Lang::En, 120.0),
+        ] {
+            assert!(nodes.iter().any(|(_, n)| n.label() == Some(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_view_of_a_line_has_a_margin_and_snapping_can_be_off() {
+        let traj = crate::track::tests::flight(&[(60.0, 0.0, 5.0), (60.0, 180.0, 5.0)]);
+        let track = Track::from_trajectory(&traj).unwrap();
+        let (mut snap, mut drag, mut request) = (true, None, None);
+        let range = Range {
+            track: &track,
+            segment: 0,
+            snap: &mut snap,
+            drag: &mut drag,
+            request: &mut request,
+        };
+        let s = track.segments[0];
+        let (a, b) = (
+            track::seconds(track.start(), s.t0),
+            track::seconds(track.start(), s.t1),
+        );
+        // at least 20 s to each side, cut to the flight
+        assert_eq!(
+            range.window(),
+            ((a - 20.0).max(0.0), (b + 20.0).min(track.duration_s()))
+        );
+        assert!(range.borders().contains(&s.t1));
+        *range.snap = false;
+        assert!(range.borders().is_empty());
     }
 
     fn segments(times: &[(f32, f32)]) -> Vec<Segment> {
@@ -873,7 +976,7 @@ mod tests {
                     ..Default::default()
                 };
                 let mut out = ctx.run_ui(input, |ui| {
-                    contents(ui, Lang::En, &bar, selected, &mut 0.0, None);
+                    cloud_contents(ui, Lang::En, &bar, selected);
                 });
                 // no renderer to take them
                 out.textures_delta.clear();
@@ -901,7 +1004,6 @@ mod tests {
     fn escape_during_a_drag_restores_the_range() {
         let traj = crate::track::tests::flight(&[(60.0, 0.0, 5.0), (60.0, 180.0, 5.0)]);
         let track = Track::from_trajectory(&traj).unwrap();
-        let bar = Bar::of_track(Lang::En, &track);
         let ctx = egui::Context::default();
         style::apply(&ctx);
         let s = track.segments[0];
@@ -913,7 +1015,7 @@ mod tests {
             press_x: 0.0,
             window: (0.0, 70.0),
         });
-        let (mut selected, mut request) = (Some(0), None);
+        let (mut selected, mut request, mut snap) = (Some(0), None, true);
         let input = egui::RawInput {
             events: vec![egui::Event::Key {
                 key: Key::Escape,
@@ -928,10 +1030,11 @@ mod tests {
             let range = Range {
                 track: &track,
                 segment: 0,
+                snap: &mut snap,
                 drag: &mut drag,
                 request: &mut request,
             };
-            contents(ui, Lang::En, &bar, &mut selected, &mut 0.0, Some(range));
+            track_contents(ui, Lang::En, &track, &mut selected, &mut 0.0, Some(range));
         });
         out.textures_delta.clear();
         assert!(drag.is_none());
@@ -946,13 +1049,66 @@ mod tests {
     }
 
     #[test]
+    fn escape_on_a_focused_handle_shows_all() {
+        let traj = crate::track::tests::flight(&[(60.0, 0.0, 5.0), (60.0, 180.0, 5.0)]);
+        let track = Track::from_trajectory(&traj).unwrap();
+        let ctx = egui::Context::default();
+        style::apply(&ctx);
+        ctx.enable_accesskit();
+        let name = text::track_name(TrackKind::Survey, 1);
+        let label = text::line_start(Lang::En, &name);
+        let (mut selected, mut snap, mut drag, mut request) = (Some(0), true, None, None);
+        let mut handle = None;
+        for step in 0..4 {
+            let events = match (step, handle) {
+                (1, Some(node)) => vec![egui::Event::AccessKitActionRequest(
+                    egui::accesskit::ActionRequest {
+                        action: egui::accesskit::Action::Focus,
+                        target_tree: egui::accesskit::TreeId::ROOT,
+                        target_node: node,
+                        data: None,
+                    },
+                )],
+                (3, _) => vec![egui::Event::Key {
+                    key: Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                _ => Vec::new(),
+            };
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let range = Range {
+                    track: &track,
+                    segment: 0,
+                    snap: &mut snap,
+                    drag: &mut drag,
+                    request: &mut request,
+                };
+                track_contents(ui, Lang::En, &track, &mut selected, &mut 0.0, Some(range));
+            });
+            out.textures_delta.clear();
+            if let Some(update) = out.platform_output.accesskit_update {
+                let found = update.nodes.iter().find(|n| n.1.label() == Some(&label));
+                handle = found.map(|n| n.0).or(handle);
+            }
+        }
+        assert_eq!(selected, None);
+    }
+
+    #[test]
     fn arrows_on_a_handle_ask_for_a_new_range() {
         let traj = crate::track::tests::flight(&[(60.0, 0.0, 5.0), (60.0, 180.0, 5.0)]);
         let track = Track::from_trajectory(&traj).unwrap();
-        let bar = Bar::of_track(Lang::En, &track);
         let ctx = egui::Context::default();
         style::apply(&ctx);
         let (mut selected, mut drag, mut request) = (Some(0), None, None);
+        let mut snap = true;
         let mut frame = |events: Vec<egui::Event>, focus: bool, request: &mut Option<Request>| {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 150.0))),
@@ -968,10 +1124,11 @@ mod tests {
                 let range = Range {
                     track: &track,
                     segment: 0,
+                    snap: &mut snap,
                     drag: &mut drag,
                     request,
                 };
-                contents(ui, Lang::En, &bar, &mut selected, &mut 0.0, Some(range));
+                track_contents(ui, Lang::En, &track, &mut selected, &mut 0.0, Some(range));
             });
             out.textures_delta.clear();
         };

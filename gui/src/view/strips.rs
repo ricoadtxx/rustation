@@ -439,7 +439,7 @@ impl App {
         };
         let other_lines = track
             .as_ref()
-            .is_some_and(|t| edits::stale(t, f.used_lines.as_deref()));
+            .is_some_and(|t| edits::stale(t, f.used_lines.as_deref(), project.adjusts(i)));
         if project.outdated(i) || other_lines || f.earlier_result().is_some() {
             let note = Text::ResultOutdated.get(lang);
             ui.label(RichText::new(note).strong().color(style::WARN));
@@ -465,10 +465,9 @@ impl App {
                 .as_ref()
                 .filter(|_| !other_lines)
                 .map_or_else(Vec::new, |t| {
-                    t.segments
-                        .iter()
-                        .filter(|s| s.kind == SegmentKind::Survey && !s.skip && s.number > 0)
-                        .map(|s| text::track_name(s.kind, s.number))
+                    edits::processed(t, project.adjusts(i))
+                        .into_iter()
+                        .map(|(_, s)| text::track_name(s.kind, s.number))
                         .collect()
                 });
         ui.add_space(style::PANEL_GAP);

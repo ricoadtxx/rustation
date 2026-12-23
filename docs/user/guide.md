@@ -62,24 +62,24 @@ Every path field has a **Browse...** button. You can also type or paste full pat
    - **SBET file (a finished trajectory)**: choose the `.sbet` or `.out` file of this flight, for example from CloudStation or POSPac. The application warns when it covers less than half of the flight and refuses a file that covers none of it. One file that covers several flights (a whole mission) may be used for all of them; otherwise set each file under **Settings for** that flight.
 5. For an own trajectory fill in the page **Base station** (section 6). The page **Payload / PPK options** has the **SNR mask**: keep the default unless you know why to change it. It drops weak satellite signals, for example under trees. The page **Summary** shows what is still missing and whether the RTKLIB tools were found; after processing it has **Open trajectory report**. **Close**.
 6. Optional: **Strip adjustment** (section 8) and **Colouring** (section 9).
-7. Choose **Process all**. A progress window shows the step; **Cancel** stops the run. Flights already done are skipped next time.
-8. Click a finished flight to see its cloud in the 3D view. Its figures are under **Result: <name>**.
+7. Choose **Process** (bottom of the left panel; all flights that are not done). A progress window shows the step; **Cancel** stops the run. Flights already done are skipped next time.
+8. Click a finished flight to see its cloud in the 3D view. Its figures are under **Result <name>** (icon below the flight).
 
 ### The flight before processing
 
 As soon as a flight is selected, its trajectory is drawn in the 3D view, read from the `.sbg` file. No processing is needed.
 
-- Under the flight in the left panel are its survey lines (J01, J02 ...) and a closed group **Transit** (T01 ...: turns and transit). Click a line there, in the 3D view or on the timeline to show it alone; click it again or press Escape to show all. With a point cloud loaded, only the points of that line stay.
-- The **Line timeline** has a time marker: click or drag on the time axis, or use the arrow keys (1 second, 10 seconds with Shift). A red dot shows the position on the trajectory.
-- The card at the top right shows the figures of the flight. The bar at the top centre has the view buttons, the ground grid, the point colour and the point size. The bar at the bottom of the window shows what the program is doing.
-- The **...** menu of a flight opens its result folder or removes the flight from the list. **Output** and **Paste folder paths** are closed sections below the flights.
+- Under the flight in the left panel are its survey lines (J01, J02 ...) and a closed group **Transit** (T01 ...: turns and transit). Click a line there or in the 3D view to show it alone; click it again or press Escape to show all. With a point cloud loaded, only the points of that line stay.
+- The **timeline** below the 3D view has a red time marker: click or drag on the time axis, or use the arrow keys (1 second, 10 seconds with Shift). A red dot shows the position on the trajectory. Without a chosen line it shows only the time axis of the whole flight.
+- The **Flight info** card at the top right shows the figures of the flight. The bar at the top centre has icons for top view, perspective, fit, ground grid, point colour and point size; point at one to see its name. The bar at the bottom of the window shows what the program is doing.
+- Every row of the tree has a menu (the three dots or a right click). The menu of a flight opens its result folder or removes it from the list. The menu of the project has **Open project folder**, **Output folder...** and **Add by folder path...**. In that last card, **Browse...** adds folders to the list and **Add** imports them. The output folder changes only when you press **Save**. The icons below the selected flight are process again, result, strip adjustment result and open result folder.
 
 #### Choosing and editing lines
 
-- The checkbox in front of each line says whether it is processed. **All** and **None** change them all.
-- **Only the points inside the checked survey lines are written to the point cloud.** Turns and transits are left out unless you make them survey lines (right click or the **...** button: **Make survey line**). **Make transit** takes a line out, and **Back to automatic** undoes the change.
-- Click a line: the timeline zooms to it. Drag a handle at either end to change its start or end, or drag the middle to move the whole range. With the keyboard, focus a handle and press the arrows (0.1 second; 1 second with Shift). **Reset line** brings back the automatic range, **Show all** returns to the whole flight.
-- After the choice or a range changes, the old result is marked as out of date with a **Process again** button. Until then the J numbers in the old point cloud may differ from those on the timeline.
+- **Which lines are processed.** While strip adjustment is off: if you changed the range of at least one survey line, **only the changed lines** are processed; if none was changed, all survey lines are. The tooltip of **Process** names the selected flight and the lines taken; the status bar says it after a range change. A finished flight needs **Process again** before the change is used. With strip adjustment, the lines checked in its dialog are processed (section 8). An older project with unchecked lines now processes all its lines while strip adjustment is off.
+- **Only the points inside the processed lines are written to the point cloud.** Turns and transits are left out unless you make them survey lines (menu of the line: **Make survey line**). **Make transit** takes a line out, and **Back to automatic** undoes the change.
+- Click a line: the timeline shows that line with some time on either side. Drag a handle at either end to change its start or end, or drag the middle to move the whole range. The magnet icon switches snapping to line borders off and on. With the keyboard, focus a handle and press the arrows (0.1 second; 1 second with Shift). The **Reset line** icon brings back the automatic range, **Show all** returns to the whole flight.
+- After the processed lines or a range change, the old result is marked as out of date and a **Process again** icon appears below the flight. Until then the J numbers in the old point cloud may differ from those on the timeline.
 
 The trajectory drawn is the real-time solution of the sensor, so a result made with your own trajectory (PPK) can sit slightly beside it.
 
@@ -129,14 +129,14 @@ X and Y are UTM (WGS84) easting and northing in the same zone as the output. Z i
 
 Select the flight, then open **Strip adjustment**.
 
-- **Flight lines**: the same checkboxes as in the flight tree, so unchecked lines are also left out of the point cloud. At least 2 lines are needed.
+- **Flight lines**: check the lines to include (**All**, **None**). These checkboxes count only for runs with strip adjustment; unchecked lines are then left out of the point cloud. At least 2 lines are needed.
 - **Use GCPs** (optional): choose the file; the number of points read is shown. The first line of the file must be exactly `ID X Y Z`.
 - **Use strip adjustment** (at the top) switches it on or off. **Run** always switches it on, stores, and processes that flight at once. **Save** only stores what is shown. The adjustment matches the heights of overlapping lines and corrects the sensor boresight, so processing takes about twice as long. Only height effects are modelled.
 - **Scan angle limit** (in the same dialog): write only points within this angle. Leave empty for all.
 - Strip adjustment, GCPs and the scan angle limit apply to the whole project. **Remove correction** unticks the adjustment (press **Save** to keep that); no file is deleted.
 - Without strip adjustment the GCPs only check the cloud. With it they also shift its height, so the GCP RMSE is then **not** an independent accuracy check. Keep some check points out of the file and verify them yourself in your GIS or CAD software.
 
-When it has finished, the button **Strip adjustment result: <name>** appears under the flight. The dialog shows the figures before and after, a table per line, and buttons to open or save the HTML report (it can be printed to PDF).
+When it has finished, the icon **Strip adjustment result: <name>** appears under the flight. The dialog shows the figures before and after, a table per line, and buttons to open or save the HTML report (it can be printed to PDF).
 
 ## 9. Colouring
 
@@ -176,7 +176,7 @@ Figures under **Result**:
 
 After every run with a GCP file, check `gcp_used` and, with strip adjustment, `adjust_gcp_used`: both must be above 0 and equal the number of points in the file. A GCP with too few points around it is left out without an error. 0 usually means a wrong UTM zone, swapped X and Y columns, or points outside the flown area; with `adjust_gcp_used: 0` the height was **not** tied to any GCP.
 
-In the 3D view the buttons at the top are **Top view**, **Perspective**, **Fit** and **Ground grid**, followed by the point colour (height, intensity, flight line, return number or RGB) and the point size (automatic, 1 px or 2 px). In the **Line timeline** click a segment to show it alone; **Show all** restores.
+In the 3D view the icons at the top are **Top view**, **Perspective**, **Fit** and **Ground grid**, followed by the point colour menu (height, intensity, flight line, return number or RGB) and the point size menu (automatic, 1 px or 2 px). Click a line to show it alone; **Show all** on the timeline restores.
 
 ### Export to LAS or LAZ
 
@@ -196,7 +196,7 @@ In the 3D view the buttons at the top are **Top view**, **Perspective**, **Fit**
 | "the first line must be exactly: ID X Y Z" | Correct the GCP file (section 7). |
 | Orthomosaic refused because of its coordinate system | Export it in the UTM WGS84 zone of the output (the message names both EPSG codes). |
 | Photo colouring stops on event and photo counts | The number of photos does not match the camera events in the `.sbg` file. Check that no photo was deleted or added. |
-| "interrupted, run again" | The run was cut off. Choose **Process all**. |
+| "interrupted, run again" | The run was cut off. Choose **Process**. |
 | Unfinished folders reported in the output folder | RUSTATION does not delete them. Check them, then delete them yourself. They can hold the base position. |
 
 ## 12. Command line

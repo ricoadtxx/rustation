@@ -4,8 +4,13 @@ use crate::App;
 use crate::view::dialog::Kind;
 use crate::view::pick::Pick;
 use eframe::egui::{self, RichText};
+use rustation_geo::SegmentKind;
 use rustation_gui::style::{self, Icon};
 use rustation_gui::text::{self, Text};
+use std::time::Duration;
+
+/// How long the status bar keeps what was said about a range.
+const SAID_FOR: Duration = Duration::from_secs(6);
 
 impl App {
     pub(crate) fn rail(&mut self, ui: &mut egui::Ui) {
@@ -63,6 +68,8 @@ impl App {
             Text::LoadingTrack.get(lang).to_owned()
         } else if let Some(fraction) = loading_cloud {
             text::loading_cloud(lang, fraction)
+        } else if let Some(said) = self.said(ui.ctx()) {
+            said
         } else if let Some((title, _)) = &self.notice {
             title.get(lang).to_owned()
         } else {
@@ -85,6 +92,24 @@ impl App {
                 ui.label(RichText::new(right).small().color(style::MUTED));
             });
         });
+    }
+
+    /// What was just changed about a range, else that the shown segment is no survey line.
+    fn said(&mut self, ctx: &egui::Context) -> Option<String> {
+        if let Some((said, at)) = &self.said {
+            match SAID_FOR.checked_sub(at.elapsed()) {
+                Some(left) => {
+                    ctx.request_repaint_after(left);
+                    return Some(said.clone());
+                }
+                None => self.said = None,
+            }
+        }
+        let i = self.viewer.as_ref()?.active()?;
+        let track = self.edited_track(self.selected?)?;
+        let s = track.segments.get(i)?;
+        let name = text::track_name(s.kind, s.number);
+        (s.kind != SegmentKind::Survey).then(|| text::not_a_line(self.settings.lang, &name))
     }
 
     /// The notice, if there is one: title in words, details, close button.

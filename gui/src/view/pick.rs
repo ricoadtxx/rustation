@@ -2,6 +2,7 @@
 //! dialog, so no layout is ever blocked. A cancelled dialog changes nothing.
 
 use crate::view::calibration::{calibration_field, default_calibration};
+use crate::view::cards::Sheet;
 use crate::{App, typed};
 use eframe::egui::{self, Role, WidgetInfo};
 use rfd::FileDialog;
@@ -124,13 +125,26 @@ impl App {
             Pick::Import => {
                 let current = self.fields.import.lines().next().unwrap_or_default();
                 if let Some(folders) = dialog(frame, current).pick_folders() {
-                    self.import(folders);
+                    // with the card open they join its list, which its button imports
+                    if self.card.as_ref().is_some_and(|c| c.sheet == Sheet::Paste) {
+                        for dir in folders {
+                            if let Some(dir) = self.as_text(dir) {
+                                let list = &mut self.fields.import;
+                                if !list.is_empty() && !list.ends_with('\n') {
+                                    list.push('\n');
+                                }
+                                list.push_str(&dir);
+                            }
+                        }
+                    } else {
+                        self.import(folders);
+                    }
                 }
             }
             Pick::Output => {
                 if let Some(dir) = self.folder(frame, &self.fields.output.clone()) {
+                    // the card's "Save" takes it over
                     self.fields.output = dir;
-                    self.commit_output();
                 }
             }
             Pick::Location => {

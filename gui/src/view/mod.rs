@@ -1,6 +1,7 @@
 //! The screens. The settings pages are one function each, all working on a [`Form`].
 
 pub mod calibration;
+pub mod cards;
 pub mod dialog;
 pub mod export;
 pub mod home;
@@ -10,6 +11,7 @@ pub mod processing;
 pub mod shell;
 pub mod strips;
 pub mod trajectory;
+pub mod tree;
 pub mod workspace;
 
 use eframe::egui;

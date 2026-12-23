@@ -8,7 +8,7 @@ use rustation_gui::edits;
 use rustation_gui::job::{self, Batch, Spawner, Wake};
 use rustation_gui::options::{self, Field, Problem};
 use rustation_gui::probe::{self, Card, Files, Found};
-use rustation_gui::project::{AddError, FILE_NAME, Project, dropped_folders, safe_name};
+use rustation_gui::project::{AddError, FILE_NAME, Project, State, dropped_folders, safe_name};
 use rustation_gui::settings::Settings;
 use rustation_gui::station::{self, Looks};
 use rustation_gui::style;
@@ -20,7 +20,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use view::cards::Card as ProjectCard;
 use view::dialog::{Before, Dialog};
 use view::export::ExportForm;
 use view::home::NewProject;
@@ -77,8 +78,12 @@ struct App {
     fields: Fields,
     /// Translated title and details (English for errors of the file system and pipeline).
     notice: Option<(Text, String)>,
-    /// The flight whose removal waits for a yes.
-    confirm_remove: Option<usize>,
+    /// What the status bar says about the last change of a range, and since when.
+    said: Option<(String, Instant)>,
+    /// The flight folder, segment and line edits from before the running drag on the timeline.
+    dragged: Option<(PathBuf, usize, Vec<edits::Edit>)>,
+    /// The small card open over the project.
+    card: Option<ProjectCard>,
     confirm_close: bool,
     /// Leaving was refused because the project could not be saved.
     leaving: Option<Leave>,
@@ -161,7 +166,6 @@ impl App {
         if self.project.is_none() {
             return;
         }
-        self.commit_output();
         if self.save_project() {
             self.close_project(ctx);
         } else {
@@ -235,7 +239,9 @@ impl App {
         self.export = ExportForm::default();
         self.looking = None;
         self.pending = None;
-        self.confirm_remove = None;
+        self.card = None;
+        self.said = None;
+        self.dragged = None;
         self.selected = None;
         self.shown = None;
         self.tracks.clear();
@@ -333,7 +339,14 @@ impl App {
 
     /// Takes over a change of a range made on the timeline; saved when it is complete.
     fn apply_edit(&mut self, ctx: &egui::Context) {
-        let Some(request) = self.viewer.as_mut().and_then(Viewer::take_edit) else {
+        let Some(viewer) = &mut self.viewer else {
+            return;
+        };
+        let (request, live) = (viewer.take_edit(), viewer.dragging());
+        // the copy lasts as long as its drag
+        let dragged = self.dragged.take();
+        let Some(request) = request else {
+            self.dragged = dragged.filter(|_| live);
             return;
         };
         let (Some(project), Some(i)) = (&mut self.project, self.selected) else {
@@ -346,8 +359,38 @@ impl App {
         let Some(track) = self.tracks.edited(&flight.folder, &flight.edits, epsg) else {
             return;
         };
-        edits::set_range(&mut flight.edits, &track, request.segment, request.range);
-        if request.done {
+        let before = dragged
+            .filter(|(folder, segment, _)| *folder == flight.folder && *segment == request.segment)
+            .map_or_else(|| flight.edits.clone(), |d| d.2);
+        edits::step_range(
+            &mut flight.edits,
+            &before,
+            &track,
+            request.segment,
+            request.range,
+        );
+        if !request.done {
+            self.dragged = Some((flight.folder.clone(), request.segment, before));
+        } else {
+            let adjust = project.adjusts(i);
+            let flight = &project.flights[i];
+            let shown = self.tracks.edited(&flight.folder, &flight.edits, epsg);
+            let line = shown.as_ref().and_then(|t| {
+                let s = t.segments.get(request.segment)?;
+                let auto = t.auto.get(request.segment)?;
+                let change = if request.range.is_some() && s.ranged {
+                    text::RangeChange::Saved(rustation_gui::track::seconds(s.t0, s.t1))
+                } else if (s.t0, s.t1) == (auto.t0, auto.t1) {
+                    text::RangeChange::Back
+                } else {
+                    text::RangeChange::BackPartly
+                };
+                let name = text::track_name(s.kind, s.number);
+                let done = flight.state == State::Done;
+                let lang = self.settings.lang;
+                Some(text::range_said(lang, &name, change, adjust, done))
+            });
+            self.said = line.map(|l| (l, Instant::now()));
             self.save_project();
         }
         ctx.request_repaint();
@@ -369,7 +412,7 @@ impl App {
         let mut blocked = Vec::new();
         let mut reasons = Vec::new();
         for &i in &wanted {
-            let adjust = options::get(&project.effective(i), Field::Adjust) == "yes";
+            let adjust = project.adjusts(i);
             let flight = &mut project.flights[i];
             let epsg = flight.epsg();
             let track = self.tracks.edited(&flight.folder, &flight.edits, epsg);
@@ -439,7 +482,7 @@ impl App {
             self.notice = skipped.or_else(|| Some((Text::NothingToDo, String::new())));
         } else {
             self.notice = skipped;
-            self.confirm_remove = None;
+            self.card = None;
             self.batch = Some(batch);
         }
     }
@@ -450,7 +493,6 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         self.restore_settings();
         if self.project.is_some() && !self.discarded {
-            self.commit_output();
             self.save_project();
         }
         self.save_settings();
@@ -553,8 +595,9 @@ impl eframe::App for App {
                 self.restore_settings();
                 self.dialog = None;
             }
-            self.commit_output();
             if !self.save_project() {
+                // its notice must be reachable
+                self.card = None;
                 self.leaving = Some(Leave::App);
                 self.closing = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -639,11 +682,13 @@ impl eframe::App for App {
         if self.project.is_none() {
             self.new_project_card(&ctx);
         }
+        self.project_card(&ctx);
         self.dialog(&ctx);
         self.progress_card(&ctx);
         // Asked for after the screen is drawn, and a frame after the dialog, which still holds
         // the lower layers out of focus in the frame it closes.
         if self.dialog.is_none()
+            && self.card.is_none()
             && self.new_form.is_none()
             && !self.busy()
             && self.pending.is_none()
