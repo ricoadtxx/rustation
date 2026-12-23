@@ -18,7 +18,6 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 - `rustation process --view <file>`: also writes a copy of the cloud with at most 5 million points for display.
 
 ### Changed
-- Desktop application: each survey line of the trajectory in the 3D view has its own colour, the same as its points in the flight line mode; the colours repeat after eight lines. Turns and transits stay grey.
 - Desktop application: the height colours of the 3D view follow a relief map, from blue through green, yellow and brown to white.
 - `rustation process` georeferences on several processor cores and is several times faster on a multi-core machine (about three times on a test window, four times with `--remove-outliers`); the output is unchanged.
 - Desktop application: the 3D view shows a result as soon as processing ends. It loads the copy `<flight>_view.las` written next to the result instead of reading the whole cloud; results of earlier versions load as before.
@@ -50,6 +49,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 - Desktop application: every processing run writes into its own result folder `<output>/<name>/` (`<name>_2`, ...) instead of a single `.laz` file.
 - Survey line detection keeps only lines parallel to the flight's main axis (within 5 degrees; the axis with the most parallel flight time): transit, turn and cross legs are no longer survey lines. sample1 now gives 14 lines, matching the flight plan (was 19). Changes the per-line output of `rustation ppk` and `point_source_id` in `rustation process`.
 - The scanner model is the YellowScan Qube 640 (was written Qube 240). `geo::QUBE240_AXIS_MAP` is renamed `QUBE640_AXIS_MAP`; its value, measured from flight data, is unchanged.
+- Desktop application: each survey line of the selected flight's trajectory in the 3D view has its own colour, the same as its points in the flight line mode; the colours repeat after eight lines. Turns and transits stay grey.
 
 ### Added
 - Desktop application: "Generate SBET" shows which base observation file is used and what its header says, stops on a latitude or longitude sign (confirmed by the flight area) that contradicts the header, warns about distance and baseline, accepts a pasted "latitude, longitude, height", stores the datum of the base position as information, can make the SBET of the other flights with the same base (each with the base file of its own folder unless one is chosen, with its warnings listed), and opens the trajectory report.

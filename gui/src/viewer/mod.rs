@@ -21,7 +21,7 @@ use eframe::egui_wgpu::{self, wgpu};
 use crate::edits::{self, Grip};
 use crate::style::{self, Icon};
 use crate::text::{self, Lang, Text};
-use crate::track::{self, Track};
+use crate::track::{self, Track, TrackSegment};
 use cloud::{CLASS_COLORS, HEIGHT_RAMP, INTENSITY_GREY, Info};
 pub use cloud::{ColorMode, SegmentKind};
 use clouds::Clouds;
@@ -835,10 +835,8 @@ impl Viewer {
                     Stroke::new(style::TRACK_ACTIVE_WIDTH, color)
                 } else if hovered == Some(i) {
                     Stroke::new(style::TRACK_ACTIVE_WIDTH, style::TEXT)
-                } else if survey(i) {
-                    Stroke::new(style::TRACK_WIDTH, line_color(track.segments[i].number))
                 } else {
-                    Stroke::new(1.0, style::TRACK_OTHER)
+                    track_stroke(track.segments.get(i), survey(i))
                 };
                 painter.line_segment(line, stroke);
             }
@@ -1212,6 +1210,18 @@ fn line_color(number: u16) -> Color32 {
     color32(CLASS_COLORS[usize::from(number.saturating_sub(1)) % CLASS_COLORS.len()])
 }
 
+/// Every survey line has its colour, faint when a run would leave it out; the rest is grey.
+fn track_stroke(segment: Option<&TrackSegment>, processed: bool) -> Stroke {
+    match segment.filter(|s| s.kind == TrackKind::Survey && s.number > 0) {
+        Some(s) if processed => Stroke::new(style::TRACK_WIDTH, line_color(s.number)),
+        Some(s) => {
+            let faint = line_color(s.number).gamma_multiply(style::TRACK_FAINT);
+            Stroke::new(1.0, faint)
+        }
+        None => Stroke::new(1.0, style::TRACK_OTHER),
+    }
+}
+
 fn gradient(ui: &mut Ui, stops: &[[u8; 3]], low: String, high: String) {
     let size = vec2(ui.available_width(), style::GRADIENT_HEIGHT);
     let (bar, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -1255,6 +1265,24 @@ mod tests {
             let [r, g, b, _] = line_color(n).to_array();
             assert!(r != g || g != b, "line {n} is grey like a transit");
         }
+        let time = |s: i64| rustation_time::GpsTime::from_ns(s * 1_000_000_000);
+        let mut s = TrackSegment {
+            kind: TrackKind::Transit,
+            number: 2,
+            t0: time(0),
+            t1: time(9),
+            length_m: 0.0,
+            edited: false,
+            skip: false,
+            ranged: false,
+        };
+        assert_eq!(track_stroke(Some(&s), false).color, style::TRACK_OTHER);
+        assert_eq!(track_stroke(None, false).color, style::TRACK_OTHER);
+        // made a line, it is coloured also when a run would leave it out
+        s.kind = TrackKind::Survey;
+        assert_eq!(track_stroke(Some(&s), true).color, line_color(2));
+        let faint = track_stroke(Some(&s), false).color;
+        assert!(faint != style::TRACK_OTHER && faint != line_color(2));
     }
 
     #[test]

@@ -80,6 +80,8 @@ pub const TRACK_END: Color32 = ACCENT_TEXT;
 pub const PLAYHEAD: Color32 = rgb(0xff, 0x5c, 0x5c);
 pub const GRID: Color32 = rgb(0x2a, 0x2a, 0x2a);
 pub const TRACK_WIDTH: f32 = 1.5;
+/// Share of its colour a survey line keeps that a run would leave out.
+pub const TRACK_FAINT: f32 = 0.5;
 pub const TRACK_ACTIVE_WIDTH: f32 = 3.0;
 /// How near the pointer must be to a line to pick it.
 pub const TRACK_PICK: f32 = 8.0;
