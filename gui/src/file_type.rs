@@ -12,7 +12,8 @@ const FRIENDLY: &str = "RUSTATION project";
 #[cfg(windows)]
 const OPT_OUT: &str = "RUSTATION_NO_FILE_TYPE";
 const USER_CLASSES: &str = r"HKEY_CURRENT_USER\Software\Classes";
-const MERGED_CLASSES: &str = "HKEY_CLASSES_ROOT";
+/// Read itself: in the merged `HKEY_CLASSES_ROOT` an empty user default hides the machine's.
+const MACHINE_CLASSES: &str = r"HKEY_LOCAL_MACHINE\Software\Classes";
 
 /// The values of exported keys, by key and value name, both lower case; "" is the default value.
 /// A value that is not a string reads as "?": set, by someone else.
@@ -84,10 +85,31 @@ fn plan(exe: &str, found: &Values) -> Vec<Write> {
     want(format!(r"{dot}\OpenWithProgids"), PROG_ID, String::new());
     // the extension itself is never taken from another program
     let free = |key: String| get(&key, "").is_none_or(|v| v.is_empty() || v == PROG_ID);
-    if free(user(&dot)) && free(format!(r"{MERGED_CLASSES}\{dot}")) {
+    if free(user(&dot)) && free(format!(r"{MACHINE_CLASSES}\{dot}")) {
         want(dot, "", PROG_ID.to_owned());
     }
     writes
+}
+
+/// The values of the keys that are read, each given as parent and name. `exists` asks the
+/// parent, so a key that is there but cannot be read is not taken for an absent one. `None`,
+/// which means change nothing, when either cannot say.
+fn gather(
+    exists: impl Fn(&str, &str) -> Option<bool>,
+    export: impl Fn(&str) -> Option<String>,
+) -> Option<Values> {
+    let dot = format!(".{EXTENSION}");
+    let mut found = Values::new();
+    for (parent, name) in [
+        (USER_CLASSES, dot.as_str()),
+        (USER_CLASSES, PROG_ID),
+        (MACHINE_CLASSES, dot.as_str()),
+    ] {
+        if exists(parent, name)? {
+            parse(&export(&format!(r"{parent}\{name}"))?, &mut found);
+        }
+    }
+    Some(found)
 }
 
 #[cfg(windows)]
@@ -112,29 +134,27 @@ fn apply() -> Option<()> {
     };
     let exe = std::env::current_exe().ok()?.into_os_string();
     let exe = exe.into_string().ok()?;
-    let export = std::env::temp_dir().join(format!("rustation-{}.reg", std::process::id()));
-    let mut found = Values::new();
-    for key in [
-        format!(r"{USER_CLASSES}\.{EXTENSION}"),
-        format!(r"{USER_CLASSES}\{PROG_ID}"),
-        format!(r"{MERGED_CLASSES}\.{EXTENSION}"),
-    ] {
-        if !reg(&["query".as_ref(), key.as_ref()])? {
-            continue;
-        }
-        // a key that exists but cannot be read: change nothing
-        let out = export.as_os_str();
-        let done = reg(&["export".as_ref(), key.as_ref(), out, "/y".as_ref()])?;
-        let read = done.then(|| std::fs::read(&export).ok()).flatten();
-        let _ = std::fs::remove_file(&export);
-        let units: Vec<u16> = read?
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|b| u16::from_le_bytes(*b))
-            .collect();
-        parse(&String::from_utf16_lossy(&units), &mut found);
-    }
+    let temp = std::env::temp_dir().join(format!("rustation-{}.reg", std::process::id()));
+    let found = gather(
+        // a search among the subkey names: it succeeds only when the name is there
+        |parent, name| {
+            let search = ["query", parent, "/f", name, "/k", "/e"];
+            reg(&search.map(OsStr::new))
+        },
+        |key| {
+            let out = temp.as_os_str();
+            let done = reg(&["export".as_ref(), key.as_ref(), out, "/y".as_ref()])?;
+            let read = done.then(|| std::fs::read(&temp).ok()).flatten();
+            let _ = std::fs::remove_file(&temp);
+            let units: Vec<u16> = read?
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| u16::from_le_bytes(*b))
+                .collect();
+            Some(String::from_utf16_lossy(&units))
+        },
+    )?;
     for w in plan(&exe, &found) {
         let key = format!(r"{USER_CLASSES}\{}", w.key);
         let mut args = vec!["add", &key, "/d", &w.data, "/f"];
@@ -198,16 +218,35 @@ mod tests {
 
     #[test]
     fn another_program_keeps_the_extension() {
-        for classes in [USER_CLASSES, MERGED_CLASSES] {
+        for classes in [USER_CLASSES, MACHINE_CLASSES] {
             let found = Values::from([default_of(classes, "Other.Editor")]);
             assert!(!keys(&plan(EXE, &found)).contains(&".rstn"), "{classes}");
         }
         // ours elsewhere, or an empty default, is not another program's
         let found = Values::from([
-            default_of(MERGED_CLASSES, PROG_ID),
+            default_of(MACHINE_CLASSES, PROG_ID),
             default_of(USER_CLASSES, ""),
         ]);
         assert!(keys(&plan(EXE, &found)).contains(&".rstn"));
+    }
+
+    #[test]
+    fn an_empty_user_default_does_not_hide_the_machines_owner() {
+        let found = Values::from([
+            default_of(USER_CLASSES, ""),
+            default_of(MACHINE_CLASSES, "Other.Editor"),
+        ]);
+        assert!(!keys(&plan(EXE, &found)).contains(&".rstn"));
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_read_changes_nothing() {
+        let text = |key: &str| Some(format!("[{key}]\r\n@=\"Other\"\r\n"));
+        let all = gather(|_, _| Some(true), text).unwrap();
+        assert_eq!(all.len(), 3);
+        assert!(gather(|_, _| Some(false), |_| None).unwrap().is_empty());
+        assert_eq!(gather(|_, _| Some(true), |_| None), None);
+        assert_eq!(gather(|_, _| None, text), None);
     }
 
     #[test]
@@ -215,7 +254,7 @@ mod tests {
         let text = "Windows Registry Editor Version 5.00\r\n\r\n\
             [HKEY_CURRENT_USER\\Software\\Classes\\RUSTATION.Project\\shell\\open\\command]\r\n\
             @=\"\\\"C:\\\\Apps é\\\\RUSTATION\\\\rustation-gui.exe\\\" \\\"%1\\\"\"\r\n\r\n\
-            [HKEY_CLASSES_ROOT\\.rstn]\r\n@=hex(2):40,00\r\n\"Content Type\"=\"text/plain\"\r\n\
+            [HKEY_LOCAL_MACHINE\\Software\\Classes\\.rstn]\r\n@=hex(2):40,00\r\n\"Content Type\"=\"text/plain\"\r\n\
             [HKEY_CURRENT_USER\\Software\\Classes\\.rstn\\OpenWithProgids]\r\n\
             \"RUSTATION.Project\"=\"\"\r\n";
         let mut found = Values::new();

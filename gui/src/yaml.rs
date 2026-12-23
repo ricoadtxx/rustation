@@ -3,6 +3,7 @@
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use yaml_rust2::parser::Parser;
 use yaml_rust2::yaml::Hash;
 use yaml_rust2::{Event, Yaml, YamlLoader};
@@ -18,8 +19,6 @@ pub enum Reason {
     ProjectExists,
     ProjectVersion,
     NoProject,
-    /// The file to write holds something else.
-    NotOurs,
     /// A key of the file is missing or has the wrong type.
     BadKey(String),
     /// The text would not load back as written, or is too large to load.
@@ -44,7 +43,6 @@ impl fmt::Display for FileError {
             Reason::ProjectExists => f.write_str("a project already exists here"),
             Reason::ProjectVersion => f.write_str("unsupported project version"),
             Reason::NoProject => f.write_str("no RUSTATION project here"),
-            Reason::NotOurs => f.write_str("not a RUSTATION project file, not overwritten"),
             Reason::BadKey(k) => write!(f, "{k}: missing or wrong type"),
             Reason::NotStorable => f.write_str("a text or the size of the file cannot be stored"),
             Reason::Other(e) => f.write_str(e),
@@ -101,6 +99,36 @@ pub(crate) fn read(path: &Path) -> Result<Hash, FileError> {
     match parse(&src).map_err(|e| error(path, e))? {
         Yaml::Hash(h) => Ok(h),
         _ => Err(error(path, "expected a mapping")),
+    }
+}
+
+/// What a file that may be ours holds.
+pub(crate) enum Content {
+    Doc(Yaml),
+    /// Text that is not YAML and has nothing of ours.
+    Foreign,
+    /// Too large, empty, or a YAML file with a `version` that does not parse.
+    Damaged(FileError),
+}
+
+/// `Err` only when the file system refuses (locked, not downloaded, gone).
+pub(crate) fn inspect(path: &Path) -> Result<Content, FileError> {
+    let damaged = |why: &str| Ok(Content::Damaged(error(path, why)));
+    if std::fs::metadata(path).map_err(|e| error(path, e))?.len() > MAX_BYTES {
+        return damaged("file too large");
+    }
+    let bytes = std::fs::read(path).map_err(|e| error(path, e))?;
+    let text = String::from_utf8_lossy(&bytes);
+    if text.trim().is_empty() || text.contains('\0') {
+        return damaged("the file is empty or holds no text");
+    }
+    let parsed = std::str::from_utf8(&bytes)
+        .map_err(|_| "not UTF-8 text")
+        .and_then(parse);
+    match parsed {
+        Ok(doc) => Ok(Content::Doc(doc)),
+        Err(why) if text.lines().any(|l| l.starts_with("version:")) => damaged(why),
+        Err(_) => Ok(Content::Foreign),
     }
 }
 
@@ -176,14 +204,34 @@ pub(crate) fn write(path: &Path, map: Hash) -> Result<(), FileError> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| error(path, e))?;
     }
-    let tmp = path.with_extension("tmp");
-    std::fs::File::create(&tmp)
-        .and_then(|mut f| {
-            f.write_all(out.as_bytes())?;
-            f.sync_all()
-        })
+    let (tmp, file) = temp_file(path).map_err(|e| error(path, e))?;
+    let written = {
+        let mut file = file;
+        file.write_all(out.as_bytes())
+            .and_then(|()| file.sync_all())
+    };
+    written
         .and_then(|()| std::fs::rename(&tmp, path))
-        .map_err(|e| error(path, e))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            error(path, e)
+        })
+}
+
+/// A new file next to `path`, under a name no user's file has; never an existing one, so what a
+/// crash left behind is passed over.
+fn temp_file(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut tries = 0;
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!("{name}.{}-{n}.rustation-tmp", std::process::id()));
+        match std::fs::File::create_new(&tmp) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 1000 => tries += 1,
+            done => return done.map(|file| (tmp, file)),
+        }
+    }
 }
 
 pub(crate) fn get<'a>(h: &'a Hash, key: &str) -> Option<&'a Yaml> {
@@ -214,6 +262,33 @@ pub(crate) fn string_list(h: &Hash, key: &str) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writing_leaves_other_files_alone() {
+        let dir = crate::project::tests::temp("tmpname");
+        let file = dir.join("a.rstn");
+        let users = dir.join("a.tmp");
+        std::fs::write(&users, "mine").unwrap();
+        // a leftover of a crash does not block saving
+        let n = 0..50;
+        for i in n {
+            let left = format!("a.rstn.{}-{i}.rustation-tmp", std::process::id());
+            std::fs::write(dir.join(left), "half").unwrap();
+        }
+        let mut map = Hash::new();
+        put(&mut map, "version", Yaml::Integer(2));
+        write(&file, map.clone()).unwrap();
+        assert_eq!(std::fs::read_to_string(&users).unwrap(), "mine");
+        assert_eq!(read(&file).unwrap(), map);
+        // a failed rename removes the temporary file
+        let held = dir.join("folder.rstn");
+        std::fs::create_dir(&held).unwrap();
+        let count = || std::fs::read_dir(&dir).unwrap().count();
+        let before = count();
+        assert!(write(&held, map).is_err());
+        assert_eq!(count(), before);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn every_string_loads_back_and_a_refused_write_keeps_the_old_file() {

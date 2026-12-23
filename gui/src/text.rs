@@ -82,6 +82,11 @@ texts! {
     FilterYaml => ("YAML", "YAML"),
     FilterAll => ("Semua berkas", "All files"),
     FilterProject => ("Proyek RUSTATION", "RUSTATION project"),
+    ProjectMoved => ("Proyek disimpan ke berkas lain", "The project was saved to another file"),
+    ProjectMovedHint => (
+        "Berkas semula rusak atau bukan proyek ini lagi, dan dibiarkan. Proyek sekarang ada di:",
+        "The earlier file is damaged or no longer this project, and was left as it is. The project is now in:"
+    ),
     CloseProjectFirst => ("Proyek lain tidak dibuka", "The other project was not opened"),
     CloseProjectFirstHint => (
         "Kembali ke beranda dulu, lalu buka berkas proyek itu.",
@@ -1702,10 +1707,6 @@ pub fn file_error(lang: Lang, e: &FileError) -> String {
         Reason::NoProject => lang.pick(
             "tidak ada proyek RUSTATION di sini",
             "there is no RUSTATION project here",
-        ),
-        Reason::NotOurs => lang.pick(
-            "bukan berkas proyek RUSTATION, tidak ditimpa",
-            "not a RUSTATION project file, not overwritten",
         ),
         Reason::BadKey(key) => {
             return format!(

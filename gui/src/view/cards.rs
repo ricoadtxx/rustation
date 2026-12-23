@@ -218,6 +218,7 @@ mod tests {
         let ctx = egui::Context::default();
         let project = Project {
             file: PathBuf::new(),
+            moved: None,
             dir: PathBuf::new(),
             name: "p".to_owned(),
             output: Path::new("kept").to_owned(),

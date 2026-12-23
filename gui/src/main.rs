@@ -219,13 +219,33 @@ impl App {
     fn save_project(&mut self) -> bool {
         self.leaving = None;
         if self.before.is_none()
-            && let Some(Err(e)) = self.project.as_ref().map(Project::save)
+            && let Some(Err(e)) = self.project.as_mut().map(Project::save)
         {
             let detail = text::file_error(self.settings.lang, &e);
             self.notice = Some((Text::ProjectError, detail));
             return false;
         }
+        self.say_moved();
         true
+    }
+
+    /// Says where a save went when it could not use the project's file, and remembers that.
+    fn say_moved(&mut self) {
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        let Some(file) = project.moved.take() else {
+            return;
+        };
+        let entry = project.recent_entry().to_string_lossy().into_owned();
+        let hint = Text::ProjectMovedHint.get(self.settings.lang);
+        self.notice = None;
+        self.settings.remember(&entry);
+        self.save_settings();
+        // a settings error stays
+        if self.notice.is_none() {
+            self.notice = Some((Text::ProjectMoved, format!("{hint}\n{}", file.display())));
+        }
     }
 
     /// Takes over the output folder field, if it holds a full path.
@@ -340,7 +360,7 @@ impl App {
         } else if let Some(file) = project_file {
             self.show_project(Project::open(&file));
         } else if let Some(dir) = paths.first() {
-            if matches!(project::find(dir), Ok(Some(_))) {
+            if dir.is_dir() && !matches!(project::find(dir), Ok(None)) {
                 self.show_project(Project::open(dir));
             } else {
                 // the new project form, filled so that it gives this folder; a drive or a name
@@ -566,6 +586,7 @@ impl eframe::App for App {
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
         }
+        self.say_moved();
         self.tick_export(ctx);
         while let Some((dir, card)) = self.reading.as_ref().and_then(|r| r.try_recv().ok()) {
             self.cards.insert(dir, card);

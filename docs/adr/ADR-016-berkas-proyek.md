@@ -15,19 +15,20 @@ Pemilik meminta berkas proyek punya ekstensi sendiri, dan klik ganda di Explorer
 - Kunci yang ditulis, di bawah `HKCU\Software\Classes`:
   - `RUSTATION.Project` (nama ramah) dan `RUSTATION.Project\shell\open\command` = `"<exe>" "%1"`. Tanpa `DefaultIcon`, karena exe belum punya sumber daya ikon.
   - `.rstn\OpenWithProgids`, nilai `RUSTATION.Project`.
-  - nilai bawaan `.rstn` = `RUSTATION.Project`, hanya bila belum ada bawaan di `HKCU` maupun `HKCR`. Ekstensi tidak pernah diambil dari program lain.
+  - nilai bawaan `.rstn` = `RUSTATION.Project`, hanya bila belum ada bawaan di `HKCU` maupun `HKLM\Software\Classes` (keduanya dibaca sendiri, karena bawaan kosong di `HKCU` menutupi milik mesin di `HKCR`). Ekstensi tidak pernah diambil dari program lain. Bila sebuah kunci ada tetapi tidak bisa dibaca, tidak ada yang diubah.
 - `RUSTATION_NO_FILE_TYPE` yang diisi mematikan pendaftaran (dipakai saat menguji biner).
 
 ## Cara membatalkan
 
-Jalankan di Command Prompt, lalu jalankan aplikasi hanya dengan `RUSTATION_NO_FILE_TYPE` terisi (bila tidak, kunci ditulis lagi):
+Isi `RUSTATION_NO_FILE_TYPE` lebih dulu (bila tidak, kunci ditulis lagi pada start berikutnya), lalu hapus hanya milik aplikasi ini di Command Prompt:
 
 ```
 reg delete HKCU\Software\Classes\RUSTATION.Project /f
-reg delete HKCU\Software\Classes\.rstn /f
+reg delete HKCU\Software\Classes\.rstn\OpenWithProgids /v RUSTATION.Project /f
+reg query HKCU\Software\Classes\.rstn /ve
 ```
 
-Perintah kedua menghapus seluruh kunci `.rstn` milik pengguna itu; bila program lain juga memakainya, hapus hanya nilai `RUSTATION.Project` di `OpenWithProgids` dan nilai bawaannya. Untuk membuka `.rstn` dengan program lain tanpa menghapus apa pun, pakai "Open with" lalu "Always use this app".
+Hanya bila perintah terakhir menampilkan `RUSTATION.Project`, hapus nilai bawaannya: `reg delete HKCU\Software\Classes\.rstn /ve /f`. Jangan hapus seluruh kunci `.rstn`: program lain bisa menyimpan nilainya di sana. Untuk membuka `.rstn` dengan program lain tanpa menghapus apa pun, pakai "Open with" lalu "Always use this app".
 
 ## Alternatif yang ditolak
 
