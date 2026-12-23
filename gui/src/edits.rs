@@ -111,6 +111,7 @@ pub fn apply(track: &Track, edits: &[Edit]) -> Track {
         s.length_m = track.length_between(s.t0, s.t1);
     }
     Track {
+        area: track.area,
         epsg: track.epsg,
         points: Arc::clone(&track.points),
         auto: Arc::clone(&track.auto),

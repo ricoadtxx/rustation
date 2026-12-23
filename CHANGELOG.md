@@ -5,9 +5,10 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ## Unreleased
 
 ### Added
+- Desktop application: a flight more than 1 km away from the other flights of the project, or in another UTM zone, is marked with a warning. It can still be processed.
 - Desktop application: the flights of a project that use strip adjustment are adjusted together automatically, with one combined PDF report. Running one of them processes all of them again.
 - Command line: strip adjustment over several overlapping flights, in steps: `rustation process <flight> --ties <file>`, `rustation adjust <work folder>`, `rustation process ... --apply-adjust <file> --before <file> --ties <file>`, and `rustation adjust-report <work folder> --name <project>` for one combined PDF report.
-- Desktop application: the 3D view shows the results of all flights of the project together, with the other trajectories as dim lines. They share the limit of 5 million shown points. Flights in another UTM zone than the selected one are not shown with it, and height differences between flights are not corrected.
+- Desktop application: the 3D view shows the results of all flights of the project together, with the other trajectories as dim lines. They share the limit of 5 million shown points. Flights in another UTM zone than the selected one are not shown with it, and height differences between flights are corrected only by strip adjustment.
 - Desktop application: calibration files chosen in the settings without an open project are remembered and used by every new project.
 - Several results can be written as one LAS or LAZ file: **Merge into one file** in the export dialog, or `rustation merge`. Differences between flights are not corrected, and the flight line numbers of later flights are shifted so that they stay distinct.
 - Desktop application, Generate SBET: a flight whose folder has no base observation file takes the one of another flight of the project when exactly one covers the whole flight within 30 km. The wizard names the file and its flight folder.

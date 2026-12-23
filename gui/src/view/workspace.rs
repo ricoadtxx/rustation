@@ -14,7 +14,7 @@ use rustation_gui::project::{Issue, State};
 use rustation_gui::station;
 use rustation_gui::style::{self, Icon};
 use rustation_gui::text::{self, Lang, Text};
-use rustation_gui::track::{Load, Track, TrackSegment};
+use rustation_gui::track::{self, Apart, Load, Track, TrackSegment};
 use rustation_gui::viewer::{Viewer, Wanted};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -411,6 +411,12 @@ impl App {
                 f.state == State::Done && track.as_ref().is_some_and(stale)
             })
             .collect();
+        // judged only when all are read: before that the right flights can look like the odd ones
+        let apart = if loading {
+            vec![Apart::default(); tracks.len()]
+        } else {
+            track::apart(&tracks)
+        };
         let mut picked = None;
         for (i, f) in project.flights.iter().enumerate() {
             ui.push_id(("flight", i), |ui| {
@@ -522,7 +528,14 @@ impl App {
                 }
                 let failed =
                     selected && matches!(self.tracks.get(&f.folder), Some(Load::Failed(_)));
-                if !f.issues.is_empty() || rerun || !f.error.is_empty() || failed || low.is_some() {
+                let away = apart[i] != Apart::default();
+                if !f.issues.is_empty()
+                    || rerun
+                    || !f.error.is_empty()
+                    || failed
+                    || low.is_some()
+                    || away
+                {
                     below(ui, 2, |ui| {
                         for issue in &f.issues {
                             let problem = match *issue {
@@ -531,6 +544,12 @@ impl App {
                                 Issue::Multiple(kind) => text::file_multiple(lang, kind),
                             };
                             warning(ui, &problem);
+                        }
+                        if let Some(metres) = apart[i].far_m {
+                            warning(ui, &text::flight_apart(lang, metres));
+                        }
+                        if apart[i].other_zone {
+                            warning(ui, Text::OtherZone.get(lang));
                         }
                         if outdated[i] {
                             warning(ui, Text::Outdated.get(lang));

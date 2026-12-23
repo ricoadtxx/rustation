@@ -74,6 +74,8 @@ Each project is saved as `<project name>.rstn` in its project folder. The file h
 
 As soon as a flight is selected, its trajectory is drawn in the 3D view, read from the `.sbg` file. No processing is needed. The trajectories of the other flights in the same UTM zone are drawn as dim lines.
 
+A flight whose area is more than 1 km away from the other flights of the project gets a warning with the distance: a folder of another site may have been chosen. When the groups are equally large, for example with only two flights, all of them are marked, because the application cannot know which one is right. A flight in another UTM zone is marked too. Both are only warnings; the flight can still be processed.
+
 - Under the flight in the left panel are its survey lines (J01, J02 ...) and a closed group **Transit** (T01 ...: turns and transit). Click a line there or in the 3D view to show it alone; click it again or press Escape to show all. With a point cloud loaded, only the points of that line stay.
 - The **timeline** below the 3D view has a red time marker: click or drag on the time axis, or use the arrow keys (1 second, 10 seconds with Shift). A red dot shows the position on the trajectory. Without a chosen line it shows only the time axis of the whole flight.
 - The **Flight info** card at the top right shows the figures of the flight. The bar at the top centre has icons for top view, perspective, fit, ground grid, point colour and point size; point at one to see its name. The bar at the bottom of the window shows what the program is doing.
@@ -190,7 +192,7 @@ Figures under **Result**:
 
 After every run with a GCP file, check `gcp_used` and, with strip adjustment, `adjust_gcp_used`: both must be above 0 and equal the number of points in the file. A GCP with too few points around it is left out without an error. 0 usually means a wrong UTM zone, swapped X and Y columns, or points outside the flown area; with `adjust_gcp_used: 0` the height was **not** tied to any GCP.
 
-The 3D view shows the results of all finished flights of the project together. The limit of 5 million shown points is shared between them. Flights in another UTM zone than the selected one are not shown with it. Height differences between flights are not corrected. While one line is shown alone, the other flights are hidden.
+The 3D view shows the results of all finished flights of the project together. The limit of 5 million shown points is shared between them. Flights in another UTM zone than the selected one are not shown with it. Height differences between flights are corrected only by strip adjustment. While one line is shown alone, the other flights are hidden.
 
 In the 3D view the icons at the top are **Top view**, **Perspective**, **Fit** and **Ground grid**, followed by the point colour menu (height, intensity, flight line, return number or RGB) and the point size menu (automatic, 1 px or 2 px). Click a line to show it alone; **Show all** on the timeline restores.
 
