@@ -9,6 +9,7 @@ use rustation_geo::SegmentKind;
 use rustation_gui::edits;
 use rustation_gui::open;
 use rustation_gui::options::{self, Field, Problem, get};
+use rustation_gui::station::pdf_or_html;
 use rustation_gui::strip_report::{self, Change, Verdict};
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
@@ -92,7 +93,9 @@ impl App {
         let project = self.project.as_ref()?;
         let name = &project.flights.get(i)?.name;
         let result = project.result_file(i)?;
-        Some(result.with_file_name(format!("{name}_report.html")))
+        Some(pdf_or_html(
+            result.with_file_name(format!("{name}_report.pdf")),
+        ))
     }
 
     /// The two dialogs about strip adjustment: a body that scrolls, and buttons below it.

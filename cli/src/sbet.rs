@@ -92,7 +92,7 @@ fn snr_label(snr: &str) -> String {
 }
 
 /// Fails when an existing report cannot be written, as when a PDF viewer holds it open.
-fn check_replaceable(path: &Path) -> Result<(), CliError> {
+pub(crate) fn check_replaceable(path: &Path) -> Result<(), CliError> {
     match std::fs::OpenOptions::new().write(true).open(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(fail(format!(
             "cannot replace the old report, close it if it is open: {e}"

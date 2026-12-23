@@ -32,7 +32,7 @@ pub struct LineDz {
 }
 
 /// Mean and population standard deviation of |dz|, RMSE of dz; `None` without values.
-fn stats(dz: &[f64]) -> Option<(f64, f64, f64)> {
+pub fn dz_stats(dz: &[f64]) -> Option<(f64, f64, f64)> {
     let n = dz.len() as f64;
     (!dz.is_empty()).then(|| {
         let mean = dz.iter().map(|d| d.abs()).sum::<f64>() / n;
@@ -114,7 +114,7 @@ impl StripTally {
         let per_line = per
             .iter()
             .filter_map(|(&line, d)| {
-                let (mean_abs_m, std_abs_m, rmse_m) = stats(d)?;
+                let (mean_abs_m, std_abs_m, rmse_m) = dz_stats(d)?;
                 Some(LineDz {
                     line,
                     pairs: d.len(),
@@ -124,7 +124,7 @@ impl StripTally {
                 })
             })
             .collect();
-        let stats = stats(&dz.iter().map(|p| p.2).collect::<Vec<_>>());
+        let stats = dz_stats(&dz.iter().map(|p| p.2).collect::<Vec<_>>());
         StripReport {
             pairs: dz.len(),
             mean_abs_m: stats.map(|s| s.0),

@@ -142,7 +142,7 @@ Pilih penerbangan, lalu buka **Strip adjustment**.
 - Strip adjustment, GCP, dan batas sudut pindai berlaku untuk seluruh proyek. **Hapus koreksi** menghilangkan centang adjustment (tekan **Simpan** untuk menyimpannya); tidak ada berkas yang dihapus.
 - Tanpa strip adjustment, GCP hanya memeriksa point cloud. Dengan adjustment, GCP juga menggeser tingginya, sehingga RMSE GCP **bukan** uji akurasi yang independen. Sisihkan beberapa titik cek di luar berkas dan periksa sendiri di perangkat lunak GIS atau CAD.
 
-Setelah selesai, ikon **Hasil strip adjustment: <nama>** muncul di bawah penerbangan. Dialognya menampilkan angka sebelum dan sesudah, tabel per jalur, dan tombol untuk membuka atau menyimpan laporan HTML (bisa dicetak ke PDF).
+Setelah selesai, ikon **Hasil strip adjustment: <nama>** muncul di bawah penerbangan. Dialognya menampilkan angka sebelum dan sesudah, tabel per jalur, dan tombol untuk membuka atau menyimpan laporan PDF. Hasil dari versi lama punya laporan HTML, yang tetap bisa dibuka. Susunan laporan sama dengan atau tanpa GCP: ukuran utama, ringkasan proyek, selisih antar strip (keseluruhan dan per strip, sebelum dan sesudah), titik kontrol, dan istilah (teks laporan berbahasa Inggris). Laporan tidak mencetak nilai koreksi.
 
 ## 9. Pewarnaan
 
@@ -162,7 +162,7 @@ Batasan:
 
 ## 10. Membaca hasil
 
-Tiap proses membuat folder baru `<keluaran>\<nama penerbangan>\` (lalu `<nama>_2`, dan seterusnya); hasil lama tidak pernah ditimpa. Isinya `<nama>.laz`. Dengan trajektori sendiri juga `<nama>.sbet`, laporannya `<nama>_sbet_report.pdf` (memuat koordinat base station), berkas akurasi `<nama>_smrmsg.out`, dan folder kerja `<nama>_ppk` (memuat posisi base). Dengan nilai kalibrasi yang diketik juga `<nama>_overrides.yaml` (nilai kalibrasi). Dengan strip adjustment juga `<nama>_adjust.txt` (koreksi, yang merupakan nilai kalibrasi) dan `<nama>_report.html` (buka di peramban; cetak ke PDF bila perlu). Jangan bagikan `<nama>_ppk`, `<nama>_overrides.yaml`, atau `<nama>_adjust.txt`.
+Tiap proses membuat folder baru `<keluaran>\<nama penerbangan>\` (lalu `<nama>_2`, dan seterusnya); hasil lama tidak pernah ditimpa. Isinya `<nama>.laz`. Dengan trajektori sendiri juga `<nama>.sbet`, laporannya `<nama>_sbet_report.pdf` (memuat koordinat base station), berkas akurasi `<nama>_smrmsg.out`, dan folder kerja `<nama>_ppk` (memuat posisi base). Dengan nilai kalibrasi yang diketik juga `<nama>_overrides.yaml` (nilai kalibrasi). Dengan strip adjustment juga `<nama>_adjust.txt` (koreksi, yang merupakan nilai kalibrasi) dan laporan strip adjustment `<nama>_report.pdf`. Jangan bagikan `<nama>_ppk`, `<nama>_overrides.yaml`, atau `<nama>_adjust.txt`.
 
 Sistem koordinat point cloud: **UTM WGS84**, zona dipilih dari penerbangan, tinggi adalah tinggi **elipsoid**. Bila proyek Anda memakai tinggi ortometrik atau datum lain, konversikan di perangkat lunak GIS atau CAD.
 

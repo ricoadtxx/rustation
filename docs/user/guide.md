@@ -142,7 +142,7 @@ Select the flight, then open **Strip adjustment**.
 - Strip adjustment, GCPs and the scan angle limit apply to the whole project. **Remove correction** unticks the adjustment (press **Save** to keep that); no file is deleted.
 - Without strip adjustment the GCPs only check the cloud. With it they also shift its height, so the GCP RMSE is then **not** an independent accuracy check. Keep some check points out of the file and verify them yourself in your GIS or CAD software.
 
-When it has finished, the icon **Strip adjustment result: <name>** appears under the flight. The dialog shows the figures before and after, a table per line, and buttons to open or save the HTML report (it can be printed to PDF).
+When it has finished, the icon **Strip adjustment result: <name>** appears under the flight. The dialog shows the figures before and after, a table per line, and buttons to open or save the PDF report. A result made by an earlier version has an HTML report, which is still offered. The report has the same sections with and without GCPs: main measures, project summary, strip misadjustment (all and per strip, before and after), ground control points, and terms. It does not print the corrections.
 
 ## 9. Colouring
 
@@ -162,7 +162,7 @@ Limits:
 
 ## 10. Reading the result
 
-Each run makes a new folder `<output>\<flight name>\` (then `<name>_2`, and so on); earlier results are never overwritten. It holds `<name>.laz`. With an own trajectory also `<name>.sbet`, its report `<name>_sbet_report.pdf` (it contains the base station coordinates), the accuracy file `<name>_smrmsg.out` and the working folder `<name>_ppk` (it holds the base position). With typed calibration values also `<name>_overrides.yaml` (calibration values). With strip adjustment also `<name>_adjust.txt` (the corrections, which are calibration values) and `<name>_report.html` (open it in a browser; print to PDF if needed). Do not share `<name>_ppk`, `<name>_overrides.yaml` or `<name>_adjust.txt`.
+Each run makes a new folder `<output>\<flight name>\` (then `<name>_2`, and so on); earlier results are never overwritten. It holds `<name>.laz`. With an own trajectory also `<name>.sbet`, its report `<name>_sbet_report.pdf` (it contains the base station coordinates), the accuracy file `<name>_smrmsg.out` and the working folder `<name>_ppk` (it holds the base position). With typed calibration values also `<name>_overrides.yaml` (calibration values). With strip adjustment also `<name>_adjust.txt` (the corrections, which are calibration values) and the strip adjustment report `<name>_report.pdf`. Do not share `<name>_ppk`, `<name>_overrides.yaml` or `<name>_adjust.txt`.
 
 Coordinate system of the point cloud: **UTM WGS84**, zone chosen from the flight, heights are **ellipsoid** heights. If your project uses orthometric heights or another datum, convert in your GIS or CAD software.
 

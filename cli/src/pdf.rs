@@ -1,4 +1,4 @@
-//! A small PDF 1.4 writer for the `sbet` report: A4 portrait, Helvetica and Helvetica-Bold
+//! A small PDF 1.4 writer for the `sbet` and strip adjustment reports: A4 portrait, Helvetica and Helvetica-Bold
 //! (WinAnsi), filled and stroked shapes, wrapped text, zebra tables, line charts, pie charts and
 //! track pictures, with page breaks. No creation date and no random ID: the same input gives the same bytes.
 //!
@@ -26,7 +26,9 @@ pub const SLATE: Rgb = [0.27, 0.35, 0.45];
 pub const GOOD: Rgb = [0.13, 0.55, 0.33];
 pub const WARN: Rgb = [0.87, 0.55, 0.05];
 const LIGHT: Rgb = [0.90, 0.90, 0.90];
-const ZEBRA: Rgb = [0.945, 0.95, 0.955];
+pub const ZEBRA: Rgb = [0.945, 0.95, 0.955];
+/// Behind the highlighted columns of a grouped table (light accent).
+const SHADE: Rgb = [0.99, 0.93, 0.82];
 /// A table cell that starts with one of these is drawn as a green or an amber status pill.
 pub const PILL_GOOD: char = '\u{1}';
 pub const PILL_WARN: char = '\u{2}';
@@ -515,6 +517,97 @@ impl Pdf {
     /// A table over the whole text width.
     pub fn table(&mut self, t: &Table) {
         self.table_at(t, MARGIN, TEXT_W);
+    }
+
+    /// The band at the top of the first page: word mark, what the report is, the project name and
+    /// an optional status pill.
+    pub fn header(&mut self, kind: &str, name: &str, pill: Option<(Rgb, &str)>) {
+        self.rect(0.0, 0.0, PAGE_W, 82.0, TEAL);
+        self.text(MARGIN, 45.0, 17.0, true, WHITE, "RUSTATION");
+        self.text(MARGIN, 60.0, 9.0, false, WHITE, kind);
+        // the name shrinks to the room between the word mark and the pill, then is cut
+        let room = 255.0;
+        let mut size = 20.0;
+        while size > 10.0 && width(name, size, true) > room {
+            size -= 1.0;
+        }
+        let mut name = name.to_string();
+        if width(&name, size, true) > room {
+            while !name.is_empty() && width(&name, size, true) > room - 12.0 {
+                name.pop();
+            }
+            name.push_str("...");
+        }
+        self.text_centre(PAGE_W / 2.0, 41.0 + size / 3.0, size, true, WHITE, &name);
+        if let Some((color, label)) = pill {
+            self.pill(PAGE_W - MARGIN - 24.0, 35.0, color, label);
+        }
+        self.space(56.0);
+    }
+
+    /// A table with two header rows: the `lead` columns, then each of `groups` over an "Initial"
+    /// and a "Final" column, the final ones highlighted. The header repeats on a new page.
+    pub fn grouped_table(&mut self, lead: &[&str], groups: &[&str], rows: &[Vec<String>]) {
+        let mut widths = vec![1.0; lead.len() + 2 * groups.len()];
+        if let Some(first) = widths.first_mut() {
+            *first = 1.4;
+        }
+        let total: f64 = widths.iter().sum();
+        widths.iter_mut().for_each(|w| *w *= TEXT_W / total);
+        let finals: Vec<(f64, f64)> = widths
+            .iter()
+            .enumerate()
+            .scan(MARGIN, |x, (k, &w)| {
+                let left = *x;
+                *x += w;
+                Some((k, left, w))
+            })
+            .filter(|&(k, _, _)| k >= lead.len() && (k - lead.len()) % 2 == 1)
+            .map(|(_, left, w)| (left, w))
+            .collect();
+        const HEAD: f64 = 2.0 * LEADING + 4.0;
+        let head = |p: &mut Self| {
+            let top = p.y;
+            for &(x, w) in &finals {
+                p.rect(x, top + LEADING + 2.0, w, LEADING + 2.0, SHADE);
+            }
+            let mut left = MARGIN;
+            let (first, sub) = (top + 2.0 + SIZE, top + 2.0 + SIZE + LEADING);
+            for (name, w) in lead.iter().zip(&widths) {
+                p.text_centre(left + w / 2.0, sub, SIZE, true, BLACK, name);
+                left += w;
+            }
+            for (name, pair) in groups.iter().zip(widths[lead.len()..].chunks(2)) {
+                let w: f64 = pair.iter().sum();
+                p.text_centre(left + w / 2.0, first, SIZE, true, BLACK, name);
+                p.rect(left + 4.0, top + LEADING + 1.5, w - 8.0, 0.4, GREY);
+                for (label, w) in ["Initial", "Final"].iter().zip(pair) {
+                    p.text_centre(left + w / 2.0, sub, SIZE, true, BLACK, label);
+                    left += w;
+                }
+            }
+            p.y += HEAD;
+            p.rect(MARGIN, p.y - 0.6, TEXT_W, 0.6, GREY);
+        };
+        self.ensure(HEAD + rows.len().min(4) as f64 * (LEADING + 4.0));
+        head(self);
+        for (k, r) in rows.iter().enumerate() {
+            let cells: Vec<&str> = r.iter().map(String::as_str).collect();
+            let h = row_height(&cells, &widths, false);
+            let before = self.pages.len();
+            self.ensure(h);
+            if self.pages.len() != before {
+                head(self);
+            }
+            if k % 2 == 0 {
+                self.rect(MARGIN, self.y, TEXT_W, h, ZEBRA);
+            }
+            for &(x, w) in &finals {
+                self.rect(x, self.y, w, h, SHADE);
+            }
+            self.row(MARGIN, &cells, &widths, false, None);
+        }
+        self.y += 10.0;
     }
 
     /// Short tables in two columns; both start on the same page.

@@ -151,8 +151,11 @@ fn sample1_gcp_residuals() {
         &sbet,
         &["--adjust"],
     );
-    let report = fs::read_to_string(tmp.join("a_report.html")).expect("report");
+    let pdf = fs::read(tmp.join("a_report.pdf")).expect("report");
+    assert!(pdf.starts_with(b"%PDF-"));
+    let report = String::from_utf8_lossy(&pdf);
     assert!(report.contains("RMSE"));
+    assert!(!tmp.join("a_report.html").exists());
     // Leak guard: no correction names in the report.
     assert!(!report.contains("delta") && !report.contains("a_m"));
     let saved = tmp.join("a_adjust.txt");

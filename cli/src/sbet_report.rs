@@ -15,7 +15,7 @@ use rustation_time::GpsTime;
 
 use crate::pdf::{
     Chart, Curve, GOOD, GREY, MARGIN, PAGE_W, PILL_GOOD, PILL_WARN, Pdf, Rgb, TEAL, TEXT_W, Table,
-    Track, WARN, WHITE, legend_width, width,
+    Track, WARN, legend_width, width,
 };
 
 const NS_PER_S: f64 = 1e9;
@@ -787,31 +787,12 @@ fn gnss_table(
 
 /// The first page: header band, general and system information, a small track picture.
 fn overview(pdf: &mut Pdf, r: &SbetReport<'_>, ok: Option<bool>) {
-    pdf.rect(0.0, 0.0, PAGE_W, 82.0, TEAL);
-    pdf.text(MARGIN, 45.0, 17.0, true, WHITE, "RUSTATION");
-    pdf.text(MARGIN, 60.0, 9.0, false, WHITE, "SBET report");
-    // the project name shrinks to the room between the word mark and the pill, then is cut
-    let room = 255.0;
-    let mut size = 20.0;
-    while size > 10.0 && width(r.name, size, true) > room {
-        size -= 1.0;
-    }
-    let mut name = r.name.to_string();
-    if width(&name, size, true) > room {
-        while !name.is_empty() && width(&name, size, true) > room - 12.0 {
-            name.pop();
-        }
-        name.push_str("...");
-    }
-    pdf.text_centre(PAGE_W / 2.0, 41.0 + size / 3.0, size, true, WHITE, &name);
-    let (color, label) = match ok {
+    let pill = match ok {
         Some(true) => (GOOD, "Valid"),
         Some(false) => (WARN, "Check"),
         None => (GREY, "-"),
     };
-    pdf.pill(PAGE_W - MARGIN - 24.0, 35.0, color, label);
-
-    pdf.space(56.0);
+    pdf.header("SBET report", r.name, Some(pill));
     pdf.subtitle("General information", 220.0, false);
     let top = pdf.top();
     let span = r.nav.first().zip(r.nav.last()).map(|(a, b)| (a.t, b.t));
