@@ -610,6 +610,8 @@ struct Joint {
     /// The names `adjust` was given.
     with: Vec<String>,
     /// The stems of each group `adjust` made, comma separated.
+    /// shortcut: a line is cut at [`LINE_CHARS`], so past about 25 flights in one group some get no
+    /// link to the combined report; print one flight per line when projects grow that large.
     groups: Vec<String>,
     /// Members with a published result.
     published: Vec<usize>,
@@ -934,7 +936,11 @@ impl Batch {
                         f.used_with = match &mut self.joint {
                             Some(joint) => {
                                 joint.published.push(c.flight);
-                                joint.with.clone()
+                                if joint.with.len() > 1 {
+                                    joint.with.clone()
+                                } else {
+                                    Vec::new()
+                                }
                             }
                             None => Vec::new(),
                         };
@@ -1002,11 +1008,21 @@ impl Batch {
             }
             Task::Clean => {
                 if let Some(joint) = self.joint.take() {
+                    // cancelled before the combined report, or too few members were published
+                    let said = |i: usize| {
+                        let mut lines = project.flights[i].report.iter();
+                        lines.any(|l| l.starts_with(JOINT_REPORT) || l.starts_with(JOINT_FAILED))
+                    };
+                    let silent = joint.published.iter().copied().filter(|&i| !said(i));
+                    let silent: Vec<usize> = silent.collect();
+                    no_report(project, &joint, &silent, "");
+                    let saved = project.save();
                     self.current = joint.base + joint.members.len();
                     self.progress = None;
                     let flights = joint.members.iter().map(|m| m.flight).collect();
                     let runner = Runner::remove(joint.work.clone(), self.wake.clone());
                     self.active = Some((Active::Clean(joint.work, flights), runner));
+                    return saved;
                 }
                 Ok(())
             }
@@ -1151,7 +1167,7 @@ impl Batch {
         let Some(joint) = &self.joint else {
             return Ok(());
         };
-        if self.cancelling {
+        if e.cancelled {
             return Ok(());
         }
         if !e.success {
@@ -1190,9 +1206,15 @@ impl Batch {
                 continue;
             };
             let name = &joint.name;
-            let file = moved
-                .get(&format!("{name}_strip_report_{k}.pdf"))
-                .or_else(|| moved.get(&format!("{name}_strip_report.pdf")));
+            // the file without a number may be of another group, when this one has no report
+            let none = format!("group {k}: no report");
+            let file = if e.report.iter().any(|l| l.starts_with(&none)) {
+                None
+            } else {
+                moved
+                    .get(&format!("{name}_strip_report_{k}.pdf"))
+                    .or_else(|| moved.get(&format!("{name}_strip_report.pdf")))
+            };
             match file {
                 Some(file) => project.flights[i]
                     .report
@@ -1576,6 +1598,9 @@ mod tests {
                 if second && mode == "joint-apply-sleep" {
                     hang();
                 }
+                if second && mode == "joint-two-groups" {
+                    fail();
+                }
                 write(out);
                 if let Some(ties) = after("--ties") {
                     write(ties);
@@ -1596,7 +1621,11 @@ mod tests {
                     stems.retain(|s| s != "f1");
                     writeln!(o, "group 2: f1\nflight f1: not adjusted: no overlap").unwrap();
                 }
-                writeln!(o, "group 1: {}", stems.join(", ")).unwrap();
+                if mode == "joint-two-groups" {
+                    writeln!(o, "group 1: f0, f1\ngroup 2: f2, f3").unwrap();
+                } else {
+                    writeln!(o, "group 1: {}", stems.join(", ")).unwrap();
+                }
                 for stem in stems {
                     write(work.join(format!("{stem}_adjust.txt")));
                 }
@@ -1607,6 +1636,9 @@ mod tests {
                 }
                 let file = format!("{}_strip_report.pdf", args[3]);
                 write(Path::new(args[1]).join(&file));
+                if mode == "joint-two-groups" {
+                    writeln!(o, "group 1: no report: files of f1 are missing").unwrap();
+                }
                 writeln!(o, "report: {file}").unwrap();
             }
             _ => fail(),
@@ -2632,8 +2664,26 @@ mod tests {
             assert_eq!(calls.borrow().len(), made);
             assert_eq!(states(&p), want);
             assert_eq!(files(&p.output), left);
+            // done, but without the combined report
+            let noted = p.flights[0]
+                .report
+                .iter()
+                .any(|l| l.starts_with(JOINT_FAILED));
+            assert_eq!(noted, want[0] == Done);
             std::fs::remove_dir_all(&p.dir).unwrap();
         }
+    }
+
+    #[test]
+    fn a_flight_is_never_given_the_report_of_another_group() {
+        use State::{Done, Failed};
+        let mut p = joint_setup("joint-groups", 4);
+        joint_run(&mut p, "joint-two-groups");
+        assert_eq!(states(&p), [Done, Failed, Done, Done]);
+        let has = |i: usize, start: &str| p.flights[i].report.iter().any(|l| l.starts_with(start));
+        assert!(has(0, JOINT_FAILED) && !has(0, JOINT_REPORT));
+        assert!([2, 3].iter().all(|&i| has(i, JOINT_REPORT)));
+        std::fs::remove_dir_all(&p.dir).unwrap();
     }
 
     #[test]

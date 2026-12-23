@@ -838,19 +838,21 @@ impl Project {
     /// The flights whose strips are adjusted together with those of flight `i`, itself included;
     /// empty when it runs on its own. From what is known of the folders, without reading them.
     pub fn joint(&self, i: usize) -> Vec<usize> {
-        self.joint_with(i, false)
+        self.joint_with(i, false, &[])
     }
 
     /// [`Project::joint`] as it would be with strip adjustment switched on.
     pub fn joint_on(&self, i: usize) -> Vec<usize> {
-        self.joint_with(i, true)
+        self.joint_with(i, true, &[])
     }
 
-    fn joint_with(&self, i: usize, on: bool) -> Vec<usize> {
+    /// Flights named in `known` take part also when their folder cannot be read now.
+    fn joint_with(&self, i: usize, on: bool, known: &[String]) -> Vec<usize> {
         let gcp: Vec<Option<String>> = (0..self.flights.len())
             .map(|j| {
                 let values = self.effective(j);
-                let takes_part = self.flights[j].issues.is_empty()
+                let f = &self.flights[j];
+                let takes_part = (f.issues.is_empty() || known.contains(&f.name))
                     && (on || options::get(&values, Field::Adjust) == "yes");
                 takes_part.then(|| options::get(&values, Field::Gcp).to_owned())
             })
@@ -865,7 +867,10 @@ impl Project {
             let mut used = options::canonical(&f.used);
             used.entry(Field::RemoveOutliers)
                 .or_insert_with(|| "no".into());
-            let with = || self.joint(i).into_iter().map(|j| &self.flights[j].name);
+            let with = || {
+                let joint = self.joint_with(i, false, &f.used_with);
+                joint.into_iter().map(|j| &self.flights[j].name)
+            };
             f.state == State::Done
                 && (used != self.effective(i) || (self.adjusts(i) && !with().eq(&f.used_with)))
         })
@@ -1614,6 +1619,10 @@ pub(crate) mod tests {
         assert!(!p.outdated(0));
         p.save().unwrap();
         assert_eq!(Project::open(&root).unwrap(), p);
+        // a drive that is not there now changes no result
+        std::fs::remove_dir_all(root.join("b")).unwrap();
+        let away = Project::open(&root).unwrap();
+        assert!(!away.flights[1].issues.is_empty() && !away.outdated(0));
         p.flights.remove(1);
         assert!(p.outdated(0));
         std::fs::remove_dir_all(root).unwrap();
