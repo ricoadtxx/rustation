@@ -1,6 +1,8 @@
 //! Strip adjustment without control: one boresight correction for the whole sensor plus a height
 //! offset and drift per survey line, fitted so that lines agree where they cover the same cell.
 //! With GCP a common height offset is added after the relative solve.
+//! Several overlapping flights are solved jointly (`solve_flights`); a line is then (flight, line)
+//! and flights of the same sensor and calibration share one boresight correction.
 //!
 //! Model (all small, linear): the height of a point of line `L` at normalised time `tau` becomes
 //! `z + J . delta + a_L + b_L * tau`, with `J` from `Georeferencer::height_jacobian` (computed at
@@ -18,8 +20,9 @@ use nalgebra::{DMatrix, DVector};
 use crate::gcp::Gcp;
 use crate::tolerance::{
     GCP_MIN_POINTS, GCP_RADIUS_M, STRIP_ADJUST_ITERATIONS, STRIP_CELL_M, STRIP_GAUGE_WEIGHT,
-    STRIP_HUBER_K, STRIP_MAX_CELL_STD_M, STRIP_MIN_POINTS, STRIP_OBS_SIGMA_M, STRIP_PRIOR_A_M,
-    STRIP_PRIOR_B_M, STRIP_PRIOR_DELTA_RAD, STRIP_TIE_MAX_POINTS, STRIP_TIE_STRIDE,
+    STRIP_HUBER_K, STRIP_MAX_CELL_STD_M, STRIP_MIN_FLIGHT_CELLS, STRIP_MIN_POINTS,
+    STRIP_OBS_SIGMA_M, STRIP_PRIOR_A_M, STRIP_PRIOR_B_M, STRIP_PRIOR_DELTA_RAD,
+    STRIP_TIE_MAX_POINTS, STRIP_TIE_STRIDE,
 };
 
 /// One kept point: normalised time in its line, ellipsoid height (or `z - gcp.h` near a GCP), and
@@ -93,124 +96,17 @@ impl TieCollector {
 
     /// Fit the corrections.
     pub fn solve(self) -> Result<Adjustment, AdjustError> {
-        let obs = self.observations();
-        if obs.is_empty() {
-            return Err(AdjustError::NoObservations);
-        }
-        let mut ids: Vec<u16> = obs.iter().flat_map(|o| [o.a.0, o.b.0]).collect();
-        ids.sort_unstable();
-        ids.dedup();
-        let nl = ids.len();
-        let idx = |l: u16| ids.binary_search(&l).unwrap_or(0); // every id came from `ids`
-        let dim = 3 + 2 * nl;
-        // Sparse rows: (column, value) pairs, and the right side y with `row . x = y`.
-        let rows: Vec<(Vec<(usize, f64)>, f64)> = obs
-            .iter()
-            .map(|o| {
-                let (ia, ib) = (idx(o.a.0), idx(o.b.0));
-                let mut r: Vec<(usize, f64)> = o.dj.iter().copied().enumerate().collect();
-                r.extend([
-                    (3 + ia, 1.0),
-                    (3 + ib, -1.0),
-                    (3 + nl + ia, o.a.1),
-                    (3 + nl + ib, -o.b.1),
-                ]);
-                (r, -o.dz)
-            })
-            .collect();
-        let prior = |k: usize| {
-            let s = match k {
-                0..3 => STRIP_PRIOR_DELTA_RAD,
-                _ if k < 3 + nl => STRIP_PRIOR_A_M,
-                _ => STRIP_PRIOR_B_M,
-            };
-            1.0 / (s * s)
+        let one = FlightTies {
+            ties: self,
+            boresight: 0,
         };
-        let base_w = 1.0 / (STRIP_OBS_SIGMA_M * STRIP_OBS_SIGMA_M);
-        let fit = |w: &[f64]| -> Result<DVector<f64>, AdjustError> {
-            let mut n = DMatrix::<f64>::zeros(dim, dim);
-            let mut b = DVector::<f64>::zeros(dim);
-            for ((r, y), wi) in rows.iter().zip(w) {
-                let wi = wi * base_w;
-                for &(ci, vi) in r {
-                    b[ci] += wi * vi * y;
-                    for &(cj, vj) in r {
-                        n[(ci, cj)] += wi * vi * vj;
-                    }
-                }
-            }
-            for k in 0..dim {
-                n[(k, k)] += prior(k);
-            }
-            for i in 0..nl {
-                for j in 0..nl {
-                    n[(3 + i, 3 + j)] += STRIP_GAUGE_WEIGHT;
-                }
-            }
-            let x = n.cholesky().ok_or(AdjustError::Singular)?.solve(&b);
-            if x.iter().all(|v| v.is_finite()) {
-                Ok(x)
-            } else {
-                Err(AdjustError::Singular)
-            }
-        };
-        let residuals = |x: &DVector<f64>| -> Vec<f64> {
-            rows.iter()
-                .map(|(r, y)| r.iter().map(|&(c, v)| v * x[c]).sum::<f64>() - y)
-                .collect()
-        };
-        let mut w = vec![1.0; rows.len()];
-        let mut x = fit(&w)?;
-        for _ in 0..STRIP_ADJUST_ITERATIONS {
-            let k = STRIP_HUBER_K * robust_sigma(&residuals(&x)).max(STRIP_OBS_SIGMA_M * 0.1);
-            for (wi, r) in w.iter_mut().zip(residuals(&x)) {
-                *wi = if r.abs() <= k { 1.0 } else { k / r.abs() };
-            }
-            x = fit(&w)?;
-        }
-        let mut adj = Adjustment {
-            delta_rad: [x[0], x[1], x[2]],
-            offset_m: 0.0,
-            gcp_used: 0,
-            lines: ids
-                .iter()
-                .enumerate()
-                .map(|(i, &l)| LineCorrection {
-                    line: l,
-                    a_m: x[3 + i],
-                    b_m: x[3 + nl + i],
-                })
-                .collect(),
-            observations: rows.len(),
-            robust_sigma_m: robust_sigma(&residuals(&x)),
-            iterations: STRIP_ADJUST_ITERATIONS,
-        };
-        // GCP tie: the median over GCPs of the median corrected dz of each GCP.
-        let mut per_gcp: Vec<f64> = self
-            .gcp_pts
-            .iter()
-            .filter(|v| v.len() >= GCP_MIN_POINTS)
-            .map(|v| {
-                let mut d: Vec<f64> = v
-                    .iter()
-                    .map(|(l, p)| {
-                        let dj: f64 = p.j.iter().zip(adj.delta_rad).map(|(a, b)| a * b).sum();
-                        p.z_m + dj + adj.height_m(*l, p.tau)
-                    })
-                    .collect();
-                median(&mut d)
-            })
-            .collect();
-        adj.gcp_used = per_gcp.len();
-        if !per_gcp.is_empty() {
-            adj.offset_m = -median(&mut per_gcp);
-        }
-        Ok(adj)
+        solve_flights(vec![one])?
+            .pop()
+            .ok_or(AdjustError::NoObservations)
     }
 
-    /// One observation per pair of valid (cell, line) means in the same cell, in sorted order.
-    fn observations(&self) -> Vec<Obs> {
-        // (cell, line, mean z, mean j, mean tau) of the valid (cell, line)s.
+    /// The valid (cell, line) means, sorted by (cell, line).
+    fn means(&self) -> Vec<Mean> {
         let mut valid = Vec::new();
         for (&(ix, iy, line), v) in &self.cells {
             let n = v.len();
@@ -225,31 +121,281 @@ impl TieCollector {
             }
             let mean = |f: &dyn Fn(&TiePoint) -> f64| v.iter().map(f).sum::<f64>() / nf;
             let j = [mean(&|p| p.j[0]), mean(&|p| p.j[1]), mean(&|p| p.j[2])];
-            valid.push(((ix, iy), line, z, j, mean(&|p| p.tau)));
+            valid.push(Mean {
+                cell: (ix, iy),
+                line,
+                z,
+                j,
+                tau: mean(&|p| p.tau),
+            });
         }
-        let mut obs = Vec::new();
-        for cell in valid.chunk_by(|a, b| a.0 == b.0) {
-            for (i, a) in cell.iter().enumerate() {
-                for b in &cell[i + 1..] {
-                    obs.push(Obs {
-                        a: (a.1, a.4),
-                        b: (b.1, b.4),
-                        dz: a.2 - b.2,
-                        dj: [a.3[0] - b.3[0], a.3[1] - b.3[1], a.3[2] - b.3[2]],
-                    });
-                }
-            }
-        }
-        obs
+        valid
     }
 }
 
-/// Observation `0 = dz + dj . delta + (a_a + b_a tau_a) - (a_b + b_b tau_b)`; lines as (id, tau).
+/// Mean of the tie points of one (cell, line).
+struct Mean {
+    cell: (i64, i64),
+    line: u16,
+    z: f64,
+    j: [f64; 3],
+    tau: f64,
+}
+
+/// The tie points of one flight for `solve_flights`.
+pub struct FlightTies {
+    pub ties: TieCollector,
+    /// Boresight group: flights with the same value (same sensor and calibration) share one
+    /// correction.
+    pub boresight: usize,
+}
+
+/// Groups of flights that are connected by shared cells, directly or through other flights: each
+/// group ascending, groups ordered by their first index. `solve_flights` accepts one group.
+pub fn connected_flights(flights: &[FlightTies]) -> Vec<Vec<usize>> {
+    let means: Vec<_> = flights.iter().map(|f| f.ties.means()).collect();
+    connected(&means)
+}
+
+fn connected(flights: &[Vec<Mean>]) -> Vec<Vec<usize>> {
+    let n = flights.len();
+    let mut cells: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+    for (f, means) in flights.iter().enumerate() {
+        for m in means {
+            let v = cells.entry(m.cell).or_default();
+            if v.last() != Some(&f) {
+                v.push(f);
+            }
+        }
+    }
+    let mut shared = vec![0usize; n * n];
+    for v in cells.values() {
+        for (i, &a) in v.iter().enumerate() {
+            for &b in &v[i + 1..] {
+                shared[a * n + b] += 1;
+                shared[b * n + a] += 1;
+            }
+        }
+    }
+    let mut seen = vec![false; n];
+    let mut groups = Vec::new();
+    for first in 0..n {
+        if seen[first] {
+            continue;
+        }
+        seen[first] = true;
+        let mut group = vec![first];
+        let mut i = 0;
+        while let Some(&a) = group.get(i) {
+            for b in 0..n {
+                if !seen[b] && shared[a * n + b] >= STRIP_MIN_FLIGHT_CELLS {
+                    seen[b] = true;
+                    group.push(b);
+                }
+            }
+            i += 1;
+        }
+        group.sort_unstable();
+        groups.push(group);
+    }
+    groups
+}
+
+/// Fit the corrections of all flights together; the results are in the order of `flights`. Every
+/// collector must have been made with the same GCP list, and the same UTM zone (not checkable here).
+pub fn solve_flights(flights: Vec<FlightTies>) -> Result<Vec<Adjustment>, AdjustError> {
+    let gcps = flights.first().map_or(0, |f| f.ties.gcps.len());
+    if let Some(flight) = flights.iter().position(|f| f.ties.gcps.len() != gcps) {
+        return Err(AdjustError::GcpMismatch { flight });
+    }
+    let means: Vec<_> = flights.iter().map(|f| f.ties.means()).collect();
+    let obs = observations(&means);
+    if obs.is_empty() {
+        return Err(AdjustError::NoObservations);
+    }
+    // Group 0 holds flight 0, so the second group starts with the first flight not connected to it.
+    if let Some(&flight) = connected(&means).get(1).and_then(|g| g.first()) {
+        return Err(AdjustError::Unconnected { flight });
+    }
+    let mut ids: Vec<(usize, u16)> = obs
+        .iter()
+        .flat_map(|o| [(o.a.0, o.a.1), (o.b.0, o.b.1)])
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut groups: Vec<usize> = flights.iter().map(|f| f.boresight).collect();
+    groups.sort_unstable();
+    groups.dedup();
+    // Every id and group came from the lists searched.
+    let idx = |l: (usize, u16)| ids.binary_search(&l).unwrap_or(0);
+    let col: Vec<usize> = flights
+        .iter()
+        .map(|f| 3 * groups.binary_search(&f.boresight).unwrap_or(0))
+        .collect();
+    let (nd, nl) = (3 * groups.len(), ids.len());
+    let dim = nd + 2 * nl;
+    // Sparse rows: (column, value) pairs, and the right side y with `row . x = y`.
+    let rows: Vec<(Vec<(usize, f64)>, f64)> = obs
+        .iter()
+        .map(|o| {
+            let (ia, ib) = (idx((o.a.0, o.a.1)), idx((o.b.0, o.b.1)));
+            let (ca, cb) = (col[o.a.0], col[o.b.0]);
+            let mut r: Vec<(usize, f64)> = Vec::with_capacity(10);
+            if ca == cb {
+                r.extend((0..3).map(|k| (ca + k, o.a.3[k] - o.b.3[k])));
+            } else {
+                r.extend((0..3).map(|k| (ca + k, o.a.3[k])));
+                r.extend((0..3).map(|k| (cb + k, -o.b.3[k])));
+            }
+            r.extend([
+                (nd + ia, 1.0),
+                (nd + ib, -1.0),
+                (nd + nl + ia, o.a.2),
+                (nd + nl + ib, -o.b.2),
+            ]);
+            (r, -o.dz)
+        })
+        .collect();
+    let prior = |k: usize| {
+        let s = if k < nd {
+            STRIP_PRIOR_DELTA_RAD
+        } else if k < nd + nl {
+            STRIP_PRIOR_A_M
+        } else {
+            STRIP_PRIOR_B_M
+        };
+        1.0 / (s * s)
+    };
+    let base_w = 1.0 / (STRIP_OBS_SIGMA_M * STRIP_OBS_SIGMA_M);
+    let fit = |w: &[f64]| -> Result<DVector<f64>, AdjustError> {
+        let mut n = DMatrix::<f64>::zeros(dim, dim);
+        let mut b = DVector::<f64>::zeros(dim);
+        for ((r, y), wi) in rows.iter().zip(w) {
+            let wi = wi * base_w;
+            for &(ci, vi) in r {
+                b[ci] += wi * vi * y;
+                for &(cj, vj) in r {
+                    n[(ci, cj)] += wi * vi * vj;
+                }
+            }
+        }
+        for k in 0..dim {
+            n[(k, k)] += prior(k);
+        }
+        for i in 0..nl {
+            for j in 0..nl {
+                n[(nd + i, nd + j)] += STRIP_GAUGE_WEIGHT;
+            }
+        }
+        let x = n.cholesky().ok_or(AdjustError::Singular)?.solve(&b);
+        if x.iter().all(|v| v.is_finite()) {
+            Ok(x)
+        } else {
+            Err(AdjustError::Singular)
+        }
+    };
+    let residuals = |x: &DVector<f64>| -> Vec<f64> {
+        rows.iter()
+            .map(|(r, y)| r.iter().map(|&(c, v)| v * x[c]).sum::<f64>() - y)
+            .collect()
+    };
+    let mut w = vec![1.0; rows.len()];
+    let mut x = fit(&w)?;
+    for _ in 0..STRIP_ADJUST_ITERATIONS {
+        let k = STRIP_HUBER_K * robust_sigma(&residuals(&x)).max(STRIP_OBS_SIGMA_M * 0.1);
+        for (wi, r) in w.iter_mut().zip(residuals(&x)) {
+            *wi = if r.abs() <= k { 1.0 } else { k / r.abs() };
+        }
+        x = fit(&w)?;
+    }
+    let sigma = robust_sigma(&residuals(&x));
+    let mut adjs: Vec<Adjustment> = col
+        .iter()
+        .enumerate()
+        .map(|(f, &c)| Adjustment {
+            delta_rad: [x[c], x[c + 1], x[c + 2]],
+            offset_m: 0.0,
+            other_m: 0.0,
+            gcp_used: 0,
+            lines: ids
+                .iter()
+                .enumerate()
+                .filter(|(_, id)| id.0 == f)
+                .map(|(i, &(_, line))| LineCorrection {
+                    line,
+                    a_m: x[nd + i],
+                    b_m: x[nd + nl + i],
+                })
+                .collect(),
+            observations: rows.len(),
+            robust_sigma_m: sigma,
+            iterations: STRIP_ADJUST_ITERATIONS,
+        })
+        .collect();
+    if adjs.len() > 1 {
+        for adj in &mut adjs {
+            let n = adj.lines.len().max(1) as f64;
+            adj.other_m = adj.lines.iter().map(|l| l.a_m).sum::<f64>() / n;
+        }
+    }
+    // GCP tie: the median over GCPs of the median corrected dz of each GCP, all flights together.
+    let mut per_gcp: Vec<f64> = (0..gcps)
+        .filter_map(|g| {
+            let mut d: Vec<f64> = flights
+                .iter()
+                .zip(&adjs)
+                .flat_map(|(f, adj)| {
+                    f.ties.gcp_pts[g].iter().map(|(l, p)| {
+                        let dj: f64 = p.j.iter().zip(adj.delta_rad).map(|(a, b)| a * b).sum();
+                        p.z_m + dj + adj.height_m(*l, p.tau)
+                    })
+                })
+                .filter(|v| v.is_finite())
+                .collect();
+            (d.len() >= GCP_MIN_POINTS).then(|| median(&mut d))
+        })
+        .collect();
+    let gcp_used = per_gcp.len();
+    if gcp_used > 0 {
+        let offset_m = -median(&mut per_gcp);
+        for adj in &mut adjs {
+            adj.gcp_used = gcp_used;
+            adj.offset_m = offset_m;
+        }
+    }
+    Ok(adjs)
+}
+
+/// One observation per pair of (flight, line) means in the same cell, sorted by (cell, flight, line).
+fn observations(flights: &[Vec<Mean>]) -> Vec<Obs> {
+    let mut all: Vec<(usize, &Mean)> = flights
+        .iter()
+        .enumerate()
+        .flat_map(|(f, v)| v.iter().map(move |m| (f, m)))
+        .collect();
+    // Stable, and each flight is already in (cell, line) order.
+    all.sort_by_key(|(_, m)| m.cell);
+    let mut obs = Vec::new();
+    for cell in all.chunk_by(|a, b| a.1.cell == b.1.cell) {
+        for (i, &(fa, a)) in cell.iter().enumerate() {
+            for &(fb, b) in &cell[i + 1..] {
+                obs.push(Obs {
+                    a: (fa, a.line, a.tau, a.j),
+                    b: (fb, b.line, b.tau, b.j),
+                    dz: a.z - b.z,
+                });
+            }
+        }
+    }
+    obs
+}
+
+/// Observation `0 = dz + J_a . delta_a - J_b . delta_b + (a_a + b_a tau_a) - (a_b + b_b tau_b)`;
+/// sides as (flight, line, tau, J).
 struct Obs {
-    a: (u16, f64),
-    b: (u16, f64),
+    a: (usize, u16, f64, [f64; 3]),
+    b: (usize, u16, f64, [f64; 3]),
     dz: f64,
-    dj: [f64; 3],
 }
 
 fn median(v: &mut [f64]) -> f64 {
@@ -284,11 +430,16 @@ pub struct Adjustment {
     pub delta_rad: [f64; 3],
     /// Common height offset from the GCP tie, metres; 0 without GCP.
     pub offset_m: f64,
+    /// Height offset of what is in no adjusted line (turns, lines without observations), metres: the
+    /// mean `a_m` of the flight, so that a jointly solved flight moves as a whole. 0 for one flight,
+    /// whose `a_m` sum to zero.
+    pub other_m: f64,
     /// GCPs with enough points that set `offset_m` (all of them: a GCP check after the tie measures
     /// the spread between GCPs, not an independent accuracy).
     pub gcp_used: usize,
     /// By line id.
     pub lines: Vec<LineCorrection>,
+    /// Of the joint solve, like `robust_sigma_m` and `iterations`.
     pub observations: usize,
     /// 1.4826 x MAD of the final residuals, metres.
     pub robust_sigma_m: f64,
@@ -302,15 +453,15 @@ impl fmt::Debug for Adjustment {
 }
 
 impl Adjustment {
-    /// Height correction of a point of `line` at normalised time `tau`, metres (0 offset and drift
-    /// for a line without observations, only the common offset).
+    /// Height correction of a point of `line` at normalised time `tau`, metres (`other_m` and no
+    /// drift for a line without observations).
     pub fn height_m(&self, line: u16, tau: f64) -> f64 {
         let l = self
             .lines
             .binary_search_by_key(&line, |c| c.line)
             .ok()
             .and_then(|i| self.lines.get(i));
-        self.offset_m + l.map_or(0.0, |c| c.a_m + c.b_m * tau)
+        self.offset_m + l.map_or(self.other_m, |c| c.a_m + c.b_m * tau)
     }
 }
 
@@ -321,11 +472,23 @@ pub enum AdjustError {
     NoObservations,
     /// The normal equations are not positive definite or the data is not finite.
     Singular,
+    /// The flight with this index shares too few cells to be tied to flight 0.
+    Unconnected { flight: usize },
+    /// The flight with this index was collected with a different number of GCPs than flight 0.
+    GcpMismatch { flight: usize },
 }
 
 impl fmt::Display for AdjustError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Unconnected { flight } => write!(
+                f,
+                "strip adjustment: flight {flight} does not overlap flight 0 enough, directly or through others"
+            ),
+            Self::GcpMismatch { flight } => write!(
+                f,
+                "strip adjustment: flight {flight} was collected with a different GCP list"
+            ),
             Self::NoObservations => f.write_str("strip adjustment: no cell is covered by two lines"),
             Self::Singular => f.write_str(
                 "strip adjustment: normal equations are not positive definite or data is not finite",
@@ -339,6 +502,8 @@ impl std::error::Error for AdjustError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::strips::{StripTally, flights_report};
+    use crate::tolerance::STRIP_CELL_M;
 
     const DELTA: [f64; 3] = [0.05, -0.03, 0.02]; // degrees; yaw has J = 0 below
     // (a, b) per line, a sums to 0.
@@ -498,6 +663,309 @@ mod tests {
         assert!((a.offset_m - want).abs() < 1e-9);
         assert!((a.height_m(1, 0.0) - (a.lines[0].a_m + want)).abs() < 1e-9);
         assert!((a.height_m(99, 0.3) - want).abs() < 1e-9);
+    }
+
+    /// One flight over the tie cells `cells`: `ab.len()` lines, each with its true (a, b); `delta`
+    /// is the boresight error of its sensor, degrees. Opposite lines flip `vy` as in `collector`.
+    fn flight_points(
+        cells: std::ops::Range<usize>,
+        ab: &[(f64, f64)],
+        delta: [f64; 3],
+        seed: u64,
+    ) -> Vec<(f64, f64, u16, TiePoint)> {
+        let d = delta.map(f64::to_radians);
+        let mut s = seed;
+        let mut out = Vec::new();
+        for k in cells {
+            let e = 4.0 * (k % 40) as f64 + 0.5;
+            let n = 4.0 * (k / 40) as f64 + 0.5;
+            for (l, &(a, b)) in ab.iter().enumerate() {
+                let sign = if l % 2 == 1 { -1.0 } else { 1.0 };
+                let vy = sign * (20.0 * rnd(&mut s) + l as f64);
+                let j = [-vy, 6.0 * rnd(&mut s), 0.0];
+                let tau = rnd(&mut s);
+                let jd: f64 = j.iter().zip(d).map(|(a, b)| a * b).sum();
+                let z_m = 50.0 - jd - a - b * tau + 0.01 * rnd(&mut s);
+                for i in 0..STRIP_MIN_POINTS + 1 {
+                    let spread = if i % 2 == 0 { 0.01 } else { -0.01 };
+                    let p = TiePoint {
+                        tau,
+                        z_m: z_m + spread,
+                        j,
+                    };
+                    out.push((e, n, l as u16 + 1, p));
+                }
+            }
+        }
+        out
+    }
+
+    fn ties(points: &[(f64, f64, u16, TiePoint)], gcps: &[Gcp], boresight: usize) -> FlightTies {
+        let mut ties = TieCollector::new(gcps);
+        for &(e, n, line, p) in points {
+            ties.add(e, n, line, true, p);
+        }
+        FlightTies { ties, boresight }
+    }
+
+    const FLIGHT_AB: [[(f64, f64); 2]; 3] = [
+        [(0.12, 0.05), (0.08, -0.03)],
+        [(-0.30, 0.02), (-0.34, 0.04)],
+        [(0.25, -0.02), (0.19, 0.01)],
+    ];
+
+    /// Corrections equal the truth up to the common gauge, and the corrected cloud has no more dz
+    /// between flights than the noise.
+    fn check(points: &[Vec<(f64, f64, u16, TiePoint)>], deltas: &[[f64; 3]], adjs: &[Adjustment]) {
+        let truth: Vec<(f64, f64)> = FLIGHT_AB[..points.len()].concat();
+        let gauge = truth.iter().map(|t| t.0).sum::<f64>() / truth.len() as f64;
+        let got: Vec<&LineCorrection> = adjs.iter().flat_map(|a| &a.lines).collect();
+        assert_eq!(got.len(), truth.len());
+        for (c, (a, b)) in got.iter().zip(truth) {
+            assert!(
+                (c.a_m - (a - gauge)).abs() < 5e-3,
+                "a {} {}",
+                c.a_m,
+                a - gauge
+            );
+            assert!((c.b_m - b).abs() < 1e-2, "b {} {}", c.b_m, b);
+        }
+        assert!(got.iter().map(|c| c.a_m).sum::<f64>().abs() < 1e-6);
+        for (adj, d) in adjs.iter().zip(deltas) {
+            for (got, want) in adj.delta_rad.iter().zip(d).take(2) {
+                // Pitch has the short lever (6 m against 20 m): its noise is several 1e-5 rad.
+                assert!((got - want.to_radians()).abs() < 1e-4, "delta");
+            }
+        }
+        let cells: Vec<_> = points
+            .iter()
+            .zip(adjs)
+            .map(|(points, adj)| {
+                let mut t = StripTally::new(STRIP_CELL_M);
+                for &(e, n, line, p) in points {
+                    let jd: f64 = p.j.iter().zip(adj.delta_rad).map(|(a, b)| a * b).sum();
+                    t.add(e, n, p.z_m + jd + adj.height_m(line, p.tau), line);
+                }
+                t.cells()
+            })
+            .collect();
+        // turns and lines without observations move with their flight
+        for (f, adj) in adjs.iter().enumerate() {
+            let mean = (FLIGHT_AB[f][0].0 + FLIGHT_AB[f][1].0) / 2.0 - gauge;
+            assert!((adj.height_m(0, 0.4) - adj.offset_m - mean).abs() < 5e-3);
+        }
+        let r = flights_report(&cells);
+        assert!(r.between.pairs > 0);
+        assert!(r.between.rmse_m.unwrap() < 0.01);
+    }
+
+    #[test]
+    fn two_and_three_flights_are_brought_together() {
+        // Flight 2 overlaps flight 1 only.
+        let ranges = [0..400, 300..700, 600..1000];
+        for n in [2, 3] {
+            let points: Vec<_> = (0..n)
+                .map(|f| flight_points(ranges[f].clone(), &FLIGHT_AB[f], DELTA, 11 + f as u64))
+                .collect();
+            let adjs = solve_flights(points.iter().map(|p| ties(p, &[], 4)).collect()).unwrap();
+            assert_eq!(adjs.len(), n);
+            assert!(adjs.windows(2).all(|w| w[0].delta_rad == w[1].delta_rad));
+            assert!(
+                adjs.iter()
+                    .all(|a| a.lines.iter().map(|c| c.line).eq([1, 2]))
+            );
+            check(&points, &vec![DELTA; n], &adjs);
+        }
+    }
+
+    #[test]
+    fn boresight_groups_are_solved_apart() {
+        let deltas = [DELTA, [-0.04, 0.06, 0.0], DELTA];
+        let points: Vec<_> = (0..3)
+            .map(|f| flight_points(0..400, &FLIGHT_AB[f], deltas[f], 21 + f as u64))
+            .collect();
+        let flights = points
+            .iter()
+            .zip([9, 2, 9])
+            .map(|(p, g)| ties(p, &[], g))
+            .collect();
+        let adjs = solve_flights(flights).unwrap();
+        assert_eq!(adjs[0].delta_rad, adjs[2].delta_rad);
+        check(&points, &deltas, &adjs);
+    }
+
+    fn groups_of(ranges: &[std::ops::Range<usize>]) -> (Vec<Vec<usize>>, Option<AdjustError>) {
+        let flights: Vec<_> = ranges
+            .iter()
+            .map(|r| ties(&flight_points(r.clone(), &FLIGHT_AB[0], DELTA, 3), &[], 0))
+            .collect();
+        let groups = connected_flights(&flights);
+        (groups, solve_flights(flights).err())
+    }
+
+    #[test]
+    fn flights_are_grouped_by_shared_cells() {
+        let un = |flight| Some(AdjustError::Unconnected { flight });
+        assert_eq!(
+            groups_of(&[0..100, 50..150, 500..600]),
+            (vec![vec![0, 1], vec![2]], un(2))
+        );
+        // Chain in which the first and the second share nothing.
+        assert_eq!(
+            groups_of(&[0..100, 160..260, 60..200]),
+            (vec![vec![0, 1, 2]], None)
+        );
+        assert_eq!(
+            groups_of(&[0..100, 200..300, 400..500]),
+            (vec![vec![0], vec![1], vec![2]], un(1))
+        );
+        // 30 shared cells connect, 29 do not (each cell gives several pairs).
+        assert_eq!(groups_of(&[0..100, 70..170]), (vec![vec![0, 1]], None));
+        assert_eq!(
+            groups_of(&[0..100, 71..171]),
+            (vec![vec![0], vec![1]], un(1))
+        );
+        assert!(connected_flights(&[]).is_empty());
+        assert_eq!(
+            solve_flights(Vec::new()).unwrap_err(),
+            AdjustError::NoObservations
+        );
+    }
+
+    #[test]
+    fn gcp_tie_is_common_to_all_flights() {
+        let g = Gcp {
+            easting_m: 2.25,
+            northing_m: 2.25,
+            h_m: 50.0,
+        };
+        let p = TiePoint {
+            tau: 0.0,
+            z_m: 50.3,
+            j: [0.0; 3],
+        };
+        // `at[f]` GCP points in flight f, plus a NaN height that must not count.
+        let solve = |at: [usize; 2]| {
+            let flights = (0..2)
+                .map(|f| {
+                    let mut points = flight_points(0..200, &FLIGHT_AB[f], DELTA, 31 + f as u64);
+                    points.extend(vec![(2.25, 2.25, 1, p); at[f]]);
+                    points.push((2.25, 2.25, 1, TiePoint { z_m: f64::NAN, ..p }));
+                    ties(&points, &[g], 0)
+                })
+                .collect();
+            solve_flights(flights).unwrap()
+        };
+        let a = solve([0, GCP_MIN_POINTS]);
+        let want = -(0.3 + a[1].lines[0].a_m);
+        for adj in &a {
+            assert_eq!(adj.gcp_used, 1);
+            assert!((adj.offset_m - want).abs() < 1e-9);
+        }
+        // Neither flight has enough points alone, both together do.
+        assert_eq!(solve([GCP_MIN_POINTS - 1, 1])[0].gcp_used, 1);
+        let none = solve([GCP_MIN_POINTS - 1, 0]);
+        assert!(none.iter().all(|a| a.gcp_used == 0 && a.offset_m == 0.0));
+
+        let points = flight_points(0..100, &FLIGHT_AB[0], DELTA, 3);
+        assert_eq!(
+            solve_flights(vec![ties(&points, &[g], 0), ties(&points, &[], 0)]).unwrap_err(),
+            AdjustError::GcpMismatch { flight: 1 }
+        );
+    }
+
+    #[test]
+    fn flight_point_order_and_nan() {
+        let run = |reverse: bool, bad: Option<TiePoint>| {
+            let flights = (0..2)
+                .map(|f| {
+                    let mut points = flight_points(0..100, &FLIGHT_AB[f], DELTA, 41 + f as u64);
+                    if reverse {
+                        // Cells in reverse order, the points of one (cell, line) kept in order.
+                        points = points
+                            .chunks(STRIP_MIN_POINTS + 1)
+                            .rev()
+                            .flatten()
+                            .copied()
+                            .collect();
+                    }
+                    if let Some(p) = bad {
+                        for line in [1, 2] {
+                            points.extend(vec![(400.5, 0.5, line, p); STRIP_MIN_POINTS]);
+                        }
+                    }
+                    ties(&points, &[], 0)
+                })
+                .collect();
+            solve_flights(flights)
+        };
+        let clean = run(false, None).unwrap();
+        assert_eq!(run(true, None).unwrap(), clean);
+        let p = TiePoint {
+            tau: 0.0,
+            z_m: 1.0,
+            j: [0.0; 3],
+        };
+        // A NaN height drops the cell.
+        assert_eq!(
+            run(false, Some(TiePoint { z_m: f64::NAN, ..p })).unwrap(),
+            clean
+        );
+        let j = [f64::NAN; 3];
+        assert_eq!(
+            run(false, Some(TiePoint { j, ..p })).unwrap_err(),
+            AdjustError::Singular
+        );
+    }
+
+    /// Result bits of the solver as it was before the joint solve: one flight must not change.
+    #[test]
+    fn one_flight_is_bit_identical_to_the_single_flight_solver() {
+        let g = Gcp {
+            easting_m: 2.25,
+            northing_m: 2.25,
+            h_m: 50.0,
+        };
+        let make = || {
+            let mut c = collector(60, 7, false);
+            c.gcps = vec![g];
+            c.gcp_pts = vec![Vec::new()];
+            for i in 0..GCP_MIN_POINTS {
+                let p = TiePoint {
+                    tau: 0.1,
+                    z_m: 50.3 + 0.01 * i as f64,
+                    j: [1.0, 2.0, 0.0],
+                };
+                c.add(2.25, 2.25, 1, true, p);
+            }
+            c
+        };
+        let a = make().solve().unwrap();
+        let joint = solve_flights(vec![FlightTies {
+            ties: make(),
+            boresight: 3,
+        }]);
+        assert_eq!(joint.unwrap(), std::slice::from_ref(&a));
+        assert_eq!(a.observations, 180);
+        let mut got: Vec<f64> = a.delta_rad.to_vec();
+        got.extend([a.offset_m, a.robust_sigma_m]);
+        got.extend(a.lines.iter().flat_map(|l| [l.a_m, l.b_m]));
+        let got: Vec<u64> = got.iter().map(|x| x.to_bits()).collect();
+        assert!(
+            got == [
+                0x3f492cfcb542b128,
+                0xbf2c28f476259b7b,
+                0x0000000000000000,
+                0xbfdc92bdd1454b1b,
+                0x3f63897e8ebea14b,
+                0x3fbefe23586c376e,
+                0x3fa9de53b3b5402a,
+                0xbfb1a3cfd5067a65,
+                0xbfa019f9fbe1b92f,
+                0xbfaab4a706cb7a13,
+                0x3f8c3367cd28f235,
+            ]
+        );
     }
 
     #[test]

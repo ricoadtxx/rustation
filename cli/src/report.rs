@@ -320,6 +320,7 @@ mod tests {
         Adjustment {
             delta_rad: [0.777, 0.777, 0.777],
             offset_m: 0.666,
+            other_m: 0.0,
             gcp_used,
             lines: vec![LineCorrection {
                 line: 1,

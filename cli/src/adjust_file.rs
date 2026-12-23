@@ -15,6 +15,10 @@ pub fn format(adj: &Adjustment, inputs: &str) -> String {
         "delta_deg {r:.6} {p:.6} {y:.6}\noffset_m {:.4}\n",
         adj.offset_m
     ));
+    // only of a joint solve of several flights
+    if adj.other_m != 0.0 {
+        t.push_str(&format!("other_m {:.4}\n", adj.other_m));
+    }
     for l in &adj.lines {
         t.push_str(&format!(
             "line {} a_m {:.4} b_m {:.4}\n",
@@ -30,6 +34,7 @@ pub fn format(adj: &Adjustment, inputs: &str) -> String {
 pub fn parse(text: &str, inputs: &str) -> Result<Adjustment, String> {
     let num = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
     let (mut delta, mut offset, mut lines) = (None, None, Vec::<LineCorrection>::new());
+    let mut other = None;
     let (mut solved_with, mut count) = (None, None);
     for (i, l) in text.lines().enumerate() {
         let bad = || format!("line {}: malformed or repeated entry", i + 1);
@@ -44,6 +49,7 @@ pub fn parse(text: &str, inputs: &str) -> Result<Adjustment, String> {
             ["inputs", rest @ ..] if solved_with.is_none() => solved_with = Some(rest.join(" ")),
             ["lines", n] if count.is_none() => count = Some(n.parse::<usize>().map_err(|_| bad())?),
             ["offset_m", x] if offset.is_none() => offset = Some(num(x).ok_or_else(bad)?),
+            ["other_m", x] if other.is_none() => other = Some(num(x).ok_or_else(bad)?),
             ["line", id, "a_m", a, "b_m", b] => {
                 let id = id.parse::<u16>().ok().filter(|&v| v > 0).ok_or_else(bad)?;
                 // `Adjustment::height_m` searches by id: keep the list sorted and unique.
@@ -74,6 +80,7 @@ pub fn parse(text: &str, inputs: &str) -> Result<Adjustment, String> {
     Ok(Adjustment {
         delta_rad: delta.ok_or("no delta_deg entry")?,
         offset_m: offset.ok_or("no offset_m entry")?,
+        other_m: other.unwrap_or(0.0),
         gcp_used: 0,
         lines,
         observations: 0,
@@ -92,6 +99,7 @@ mod tests {
         let adj = Adjustment {
             delta_rad: [0.0123, -0.0045, 0.0006],
             offset_m: -0.21234,
+            other_m: 0.31416,
             gcp_used: 3,
             lines: vec![line(1, 0.05678, -0.01234), line(7, -0.1, 0.00009)],
             observations: 10,
@@ -103,6 +111,7 @@ mod tests {
             assert!((a - b).to_degrees().abs() <= 1e-6);
         }
         assert!((adj.offset_m - back.offset_m).abs() <= 1e-4);
+        assert!((adj.other_m - back.other_m).abs() <= 1e-4);
         assert_eq!(adj.lines.len(), back.lines.len());
         for (a, b) in adj.lines.iter().zip(&back.lines) {
             assert_eq!(a.line, b.line);
@@ -117,6 +126,7 @@ mod tests {
         for bad in [
             "delta_deg 0 0 0",
             "offset_m 9.875",
+            "other_m x9.875",
             "line 0 a_m 9.875 b_m 0",
             "line 1 a_m NaN b_m 0",
             "line 1 a_m 9.875",
