@@ -3,7 +3,7 @@
 
 use crate::job::{STRIP_FOLDER, Wake};
 use crate::options::{self, Field, Problem, Values};
-use crate::project::{Project, leftovers, summary};
+use crate::project::{Issue, Project, check_flight, leftovers, summary};
 use crate::station::{self, Looks};
 use crate::yaml::FileError;
 use std::collections::BTreeMap;
@@ -31,6 +31,8 @@ pub struct Found {
     /// Number of files in the result folder, by flight folder.
     pub results: BTreeMap<PathBuf, usize>,
     pub looks: Looks,
+    /// [`check_flight`] of each flight folder.
+    pub issues: BTreeMap<PathBuf, Vec<Issue>>,
 }
 
 /// Looks at every path of the project's and the flights' settings, at the output folder, and at
@@ -98,6 +100,7 @@ pub fn spawn(project: &Project, rtklib: &str, previous: &Looks, wake: Wake) -> R
                 Some((flight, files.count()))
             })
             .collect();
+        let issues = (flights.iter().map(|(f, _)| (f.clone(), check_flight(f)))).collect();
         // the receiver is gone when a newer look replaced this one
         let _ = send.send(Found {
             files,
@@ -110,6 +113,7 @@ pub fn spawn(project: &Project, rtklib: &str, previous: &Looks, wake: Wake) -> R
                 .collect(),
             looks: station::look(&flights, &outputs, &rtklib, &previous),
             results,
+            issues,
         });
         wake();
     });

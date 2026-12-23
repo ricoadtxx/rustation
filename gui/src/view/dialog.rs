@@ -1,9 +1,10 @@
 //! The dialogs: strip adjustment, colouring, export and settings, with a page list on the left.
 //! The SBET wizard is in `sbet`.
 
-use crate::App;
 use crate::view::pick::{Pick, path_field};
+use crate::view::processing::Fate;
 use crate::view::{Form, processing, sbet, strips};
+use crate::{App, Pending};
 use eframe::egui::{self, RichText};
 use rustation_gui::calib_view;
 use rustation_gui::options::{self, Field, Group, Values};
@@ -181,7 +182,7 @@ impl App {
             });
         }
         self.return_focus = Some(from);
-        // results may have come or gone outside the application
+        // results may have come or gone outside the application, and folders may have been mended
         self.stale = true;
         // a run must not start with a half-typed value
         self.pending = None;
@@ -295,7 +296,7 @@ impl App {
                         self.export_button(ui);
                     }
                     if dialog.kind == Kind::Colour {
-                        run = self.colour_button(ui, dialog.scope.or(dialog.flight));
+                        run = self.colour_button(ui, dialog.scope);
                     }
                 });
             });
@@ -309,19 +310,19 @@ impl App {
             self.close_dialog();
             ctx.request_repaint();
         }
-        if let Some(i) = run {
-            self.run_colour(i);
+        if let Some(scope) = run {
+            self.run_colour(scope);
         }
     }
 
-    /// Processes flight `i` again with the colour just chosen, and shows it.
-    fn run_colour(&mut self, i: usize) {
-        self.selected = Some(i);
-        if let Some(viewer) = &mut self.viewer {
-            viewer.show_rgb();
+    /// Processes with the colour just chosen: flight `scope` again, or the project's flights
+    /// that need it.
+    pub(crate) fn run_colour(&mut self, scope: Option<usize>) {
+        if let Some(i) = scope {
+            self.show_colour(&[i]);
         }
         // runs when the look is back
-        self.pending = Some(Some(i));
+        self.pending = Some(scope.map_or(Pending::Colour, Pending::Again));
     }
 
     /// Why "Run" on the colour page is not possible for `flight`.
@@ -330,12 +331,8 @@ impl App {
         let Some((p, i)) = project.zip(flight).filter(|(p, i)| *i < p.flights.len()) else {
             return Some(Text::NoFlights);
         };
-        if self.batch.is_some() {
-            Some(Text::Processing)
-        } else if self.tracks.loading() {
-            Some(Text::WaitTracks)
-        } else if self.pending.is_some() {
-            Some(Text::CheckingFiles)
+        if let Some(why) = self.colour_busy() {
+            Some(why)
         } else if options::get(&p.effective(i), Field::ColorSource).is_empty() {
             Some(Text::ChooseColour)
         } else {
@@ -343,23 +340,67 @@ impl App {
         }
     }
 
-    /// "Run" of the colour page. Returns the flight to process when clicked.
-    fn colour_button(&self, ui: &mut egui::Ui, flight: Option<usize>) -> Option<usize> {
+    fn colour_busy(&self) -> Option<Text> {
+        if self.batch.is_some() {
+            Some(Text::Processing)
+        } else if self.tracks.loading() {
+            Some(Text::WaitTracks)
+        } else if self.pending.is_some() {
+            Some(Text::CheckingFiles)
+        } else {
+            None
+        }
+    }
+
+    /// Why "Run" is not possible for the whole project with this `plan`.
+    pub(crate) fn plan_blocked(&self, plan: &[Fate]) -> Option<Text> {
+        let any = |f: fn(&Fate) -> bool| plan.iter().any(f);
+        if plan.is_empty() {
+            Some(Text::NoFlights)
+        } else if let Some(why) = self.colour_busy() {
+            Some(why)
+        } else if any(|f| *f == Fate::Checking) {
+            Some(Text::CheckingFiles)
+        } else if any(|f| matches!(f, Fate::Run(_))) {
+            None
+        } else if any(|f| matches!(f, Fate::LeftOut(_))) {
+            Some(Text::NothingCanRun)
+        } else if any(|f| *f == Fate::UpToDate) {
+            Some(Text::AllCurrent)
+        } else {
+            Some(Text::ChooseColour)
+        }
+    }
+
+    /// "Run" of the colour page. Returns what to process when clicked.
+    fn colour_button(&mut self, ui: &mut egui::Ui, scope: Option<usize>) -> Option<Option<usize>> {
         let lang = self.settings.lang;
-        let blocked = self.colour_blocked(flight);
-        let name = (self.project.as_ref().zip(flight))
-            .and_then(|(p, i)| p.flights.get(i))
-            .map_or("", |f| f.name.as_str());
+        let (blocked, run) = match scope {
+            Some(i) => (self.colour_blocked(scope), vec![i]),
+            None => {
+                let plan = self.colour_plan();
+                let run = plan.iter().enumerate();
+                let run = run.filter_map(|(i, f)| matches!(f, Fate::Run(_)).then_some(i));
+                (self.plan_blocked(&plan), run.collect())
+            }
+        };
+        let tip = match (&self.project, run.as_slice()) {
+            (Some(p), [i]) => {
+                let name = p.flights.get(*i).map_or("", |f| f.name.as_str());
+                text::runs_colour(lang, name)
+            }
+            _ => text::runs_colour_flights(lang, run.len()),
+        };
         let mut clicked = false;
         ui.add_enabled_ui(blocked.is_none(), |ui| {
             clicked = style::primary_button(ui, Text::Run.get(lang))
-                .on_hover_text(text::runs_colour(lang, name))
+                .on_hover_text(tip)
                 .clicked();
         });
         if let Some(why) = blocked {
             ui.small(why.get(lang));
         }
-        flight.filter(|_| clicked)
+        clicked.then_some(scope)
     }
 
     fn page(&mut self, ui: &mut egui::Ui, page: Page, dialog: &mut Dialog) {
@@ -387,6 +428,12 @@ impl App {
         if group.is_some() {
             choose_scope(ui, lang, &project.flights, scope);
         }
+        if page == Page::Colour && scope.is_none() {
+            self.colour_list(ui);
+        }
+        let Some(project) = &mut self.project else {
+            return;
+        };
         // egui keeps the undo history per id: it must not carry over to another set of values
         let owner = scope.and_then(|i| project.flights.get(i));
         let id = (project.dir.clone(), owner.map(|f| f.name.clone()));
@@ -547,8 +594,11 @@ mod tests {
 
         app.open_dialog(Kind::Colour, egui::Id::unique("from"));
         app.close_dialog();
-        app.run_colour(1);
-        assert_eq!((app.selected, app.pending), (Some(1), Some(Some(1))));
+        app.run_colour(Some(1));
+        assert_eq!(
+            (app.selected, app.pending),
+            (Some(1), Some(Pending::Again(1)))
+        );
         assert!(app.stale, "the files are looked at before the run");
         assert_eq!(app.colour_blocked(Some(0)), Some(Text::CheckingFiles));
         std::fs::remove_dir_all(dir).unwrap();

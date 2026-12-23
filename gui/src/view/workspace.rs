@@ -1,23 +1,22 @@
 //! The open project: the panel with the tree of its flights, and the 3D viewer beside it.
 
-use crate::App;
 use crate::view::cards::Sheet;
 use crate::view::dialog::Kind;
 use crate::view::pick::Pick;
 use crate::view::tree::{self, Row};
+use crate::{App, Pending};
 use eframe::egui::{self, Color32, RichText};
 use rustation_geo::SegmentKind;
 use rustation_gui::edits;
 use rustation_gui::open;
 use rustation_gui::options::{self, Field};
-use rustation_gui::project::{Issue, State};
+use rustation_gui::project::State;
 use rustation_gui::station;
 use rustation_gui::style::{self, Icon};
 use rustation_gui::text::{self, Lang, Text};
 use rustation_gui::track::{self, Apart, Load, Track, TrackSegment};
 use rustation_gui::viewer::{Viewer, Wanted};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 fn status_icon(state: State) -> (Icon, Text, Color32) {
     match state {
@@ -336,7 +335,7 @@ impl App {
             });
         if process.is_some() {
             // runs when the look is back
-            self.pending = Some(None);
+            self.pending = Some(Pending::Waiting);
             self.return_focus = process;
             self.stale = true;
         }
@@ -390,9 +389,6 @@ impl App {
                 ui.label(hint.small().color(style::MUTED));
             });
         }
-        let outdated: Vec<bool> = (0..project.flights.len())
-            .map(|i| project.outdated(i))
-            .collect();
         // the selected flight's track, and whether each result was made from other lines
         let loading = self.tracks.loading();
         let tracks: Vec<_> = project
@@ -400,16 +396,10 @@ impl App {
             .iter()
             .map(|f| self.tracks.edited(&f.folder, &f.edits, f.epsg()))
             .collect();
-        let other_lines: Vec<bool> = project
-            .flights
+        let changed: Vec<[bool; 2]> = tracks
             .iter()
-            .zip(&tracks)
             .enumerate()
-            .map(|(i, (f, track))| {
-                let adjust = project.adjusts(i);
-                let stale = |t: &Arc<Track>| edits::stale(t, f.used_lines.as_deref(), adjust);
-                f.state == State::Done && track.as_ref().is_some_and(stale)
-            })
+            .map(|(i, track)| edits::changed(project, i, track.as_deref()))
             .collect();
         // judged only when all are read: before that the right flights can look like the odd ones
         let apart = if loading {
@@ -486,7 +476,7 @@ impl App {
                 }
                 let report = !f.report.is_empty() || !f.error.is_empty();
                 let strips = project.has_strip_result(i);
-                let rerun = outdated[i] || other_lines[i];
+                let rerun = changed[i].contains(&true);
                 if selected && (rerun || report || strips || result_dir.is_some()) {
                     below(ui, 2, |ui| {
                         ui.horizontal(|ui| {
@@ -542,12 +532,7 @@ impl App {
                 {
                     below(ui, 2, |ui| {
                         for issue in &f.issues {
-                            let problem = match *issue {
-                                Issue::Unreadable => text::folder_unreadable(lang),
-                                Issue::Missing(kind) => text::file_missing(lang, kind),
-                                Issue::Multiple(kind) => text::file_multiple(lang, kind),
-                            };
-                            warning(ui, &problem);
+                            warning(ui, &text::issue(lang, *issue));
                         }
                         if !same.is_empty() {
                             warning(ui, &text::same_folder_name(lang, &same));
@@ -561,10 +546,10 @@ impl App {
                         if apart[i].other_zone {
                             warning(ui, Text::OtherZone.get(lang));
                         }
-                        if outdated[i] {
+                        if changed[i][0] {
                             warning(ui, Text::Outdated.get(lang));
                         }
-                        if other_lines[i] {
+                        if changed[i][1] {
                             warning(ui, Text::LinesChanged.get(lang));
                         }
                         if let Some(share) = low {
@@ -646,7 +631,7 @@ impl App {
                 }
             }
             Some(Ask::Again(i, from)) => {
-                self.pending = Some(Some(i));
+                self.pending = Some(Pending::Again(i));
                 self.return_focus = Some(from);
                 self.stale = true;
             }

@@ -882,7 +882,8 @@ impl Batch {
         self
     }
 
-    fn of(flights: Vec<usize>, spawn: Spawner, wake: Wake) -> Self {
+    /// Exactly `flights`, in this order: the caller has chosen them, joint ones included.
+    pub fn of(flights: Vec<usize>, spawn: Spawner, wake: Wake) -> Self {
         let queue: VecDeque<Task> = flights.into_iter().map(Task::Flight).collect();
         Self {
             spawn,

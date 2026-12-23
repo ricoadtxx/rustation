@@ -30,6 +30,18 @@ use view::export::ExportForm;
 use view::home::NewProject;
 use view::past::Past;
 use view::pick::Pick;
+use view::processing::Fate;
+
+/// What a run was asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pending {
+    /// Every waiting flight ("Process").
+    Waiting,
+    /// One flight again.
+    Again(usize),
+    /// The flights of the project that need colouring.
+    Colour,
+}
 
 fn main() -> eframe::Result {
     let start = start_path(std::env::args_os());
@@ -107,8 +119,8 @@ struct App {
     looking: Option<Receiver<Found>>,
     /// Something changed that makes a new look due.
     stale: bool,
-    /// "Process" was pressed (`Some(flight)`: that one again) and waits for the look.
-    pending: Option<Option<usize>>,
+    /// A run that was asked for and waits for the look.
+    pending: Option<Pending>,
     /// What the search field of the home screen holds.
     search: String,
     /// The "new project" card of the home screen, while it is open.
@@ -459,8 +471,8 @@ impl App {
         self.batch.is_some() || self.export.running()
     }
 
-    /// Processes every waiting flight, or `again` one finished flight.
-    fn process(&mut self, ctx: &egui::Context, again: Option<usize>) {
+    /// Starts the run that was asked for.
+    fn process(&mut self, ctx: &egui::Context, asked_for: Pending) {
         let lang = self.settings.lang;
         let Some(project) = &mut self.project else {
             return;
@@ -468,6 +480,11 @@ impl App {
         for f in &mut project.flights {
             f.issues = project::check_flight(&f.folder);
         }
+        let again = match asked_for {
+            Pending::Waiting => None,
+            Pending::Again(i) => Some(i),
+            Pending::Colour => return self.process_colour(ctx),
+        };
         let wanted = again.map_or_else(|| Batch::waiting(project), |i| vec![i]);
         // flights adjusted together run together, so all of them are checked
         let asked = wanted;
@@ -476,15 +493,12 @@ impl App {
         let mut blocked = Vec::new();
         let mut reasons = Vec::new();
         for &i in &wanted {
-            let adjust = project.adjusts(i);
-            let flight = &mut project.flights[i];
-            let epsg = flight.epsg();
-            let track = self.tracks.edited(&flight.folder, &flight.edits, epsg);
-            match edits::run_lines(track.as_deref(), &flight.edits, adjust) {
-                Ok(rows) => flight.lines = rows,
+            match run_lines(&mut self.tracks, project, i) {
+                Ok(rows) => project.flights[i].lines = rows,
                 Err(why) => {
                     blocked.push(i);
-                    reasons.push(format!("{}: {}", flight.name, text::blocked(lang, why)));
+                    let name = &project.flights[i].name;
+                    reasons.push(format!("{name}: {}", text::blocked(lang, why)));
                 }
             }
         }
@@ -494,29 +508,17 @@ impl App {
         }
         let mut incomplete = Vec::new();
         for i in wanted.into_iter().filter(|i| !blocked.contains(i)) {
-            let values = project.effective(i);
-            let flight = &project.flights[i];
-            let Some(files) = probe::flight_problems(&values, &flight.folder, &self.files) else {
+            let Some(problems) = settings_problems(project, i, &self.files, &self.looks) else {
                 // changed since the look: look again first
-                self.pending = Some(again);
+                self.pending = Some(asked_for);
                 self.stale = true;
                 return;
             };
-            let name = &flight.name;
-            let Some(station) = station::station(&values, &flight.folder, &self.looks) else {
-                self.pending = Some(again);
-                self.stale = true;
-                return;
-            };
-            let shared = probe::shared_photos(project, i)
-                .then_some((Field::PhotoFolder, Problem::SharedPhotos));
-            let problems = options::check(&values)
-                .into_iter()
-                .chain(files)
-                .chain(station.problems)
-                .chain(shared);
+            let name = &project.flights[i].name;
             incomplete.extend(
-                problems.map(|(f, p)| format!("{name}: {}", text::field_problem(lang, f, p))),
+                problems
+                    .into_iter()
+                    .map(|(f, p)| format!("{name}: {}", text::field_problem(lang, f, p))),
             );
         }
         if !incomplete.is_empty() {
@@ -534,7 +536,55 @@ impl App {
             Some(i) => Batch::again(project, i, spawn, wake),
             None => Batch::new(project, spawn, wake),
         };
-        let batch = batch.without(&blocked);
+        self.start(batch.without(&blocked), reasons);
+    }
+
+    /// Runs what [`App::colour_plan`] says, and names what it leaves out.
+    fn process_colour(&mut self, ctx: &egui::Context) {
+        let plan = self.colour_plan();
+        if plan.contains(&Fate::Checking) {
+            self.pending = Some(Pending::Colour);
+            self.stale = true;
+            return;
+        }
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        let mut run = Vec::new();
+        let mut reasons = Vec::new();
+        for (i, fate) in plan.into_iter().enumerate() {
+            let flight = &mut project.flights[i];
+            match fate {
+                Fate::Run(rows) => {
+                    flight.lines = rows;
+                    run.push(i);
+                }
+                Fate::LeftOut(why) => reasons.push(format!("{}: {why}", flight.name)),
+                Fate::UpToDate | Fate::NoColour | Fate::Checking => {}
+            }
+        }
+        let Some((spawn, wake)) = self.pipeline(ctx) else {
+            return;
+        };
+        self.show_colour(&run);
+        self.start(Batch::of(run, spawn, wake), reasons);
+    }
+
+    /// Selects a flight of the colour run `run`, unless one is, and shows RGB.
+    fn show_colour(&mut self, run: &[usize]) {
+        let Some(&first) = run.first() else {
+            return;
+        };
+        if self.selected.is_none_or(|i| !run.contains(&i)) {
+            self.selected = Some(first);
+        }
+        if let Some(viewer) = &mut self.viewer {
+            viewer.show_rgb();
+        }
+    }
+
+    /// Takes `batch` as the running one; `reasons` name the flights that are not in it.
+    fn start(&mut self, batch: Batch, reasons: Vec<String>) {
         let skipped = (!reasons.is_empty()).then(|| (Text::NotProcessed, reasons.join("\n")));
         if batch.is_finished() {
             self.notice = skipped.or_else(|| Some((Text::NothingToDo, String::new())));
@@ -544,6 +594,35 @@ impl App {
             self.batch = Some(batch);
         }
     }
+}
+
+/// The `--lines` rows of flight `i`, or why its chosen lines stop it.
+fn run_lines(
+    tracks: &mut Tracks,
+    project: &Project,
+    i: usize,
+) -> Result<Option<Vec<String>>, edits::Blocked> {
+    let flight = &project.flights[i];
+    let track = tracks.edited(&flight.folder, &flight.edits, flight.epsg());
+    edits::run_lines(track.as_deref(), &flight.edits, project.adjusts(i))
+}
+
+/// Everything in the settings of flight `i` that stops its run; `None` while something they need
+/// has not been looked at.
+fn settings_problems(
+    project: &Project,
+    i: usize,
+    files: &Files,
+    looks: &Looks,
+) -> Option<Vec<(Field, Problem)>> {
+    let values = project.effective(i);
+    let folder = &project.flights[i].folder;
+    let found = probe::flight_problems(&values, folder, files)?;
+    let station = station::station(&values, folder, looks)?;
+    let shared =
+        probe::shared_photos(project, i).then_some((Field::PhotoFolder, Problem::SharedPhotos));
+    let all = options::check(&values).into_iter().chain(found);
+    Some(all.chain(station.problems).chain(shared).collect())
 }
 
 impl eframe::App for App {
@@ -625,6 +704,16 @@ impl eframe::App for App {
             self.leftovers = found.leftovers;
             self.results = found.results;
             self.looks = found.looks;
+            // a batch has judged the folders itself, and its groups must stay as they are
+            if self.batch.is_none()
+                && let Some(project) = &mut self.project
+            {
+                for f in &mut project.flights {
+                    if let Some(issues) = found.issues.get(&f.folder) {
+                        f.issues.clone_from(issues);
+                    }
+                }
+            }
             ctx.request_repaint();
         }
         // one look at a time: `stale` waits for the running one to end
@@ -659,9 +748,9 @@ impl eframe::App for App {
         if self.looking.is_none()
             && self.loading_sbet.is_none()
             && !self.tracks.loading()
-            && let Some(again) = self.pending.take()
+            && let Some(asked_for) = self.pending.take()
         {
-            self.process(ctx, again);
+            self.process(ctx, asked_for);
         }
         let closing = ctx.input(|i| i.viewport().close_requested());
         if closing && !self.busy() && self.project.is_some() && !self.discarded {

@@ -160,7 +160,10 @@ Setelah selesai, ikon **Hasil strip adjustment: <nama>** muncul di bawah penerba
 
 ## 9. Pewarnaan
 
-Buka **Pewarnaan**, pilih **Sumber warna point cloud**, lalu klik **Jalankan**. Penerbangan yang sedang tampil (atau yang dipilih di **Pengaturan untuk**) diproses ulang dengan warna, lalu tampil berwarna di 3D. Penerbangan lain memakai pilihan ini saat diproses berikutnya.
+Buka **Pewarnaan**, pilih **Sumber warna point cloud**, lalu klik **Jalankan**. Hasilnya tampil berwarna di 3D.
+
+- **Pengaturan untuk** = **Seluruh proyek**: semua penerbangan yang perlu diproses satu per satu, yaitu yang belum selesai atau yang hasilnya dibuat dengan pengaturan atau jalur lain. Daftar di halaman itu menyebut tiap penerbangan: akan diproses, sudah sesuai (dilewati), tanpa warna, atau masalahnya. Penerbangan bermasalah ditinggalkan dan yang lain tetap diproses. Penerbangan yang disesuaikan bersama (strip adjustment) diproses bersama, atau ditinggalkan bersama.
+- **Pengaturan untuk** = satu penerbangan: hanya penerbangan itu yang diproses ulang.
 
 - **Tanpa warna** (bawaan).
 - **Foto udara dari penerbangan**: butuh foto dan satu berkas kalibrasi kamera (`.camera`). Kosongkan kolomnya untuk memakai `EmbeddedCameraPhotos` dan berkas di `calibration\Camera` milik penerbangan. **Latensi foto** 0.25 detik bila kosong. Ukuran foto harus sama dengan ukuran citra di kalibrasi. Pakai set `.jpg` asli yang lengkap, tanpa ada yang dihapus. Bila foto disimpan di luar folder penerbangan, isi foldernya di pengaturan pewarnaan sendiri tiap penerbangan.

@@ -138,6 +138,8 @@ pub const HOME_MARGIN: Margin = Margin::symmetric(40, 32);
 pub const HOME_GAP: f32 = 16.0;
 pub const DIALOG_MARGIN: Margin = Margin::symmetric(36, 28);
 pub const DIALOG_NAV_WIDTH: f32 = 230.0;
+/// Height of the flight list of the colour page before it scrolls.
+pub const PLAN_HEIGHT: f32 = 120.0;
 pub const WIZARD_SIZE: Vec2 = vec2(1000.0, 620.0);
 pub const SETTINGS_SIZE: Vec2 = vec2(1080.0, 640.0);
 /// The settings grow with the window: this share of it, up to a size still read at a glance.

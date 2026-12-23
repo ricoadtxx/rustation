@@ -881,6 +881,12 @@ impl Project {
         self.joint_with(i, false, &[])
     }
 
+    /// [`Project::joint`] with the flights whose folder has a problem too.
+    pub fn joint_all(&self, i: usize) -> Vec<usize> {
+        let all: Vec<_> = self.flights.iter().map(|f| f.name.clone()).collect();
+        self.joint_with(i, false, &all)
+    }
+
     /// [`Project::joint`] as it would be with strip adjustment switched on.
     pub fn joint_on(&self, i: usize) -> Vec<usize> {
         self.joint_with(i, true, &[])
