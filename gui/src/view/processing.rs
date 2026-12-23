@@ -286,6 +286,46 @@ mod tests {
     }
 
     #[test]
+    fn one_orthomosaic_colours_every_flight() {
+        let (mut app, dir) = app("ortho", &["a", "b", "own"]);
+        let [all, own] = ["all.tif", "own.tif"].map(|name| {
+            let file = dir.join(name);
+            std::fs::write(&file, "").unwrap();
+            file.to_str().unwrap().to_owned()
+        });
+        let ortho = |file: &str| {
+            options::Values::from([
+                (Field::ColorSource, "ortho".into()),
+                (Field::OrthoFile, file.to_owned()),
+            ])
+        };
+        let project = app.project.as_mut().unwrap();
+        // done with photos before the orthomosaic was chosen
+        let used = project.effective(0);
+        (project.flights[0].state, project.flights[0].used) = (State::Done, used);
+        project.options.extend(ortho(&all));
+        project.flights[2].color = Some(Own {
+            on: true,
+            values: ortho(&own),
+        });
+        look(&mut app);
+        assert_eq!(app.colour_plan(), [run(), run(), run()]);
+        let project = app.project.as_ref().unwrap();
+        for (i, file) in [&all, &all, &own].into_iter().enumerate() {
+            let args = options::process_args(&project.effective(i));
+            let at = args.iter().position(|a| a == "--ortho").unwrap();
+            assert_eq!(args[at + 1], file.as_str(), "flight {i}");
+        }
+
+        std::fs::remove_file(&own).unwrap();
+        look(&mut app);
+        let plan = app.colour_plan();
+        assert_eq!(plan[..2], [run(), run()]);
+        assert!(matches!(plan[2], Fate::LeftOut(_)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_joint_group_runs_whole_or_not_at_all() {
         let (mut app, dir) = app("joint", &["a", "b", "c"]);
         let project = app.project.as_mut().unwrap();

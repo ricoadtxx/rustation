@@ -176,8 +176,8 @@ texts! {
         "Delay from the camera time mark to the moment the photo is taken. Leave empty for 0.25 seconds."
     ),
     NoteOrtho => (
-        "Berkas harus GeoTIFF RGB (8 atau 16 bit) di zona UTM WGS84 yang sama dengan keluaran, dan mencakup seluruh area survei. Ortomosaik dimuat utuh ke memori, paling besar 4 GiB setelah didekode (sekitar 0,4 km2 pada piksel 2 cm dengan kanal alpha).",
-        "The file must be an RGB GeoTIFF (8 or 16 bit) in the same UTM zone (WGS84) as the output, and must cover the whole survey area. The orthomosaic is held in memory whole, at most 4 GiB decoded (about 0.4 km2 at 2 cm pixels with an alpha band)."
+        "Berkas harus GeoTIFF RGB (8 atau 16 bit) di zona UTM WGS84 yang sama dengan keluaran, dan mencakup area semua penerbangan yang memakainya. Ortomosaik dimuat utuh ke memori, paling besar 4 GiB setelah didekode (sekitar 0,4 km2 pada piksel 2 cm dengan kanal alpha).",
+        "The file must be an RGB GeoTIFF (8 or 16 bit) in the same UTM zone (WGS84) as the output, and must cover the area of every flight that uses it. The orthomosaic is held in memory whole, at most 4 GiB decoded (about 0.4 km2 at 2 cm pixels with an alpha band)."
     ),
     NoteColourCost => (
         "Pemrosesan berwarna jelas lebih lama; dengan foto udara butuh sekitar 2 GB memori. Halangan belum ditangani: atap dan tajuk pohon bisa mewarnai tanah di bawahnya.",

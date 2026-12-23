@@ -167,7 +167,7 @@ Open **Colouring**, choose the **Source of the point colour**, then click **Run*
 
 - **No colour** (default).
 - **Aerial photos of the flight**: needs the photos and one camera calibration file (`.camera`). Leave the fields empty to use `EmbeddedCameraPhotos` and the file in `calibration\Camera` of the flight. **Photo latency** is 0.25 seconds when empty. The photos must have the image size of the calibration. Use the complete original `.jpg` set, none deleted. If the photos are kept outside the flight folder, set their folder in each flight's own colouring settings.
-- **Orthomosaic (GeoTIFF)**: an RGB GeoTIFF, 8 or 16 bit, in the **same UTM zone (WGS84)** as the output, covering the whole survey area.
+- **Orthomosaic (GeoTIFF)**: an RGB GeoTIFF, 8 or 16 bit, in the **same UTM zone (WGS84)** as the output. With **Whole project** one file colours all flights, so it must cover the area of all of them; points outside it stay without colour (black). For a flight with a file of its own, choose that flight in **Settings for**.
 
 Limits:
 
