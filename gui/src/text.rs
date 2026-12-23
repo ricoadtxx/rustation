@@ -337,8 +337,8 @@ texts! {
     ),
     LabelRtklib => ("Alat PPK (RTKLIB)", "PPK tools (RTKLIB)"),
     NoteSbetOutput => (
-        "Bila folder ini sudah ada, hasil ditulis ke folder baru di sampingnya (_2, _3).",
-        "When this folder exists, the result goes into a new folder beside it (_2, _3)."
+        "Berkas ditulis langsung ke folder ini. Yang sudah ada tidak ditimpa; namanya diberi _2, _3.",
+        "The files go straight into this folder. Nothing there is overwritten; the names get _2, _3."
     ),
     OutputNeeded => ("Folder keluaran belum diisi.", "Enter the output folder."),
     AlsoOthers => (
@@ -1440,6 +1440,13 @@ pub fn solved_together(lang: Lang, flights: &str) -> String {
     )
 }
 
+pub fn strip_report_at(lang: Lang, path: &str) -> String {
+    format!(
+        "{} {path}",
+        lang.pick("Laporan strip adjustment:", "Strip adjustment report:")
+    )
+}
+
 pub fn joint_report(lang: Lang, path: &str) -> String {
     format!(
         "{} {path}",
@@ -1790,6 +1797,30 @@ pub fn far_from_header(lang: Lang, metres: f64) -> String {
     match lang {
         Lang::Id => format!("Peringatan: {km:.1} km dari posisi di header RINEX."),
         Lang::En => format!("Warning: {km:.1} km from the position in the RINEX header."),
+    }
+}
+
+pub fn same_folder_name(lang: Lang, flights: &[&str]) -> String {
+    let flights = flights.join(", ");
+    match lang {
+        Lang::Id => format!(
+            "Nama folder sama ({flights}): hasil hanya dibedakan akhiran seperti _2. Beri nama folder berbeda, lalu tambahkan ulang."
+        ),
+        Lang::En => format!(
+            "Same folder name ({flights}): the results differ only by an ending like _2. Rename a folder and add it again."
+        ),
+    }
+}
+
+pub fn like_project(lang: Lang, project: &str) -> String {
+    let start = format!("{project}_combined");
+    match lang {
+        Lang::Id => {
+            format!("Sama dengan nama proyek: nama laporan strip gabungan diawali {start}.")
+        }
+        Lang::En => format!(
+            "Same as the project name: the name of the combined strip report starts with {start}."
+        ),
     }
 }
 

@@ -4,7 +4,7 @@
 use crate::view::pick::{Pick, browse_button, path_field};
 use crate::{App, typed};
 use eframe::egui::{self, RichText};
-use rustation_gui::job::{JOINT_FAILED, JOINT_REPORT, KEPT, NOT_DELETED};
+use rustation_gui::job::{JOINT_FAILED, JOINT_REPORT, KEPT, NOT_DELETED, STRIP_REPORT};
 use rustation_gui::project::{CUT, Flight};
 use rustation_gui::station::report_of;
 use rustation_gui::style;
@@ -32,11 +32,13 @@ pub struct Card {
 fn kept_note(lang: Lang, line: &str) -> Option<String> {
     let kept = line.strip_prefix(KEPT);
     let kept = kept.map(|path| text::result_kept(lang, path));
+    let strips = line.strip_prefix(STRIP_REPORT);
+    let strips = strips.map(|path| text::strip_report_at(lang, path));
     let joint = line.strip_prefix(JOINT_REPORT);
     let joint = joint.map(|path| text::joint_report(lang, path));
     let none = line.strip_prefix(JOINT_FAILED);
     let none = none.map(|why| text::no_joint_report(lang, why));
-    kept.or(joint).or(none).or_else(|| {
+    kept.or(strips).or(joint).or(none).or_else(|| {
         let path = line.strip_prefix(NOT_DELETED)?;
         Some(text::not_deleted(lang, path))
     })

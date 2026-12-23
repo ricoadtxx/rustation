@@ -2,7 +2,7 @@
 
 use crate::options::{self, Field, Values};
 use crate::project::{
-    CUT, Flight, OUTPUT, Project, State, UNFINISHED, check_flight, cut, safe_name, view_name,
+    CUT, Flight, OUTPUT, Project, State, UNFINISHED, check_flight, cut, view_name,
 };
 use crate::station::same_file;
 use crate::strip_report;
@@ -33,12 +33,27 @@ pub const NOT_DELETED: &str = "not_deleted: ";
 pub const JOINT_REPORT: &str = "joint_report: ";
 /// Report line that says why there is no combined report.
 pub const JOINT_FAILED: &str = "joint_report_failed: ";
+/// Report line that names the strip report of the flight, moved to [`STRIP_FOLDER`].
+pub const STRIP_REPORT: &str = "strip_report: ";
+/// The folder of the project that holds the strip reports and corrections.
+pub const STRIP_FOLDER: &str = "strip_adjustment";
+/// What `sbet` writes, after the stem of its output. The SBET comes first.
+const SBET_ENDS: [&str; 5] = [
+    ".sbet",
+    "_sbet_report.pdf",
+    "_sbet_report.html",
+    "_smrmsg.out",
+    "_ppk",
+];
+/// The files of a result that move to [`STRIP_FOLDER`].
+const STRIP_ENDS: [&str; 2] = ["_strip_report.pdf", "_adjust.txt"];
 
 /// Called from worker threads whenever there is something new to show.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// What to run for one flight. The steps write into `temp`, a folder of this run alone, which is
-/// renamed to `last` only when every step succeeded.
+/// renamed to `last` only when every step succeeded. For an SBET run its content moves into the
+/// folder `last` instead.
 pub struct Job {
     /// Arguments of each pipeline command, run in order.
     pub steps: Vec<Vec<OsString>>,
@@ -59,11 +74,6 @@ pub struct Job {
     apply: Option<Vec<OsString>>,
 }
 
-/// `<folder>/_unfinished_<name>_<pid>-<n>` and the first free `<folder>/<stem>[_k]`.
-fn run_folders(folder: &Path, stem: &str, name: &str) -> (PathBuf, PathBuf) {
-    (unfinished(folder, name), free_name(folder, stem))
-}
-
 /// A folder name of this run alone.
 fn unfinished(folder: &Path, name: &str) -> PathBuf {
     static RUNS: AtomicU32 = AtomicU32::new(0);
@@ -74,15 +84,113 @@ fn unfinished(folder: &Path, name: &str) -> PathBuf {
     ))
 }
 
-/// The first free `<folder>/<stem>[_k]`.
-fn free_name(folder: &Path, stem: &str) -> PathBuf {
-    let mut path = folder.join(stem);
+/// The first of `base`, `base_2`... for which `folder` holds no `<stem><end>`.
+fn free_stem(folder: &Path, base: &str, ends: &[&str]) -> String {
+    let mut stem = base.to_owned();
     let mut k = 1;
-    while path.exists() {
+    while ends
+        .iter()
+        .any(|end| folder.join(format!("{stem}{end}")).exists())
+    {
         k += 1;
-        path = folder.join(format!("{stem}_{k}"));
+        stem = format!("{base}_{k}");
     }
-    path
+    stem
+}
+
+/// Moves a file to a free name, which may be on another drive.
+fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::rename(from, to).or_else(|_| copy_away(from, to))
+}
+
+/// [`move_file`] by a copy, which gets its name only when it is complete.
+fn copy_away(from: &Path, to: &Path) -> std::io::Result<()> {
+    let part = unfinished(to.parent().unwrap_or(to), "copy");
+    std::fs::copy(from, &part)
+        .and_then(|_| std::fs::rename(&part, to))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&part);
+        })?;
+    // the copy is complete: an original that stays does no harm
+    let _ = std::fs::remove_file(from);
+    Ok(())
+}
+
+/// Moves every entry of `temp` into `folder`, the SBET last so that its presence means complete.
+/// All or nothing, and never over an entry that is there.
+fn move_into(temp: &Path, folder: &Path) -> Result<(), String> {
+    let at = |p: &Path, e: &dyn std::fmt::Display| format!("{}: {e}", p.display());
+    let mut names = std::fs::read_dir(temp)
+        .and_then(|entries| {
+            entries
+                .map(|e| Ok(e?.file_name()))
+                .collect::<std::io::Result<Vec<_>>>()
+        })
+        .map_err(|e| at(temp, &e))?;
+    names.sort_by_key(|n| Path::new(n).extension().is_some_and(|e| e == "sbet"));
+    for name in &names {
+        let to = folder.join(name);
+        if to.symlink_metadata().is_ok() {
+            return Err(at(&to, &"already exists"));
+        }
+    }
+    for (done, name) in names.iter().enumerate() {
+        let to = folder.join(name);
+        if let Err(e) = std::fs::rename(temp.join(name), &to) {
+            for name in &names[..done] {
+                let _ = std::fs::rename(folder.join(name), temp.join(name));
+            }
+            return Err(at(&to, &e));
+        }
+    }
+    let _ = std::fs::remove_dir(temp);
+    Ok(())
+}
+
+/// Moves the strip report and corrections of the published `result` of flight `name` to the
+/// project's strip folder. Gives the new place of the report. When a move fails they all stay.
+fn file_strips(project: &Path, name: &str, result: &Path) -> Option<PathBuf> {
+    let here: Vec<&str> = STRIP_ENDS
+        .into_iter()
+        .filter(|end| result.join(format!("{name}{end}")).is_file())
+        .collect();
+    let folder = project.join(STRIP_FOLDER);
+    if here.is_empty() || std::fs::create_dir_all(&folder).is_err() {
+        return None;
+    }
+    let stem = free_stem(&folder, result.file_name()?.to_str()?, &STRIP_ENDS);
+    let paths = |end: &str| {
+        let from = result.join(format!("{name}{end}"));
+        (from, folder.join(format!("{stem}{end}")))
+    };
+    for (done, end) in here.iter().enumerate() {
+        let (from, to) = paths(end);
+        if move_file(&from, &to).is_err() {
+            for end in &here[..done] {
+                let (from, to) = paths(end);
+                let _ = move_file(&to, &from);
+            }
+            return None;
+        }
+    }
+    let report = paths(STRIP_ENDS[0]).1;
+    here.contains(&STRIP_ENDS[0]).then_some(report)
+}
+
+/// The report a `strip_report:` or `joint_report:` line names: the file of that name in the
+/// strip folder of this project, which may have been moved, renamed or copied since.
+pub fn stored_report(project: &Path, line: &str) -> PathBuf {
+    let path = PathBuf::from(line);
+    // only a line that named a strip folder: an older one must not find another run's file
+    let strips = path
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|d| d == STRIP_FOLDER);
+    let here = path
+        .file_name()
+        .map(|n| project.join(STRIP_FOLDER).join(n))
+        .filter(|p| strips && p.is_file());
+    here.unwrap_or(path)
 }
 
 /// The name of each flight's files in the work folder: unique ignoring case, and never one that
@@ -144,7 +252,8 @@ impl Job {
     ) -> Result<Self, String> {
         refuse(&values)?;
         let name = &flight.name;
-        let (temp, last) = run_folders(output, name, name);
+        let temp = unfinished(output, name);
+        let last = output.join(free_stem(output, name, &[""]));
         let file = |ext: &str| temp.join(format!("{name}{ext}")).into_os_string();
         let mut steps = Vec::new();
         let mut options = Vec::new();
@@ -210,25 +319,22 @@ impl Job {
         })
     }
 
-    /// `rustation sbet` alone, into `folder` or, when that exists, `folder_2` and so on. `values`
-    /// are the base station as an own trajectory.
+    /// `rustation sbet` alone, its files into `folder`, named like the flight or, when one of
+    /// them is there, `<name>_2` and so on. `values` are the base station as an own trajectory.
     pub fn sbet(flight: &Flight, folder: &Path, values: Values) -> Result<Self, String> {
         refuse(&values)?;
         let args = options::sbet_args(&values).ok_or("settings: not an own trajectory")?;
-        let (Some(parent), Some(stem)) = (folder.parent(), folder.file_name()) else {
-            return Err(format!("{}: not an output folder", folder.display()));
-        };
         let name = &flight.name;
-        let (temp, last) = run_folders(parent, &stem.to_string_lossy(), name);
-        let file = format!("{name}.sbet");
+        let temp = unfinished(folder, name);
+        let file = format!("{}.sbet", free_stem(folder, name, &SBET_ENDS));
         let mut step = command_line("sbet", flight, temp.join(&file).into_os_string());
         step.extend(args);
         step.push("--progress".into());
         Ok(Self {
             steps: vec![step],
-            sbet: Some(last.join(file)),
+            sbet: Some(folder.join(file)),
             temp,
-            last,
+            last: folder.to_owned(),
             values,
             lines: None,
             overrides: None,
@@ -254,8 +360,12 @@ impl Job {
         Ok(())
     }
 
-    /// Gives the finished folder its final name, never over an existing one.
+    /// Gives the finished folder its final name, never over an existing one; an SBET run moves
+    /// its files instead. Gives the report line of the result.
     fn publish(&self) -> Result<String, String> {
+        if self.sbet.is_some() {
+            return move_into(&self.temp, &self.last).map(|()| String::new());
+        }
         let at = |p: &Path, e: &dyn std::fmt::Display| format!("{}: {e}", p.display());
         if self.last.exists() {
             return Err(at(&self.last, &"already exists"));
@@ -602,7 +712,7 @@ enum Task {
 struct Joint {
     /// Holds the ties and adjust files, which hold positions: removed at the end.
     work: PathBuf,
-    /// `--name` of the combined report, and the start of its folder name.
+    /// `--name` of the combined report, and the start of its file name.
     name: String,
     /// Flights of the batch before these.
     base: usize,
@@ -662,7 +772,7 @@ pub enum Phase {
 /// How the SBET run of one flight ended: the file, or the error lines.
 pub type SbetOutcome = (String, Result<PathBuf, Vec<String>>);
 
-/// What an SBET run makes: one base station for every queued flight, each into its own folder.
+/// What an SBET run makes: one base station for every queued flight, and the folder of each.
 struct SbetPlan {
     values: Values,
     /// By project flight index, in place of the base file of `values`.
@@ -934,6 +1044,10 @@ impl Batch {
                 Ok(name) => {
                     if c.job.sbet.is_none() {
                         c.report.push(name);
+                        let flight = &project.flights[c.flight].name;
+                        if let Some(pdf) = file_strips(&project.dir, flight, &c.job.last) {
+                            c.report.push(format!("{STRIP_REPORT}{}", pdf.display()));
+                        }
                         let f = &mut project.flights[c.flight];
                         f.used = c.job.values.clone();
                         f.used_lines = c.job.lines.as_ref().map(|l| l.1.clone());
@@ -995,6 +1109,9 @@ impl Batch {
                     return Ok(());
                 };
                 self.current = joint.base + at + 1;
+                // chosen again: a member published since then may have taken the name
+                let name = &project.flights[i].name;
+                c.job.last = project.output.join(free_stem(&project.output, name, &[""]));
                 c.job.steps = c.job.apply.take().into_iter().collect();
                 c.step = 0;
                 self.start_step(project, c)
@@ -1067,15 +1184,10 @@ impl Batch {
         for task in tasks.into_iter().rev() {
             self.queue.push_front(task);
         }
-        let name = safe_name(&project.name);
         let stems = stems(flights.iter().map(|&j| project.flights[j].name.as_str()));
         self.joint = Some(Joint {
             work,
-            name: if name.is_empty() {
-                "project".to_owned()
-            } else {
-                name
-            },
+            name: project.report_name(),
             base: self.current,
             members: (flights.into_iter().zip(stems))
                 .map(|(flight, stem)| Member {
@@ -1188,12 +1300,23 @@ impl Batch {
         let mut moved = BTreeMap::new();
         let mut why = String::new();
         if !made.is_empty() {
-            let folder = free_name(&project.output, &format!("{}_strip_adjustment", joint.name));
-            match std::fs::create_dir(&folder) {
+            let folder = project.dir.join(STRIP_FOLDER);
+            match std::fs::create_dir_all(&folder) {
                 Ok(()) => {
-                    for name in made {
-                        let to = folder.join(name);
-                        match std::fs::rename(joint.work.join(name), &to) {
+                    // a flight of the project's name has a strip report of that name
+                    let mut base = joint.name.clone();
+                    if (0..project.flights.len()).any(|i| project.named_like_report(i)) {
+                        base.push_str("_combined");
+                    }
+                    let made: Vec<(&str, &str)> = made
+                        .iter()
+                        .filter_map(|&n| Some((n, n.strip_prefix(&joint.name)?)))
+                        .collect();
+                    let ends: Vec<&str> = made.iter().map(|m| m.1).collect();
+                    let stem = free_stem(&folder, &base, &ends);
+                    for (name, end) in made {
+                        let to = folder.join(format!("{stem}{end}"));
+                        match move_file(&joint.work.join(name), &to) {
                             Ok(()) => {
                                 moved.insert(name.to_owned(), to);
                             }
@@ -1566,6 +1689,17 @@ mod tests {
     const OUT: &str = "RUSTATION_FAKE_OUT";
     const ARGS: &str = "RUSTATION_FAKE_ARGS";
 
+    /// What `sbet` writes beside `out`.
+    fn fake_companions(out: &Path) {
+        let stem = out.file_stem().unwrap().to_str().unwrap();
+        let beside = |end: &str| out.with_file_name(format!("{stem}{end}"));
+        for end in ["_sbet_report.pdf", "_smrmsg.out"] {
+            std::fs::write(beside(end), "x").unwrap();
+        }
+        std::fs::create_dir(beside("_ppk")).unwrap();
+        std::fs::write(beside("_ppk").join("solution.pos"), "x").unwrap();
+    }
+
     /// The fake pipeline of a joint run: each command writes and prints what the real one does.
     fn fake_joint(mode: &str) -> ! {
         let args = std::env::var(ARGS).unwrap();
@@ -1587,7 +1721,10 @@ mod tests {
             std::process::exit(1);
         };
         match (args[0], after("-o")) {
-            ("sbet", Some(out)) => write(out),
+            ("sbet", Some(out)) => {
+                fake_companions(&out);
+                write(out);
+            }
             ("process", None) => {
                 if second && mode == "joint-collect-fail" {
                     fail();
@@ -1604,6 +1741,12 @@ mod tests {
                 }
                 if second && mode == "joint-two-groups" {
                     fail();
+                }
+                if args.contains(&"--adjust") || after("--apply-adjust").is_some() {
+                    let stem = out.file_stem().unwrap().to_str().unwrap().to_owned();
+                    for end in STRIP_ENDS {
+                        write(out.with_file_name(format!("{stem}{end}")));
+                    }
                 }
                 write(out);
                 if let Some(ties) = after("--ties") {
@@ -1674,6 +1817,9 @@ mod tests {
         writeln!(o).unwrap();
         match mode.as_str() {
             "ok" => {
+                if out.extension().is_some_and(|e| e == "sbet") {
+                    fake_companions(&out);
+                }
                 writeln!(e, "progress: 40").unwrap();
                 writeln!(o, "points_written: 7").unwrap();
             }
@@ -1771,24 +1917,21 @@ mod tests {
     }
 
     fn sbet_batch(p: &Project, flights: &[usize], mode: &'static str) -> Batch {
-        let targets = flights
-            .iter()
-            .map(|&i| (i, p.dir.join("sbet").join(&p.flights[i].name)))
-            .collect();
+        let targets = flights.iter().map(|&i| (i, p.dir.join("sbet"))).collect();
         Batch::sbet(targets, base(), spawner(mode), Arc::new(|| {}))
     }
 
     #[test]
     fn an_sbet_run_is_one_sbet_command() {
         let p = setup("sbet-args", 1);
-        let folder = p.dir.join("sbet").join("f0");
+        let folder = p.dir.join("sbet");
         let job = Job::sbet(&p.flights[0], &folder, base()).unwrap();
         assert_eq!(job.steps.len(), 1);
         let mut wanted = command_line("sbet", &p.flights[0], job.temp.join("f0.sbet").into());
         wanted.extend(["--base-llh".into(), "-1.5,100.5,10".into()]);
         wanted.push("--progress".into());
         assert_eq!(job.steps[0], wanted);
-        assert_eq!(job.temp.parent(), folder.parent());
+        assert_eq!(job.temp.parent(), Some(folder.as_path()));
         assert_eq!(job.last, folder);
         assert!(Job::sbet(&p.flights[0], &folder, Values::new()).is_err());
     }
@@ -1801,7 +1944,7 @@ mod tests {
         for expected in ["f0", "f0_2"] {
             let mut batch = sbet_batch(&p, &[0], "ok");
             until(&mut batch, &mut p, Batch::is_finished);
-            let sbet = p.dir.join("sbet").join(expected).join("f0.sbet");
+            let sbet = p.dir.join("sbet").join(format!("{expected}.sbet"));
             assert!(sbet.is_file());
             assert_eq!(batch.take_outcomes(), [("f0".to_owned(), Ok(sbet.clone()))]);
             let used = p.effective(0);
@@ -1812,9 +1955,69 @@ mod tests {
             assert_eq!(p.flights[0].report, ["output: f0"]);
             assert!(p.outdated(0));
         }
+        // every file directly in the folder, each run under its own stem
+        let made = |stem: &str| SBET_ENDS.map(|end| format!("{stem}{end}"));
+        let mut want = [made("f0"), made("f0_2")].concat();
+        want.retain(|n| !n.ends_with(".html"));
+        want.sort();
+        assert_eq!(files(&p.dir.join("sbet")), want);
+        assert!(p.dir.join("sbet/f0_2_ppk/solution.pos").is_file());
         // only the flights asked for
         assert!(p.flights[1].trajectory.is_none());
         assert_eq!(Project::open(&p.dir).unwrap().flights, p.flights);
+    }
+
+    #[test]
+    fn a_taken_name_of_any_sbet_file_moves_the_stem_on() {
+        let p = setup("sbet-taken", 1);
+        let folder = p.dir.join("sbet");
+        std::fs::create_dir_all(folder.join("f0_ppk")).unwrap();
+        std::fs::write(folder.join("f0_2_sbet_report.html"), "old").unwrap();
+        std::fs::write(folder.join("f0_3_smrmsg.out"), "old").unwrap();
+        let job = Job::sbet(&p.flights[0], &folder, base()).unwrap();
+        assert_eq!(job.sbet, Some(folder.join("f0_4.sbet")));
+    }
+
+    #[test]
+    fn an_sbet_publish_never_overwrites_and_leaves_nothing_half_done() {
+        let mut p = setup("sbet-publish", 1);
+        let folder = p.dir.join("sbet");
+        let mut batch = sbet_batch(&p, &[0], "ok");
+        batch.tick(&mut p).unwrap();
+        // a name is taken while the child runs
+        std::fs::write(folder.join("f0_smrmsg.out"), "other").unwrap();
+        until(&mut batch, &mut p, Batch::is_finished);
+        let kept = folder.join(leftovers(&folder).remove(0));
+        let error = batch.take_outcomes().remove(0).1.unwrap_err();
+        assert_eq!(error[1], format!("{KEPT}{}", kept.display()));
+        assert_eq!(files(&folder).len(), 2);
+        assert_eq!(files(&kept).len(), 4);
+        let other = std::fs::read_to_string(folder.join("f0_smrmsg.out"));
+        assert_eq!(other.unwrap(), "other");
+    }
+
+    /// A file that is open without sharing cannot be renamed: the moves before it are undone.
+    #[cfg(windows)]
+    #[test]
+    fn a_move_that_fails_halfway_is_undone() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = temp("sbet-undo");
+        let from = root.join("temp");
+        std::fs::create_dir_all(&from).unwrap();
+        for name in ["f_smrmsg.out", "f.sbet"] {
+            std::fs::write(from.join(name), "x").unwrap();
+        }
+        let held = std::fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(from.join("f.sbet"))
+            .unwrap();
+        assert!(move_into(&from, &root).is_err());
+        assert_eq!(files(&from), ["f.sbet", "f_smrmsg.out"]);
+        assert_eq!(files(&root), ["temp"]);
+        drop(held);
+        move_into(&from, &root).unwrap();
+        assert_eq!(files(&root), ["f.sbet", "f_smrmsg.out"]);
     }
 
     #[test]
@@ -1895,7 +2098,16 @@ mod tests {
         until(&mut batch, &mut p, Batch::is_finished);
         assert!(!p.outdated(0));
         assert_eq!(files(&p.output), ["f0", "f0_2"]);
-        assert_eq!(files(&p.output.join("f0_2")), ["f0.laz", "f0.sbet"]);
+        assert_eq!(
+            files(&p.output.join("f0_2")),
+            [
+                "f0.laz",
+                "f0.sbet",
+                "f0_ppk",
+                "f0_sbet_report.pdf",
+                "f0_smrmsg.out"
+            ]
+        );
         assert_eq!(
             p.flights[0].report,
             ["points_written: 7", "points_written: 7", "output: f0_2"]
@@ -2550,12 +2762,20 @@ mod tests {
         assert_eq!(calls[7][2..], ["--name", "p"]);
         assert_eq!(states(&p), [State::Done; 3]);
         assert!(!work.exists());
-        assert_eq!(files(&p.output), ["f0", "f1", "f2", "p_strip_adjustment"]);
-        let pdf = p
-            .output
-            .join("p_strip_adjustment")
-            .join("p_strip_report.pdf");
+        assert_eq!(files(&p.output), ["f0", "f1", "f2"]);
+        let strips = p.dir.join(STRIP_FOLDER);
+        let pdf = strips.join("p_strip_report.pdf");
         assert!(pdf.is_file());
+        for i in 0..3 {
+            let own = strips.join(format!("f{i}_strip_report.pdf"));
+            assert!(own.is_file() && strips.join(format!("f{i}_adjust.txt")).is_file());
+            let line = format!("{STRIP_REPORT}{}", own.display());
+            assert!(p.flights[i].report.contains(&line));
+            assert_eq!(
+                files(&p.output.join(format!("f{i}"))),
+                [format!("f{i}.laz")]
+            );
+        }
         for (i, f) in p.flights.iter().enumerate() {
             assert_eq!(f.used_with, ["f0", "f1", "f2"]);
             assert!(
@@ -2571,7 +2791,14 @@ mod tests {
         let mut batch = Batch::again(&mut p, 1, spawn, Arc::new(|| {}));
         until(&mut batch, &mut p, Batch::is_finished);
         assert_eq!(calls.borrow().len(), 8);
-        assert!(p.output.join("p_strip_adjustment_2").is_dir() && pdf.is_file());
+        for name in [
+            "p_2_strip_report.pdf",
+            "f1_2_strip_report.pdf",
+            "f1_2_adjust.txt",
+        ] {
+            assert!(strips.join(name).is_file(), "{name}");
+        }
+        assert!(pdf.is_file());
         std::fs::remove_dir_all(&p.dir).unwrap();
     }
 
@@ -2614,7 +2841,13 @@ mod tests {
             joint_run(&mut p, mode);
             assert_eq!(states(&p), [Done, Failed, Done], "{mode}");
             assert_eq!(p.flights[1].error, [why]);
-            assert_eq!(files(&p.output), ["f0", "f2", "p_strip_adjustment"]);
+            assert_eq!(files(&p.output), ["f0", "f2"]);
+            assert!(
+                p.dir
+                    .join(STRIP_FOLDER)
+                    .join("p_strip_report.pdf")
+                    .is_file()
+            );
             // solved without the flight that never gave its data
             assert_eq!(p.outdated(0), mode == "joint-collect-fail");
             std::fs::remove_dir_all(&p.dir).unwrap();
@@ -2699,6 +2932,149 @@ mod tests {
         assert_eq!(verbs(&calls), ["process"]);
         assert!(p.flights[0].used_with.is_empty() && !p.outdated(0));
         std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    #[test]
+    fn a_single_run_moves_its_strip_files_and_never_overwrites() {
+        let mut p = joint_setup("strips-one", 1);
+        let strips = p.dir.join(STRIP_FOLDER);
+        joint_run(&mut p, "joint");
+        std::fs::write(strips.join("f0_adjust.txt"), "earlier").unwrap();
+        let (spawn, _) = joint_spawner("joint");
+        let mut batch = Batch::again(&mut p, 0, spawn, Arc::new(|| {}));
+        until(&mut batch, &mut p, Batch::is_finished);
+        assert_eq!(
+            files(&strips),
+            [
+                "f0_2_adjust.txt",
+                "f0_2_strip_report.pdf",
+                "f0_adjust.txt",
+                "f0_strip_report.pdf"
+            ]
+        );
+        let kept = std::fs::read_to_string(strips.join("f0_adjust.txt"));
+        assert_eq!(kept.unwrap(), "earlier");
+        let line = strips.join("f0_2_strip_report.pdf");
+        let line = format!("{STRIP_REPORT}{}", line.display());
+        assert_eq!(p.flights[0].report.last(), Some(&line));
+    }
+
+    #[test]
+    fn strip_files_that_cannot_move_stay_beside_the_cloud() {
+        let mut p = joint_setup("strips-stay", 1);
+        std::fs::write(p.dir.join(STRIP_FOLDER), "not a folder").unwrap();
+        joint_run(&mut p, "joint");
+        assert_eq!(p.flights[0].state, State::Done);
+        assert_eq!(
+            files(&p.output.join("f0")),
+            ["f0.laz", "f0_adjust.txt", "f0_strip_report.pdf"]
+        );
+        let line = |l: &String| l.starts_with(STRIP_REPORT);
+        assert!(!p.flights[0].report.iter().any(line));
+    }
+
+    #[test]
+    fn a_project_named_like_a_flight_keeps_the_combined_report_apart() {
+        let mut p = joint_setup("strips-name", 2);
+        p.name = "F1".to_owned();
+        joint_run(&mut p, "joint");
+        let strips = p.dir.join(STRIP_FOLDER);
+        assert!(strips.join("F1_combined_strip_report.pdf").is_file());
+    }
+
+    #[test]
+    fn a_copy_stands_in_for_a_move_across_drives() {
+        let root = temp("copy-away");
+        std::fs::create_dir_all(&root).unwrap();
+        let (a, b) = (root.join("a"), root.join("b"));
+        std::fs::write(&a, "report").unwrap();
+        copy_away(&a, &b).unwrap();
+        assert_eq!(files(&root), ["b"]);
+        assert!(copy_away(&a, &b).is_err());
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "report");
+        assert_eq!(files(&root), ["b"]);
+    }
+
+    #[test]
+    fn a_report_is_found_again_after_the_project_folder_moved() {
+        let root = temp("stored-report");
+        let (old, new) = (root.join("old"), root.join("new"));
+        std::fs::create_dir_all(new.join(STRIP_FOLDER)).unwrap();
+        let here = new.join(STRIP_FOLDER).join("f.pdf");
+        std::fs::write(&here, "x").unwrap();
+        let line = old.join(STRIP_FOLDER).join("f.pdf");
+        assert_eq!(stored_report(&new, line.to_str().unwrap()), here);
+        // another project now lies at the old place
+        std::fs::create_dir_all(old.join(STRIP_FOLDER)).unwrap();
+        std::fs::write(&line, "other").unwrap();
+        assert_eq!(stored_report(&new, line.to_str().unwrap()), here);
+        // an earlier combined report that is gone is not another run's file
+        let earlier = old.join("output").join("f.pdf");
+        assert_eq!(stored_report(&new, earlier.to_str().unwrap()), earlier);
+    }
+
+    #[test]
+    fn flights_of_the_same_folder_name_keep_their_own_files() {
+        let root = temp("same-name");
+        let mut p = Project::create(&root.join("proyek 1"), "proyek 1").unwrap();
+        for day in ["h1", "h2"] {
+            p.add_flight(&flight(&root.join(day), "YS-0001")).unwrap();
+        }
+        let mut batch = sbet_batch(&p, &[0, 1], "ok");
+        until(&mut batch, &mut p, Batch::is_finished);
+        let ends = [".sbet", "_ppk", "_sbet_report.pdf", "_smrmsg.out"];
+        let set = |stem: &str| ends.map(|end| format!("{stem}{end}"));
+        let mut want = [set("YS-0001"), set("YS-0001_2")].concat();
+        want.sort();
+        assert_eq!(files(&p.dir.join("sbet")), want);
+
+        // an earlier result of the first flight holds the name of the second
+        std::fs::create_dir_all(p.output.join("YS-0001")).unwrap();
+        options::set_adjust(&mut p.options, true);
+        for f in &mut p.flights {
+            f.trajectory = None;
+        }
+        joint_run(&mut p, "joint");
+        assert_eq!(states(&p), [State::Done; 2]);
+        assert_eq!(files(&p.output), ["YS-0001", "YS-0001_2", "YS-0001_2_2"]);
+        assert_eq!(files(&p.output.join("YS-0001_2")), ["YS-0001.laz"]);
+        assert_eq!(files(&p.output.join("YS-0001_2_2")), ["YS-0001_2.laz"]);
+        assert_eq!(
+            files(&p.dir.join(STRIP_FOLDER)),
+            [
+                "YS-0001_2_2_adjust.txt",
+                "YS-0001_2_2_strip_report.pdf",
+                "YS-0001_2_adjust.txt",
+                "YS-0001_2_strip_report.pdf",
+                "proyek 1_strip_report.pdf"
+            ]
+        );
+    }
+
+    #[test]
+    fn hyphens_and_spaces_give_the_plain_layout() {
+        let root = temp("layout");
+        let mut p = Project::create(&root.join("proyek 1"), "proyek 1").unwrap();
+        for name in ["YS-0001", "YS-0002"] {
+            p.add_flight(&flight(&root, name)).unwrap();
+        }
+        let mut batch = sbet_batch(&p, &[0, 1], "ok");
+        until(&mut batch, &mut p, Batch::is_finished);
+        assert!(p.dir.join("sbet/YS-0001.sbet").is_file());
+        assert!(p.dir.join("sbet/YS-0002_sbet_report.pdf").is_file());
+        options::set_adjust(&mut p.options, true);
+        joint_run(&mut p, "joint");
+        assert!(p.output.join("YS-0002/YS-0002.laz").is_file());
+        assert_eq!(
+            files(&p.dir.join(STRIP_FOLDER)),
+            [
+                "YS-0001_adjust.txt",
+                "YS-0001_strip_report.pdf",
+                "YS-0002_adjust.txt",
+                "YS-0002_strip_report.pdf",
+                "proyek 1_strip_report.pdf"
+            ]
+        );
     }
 
     #[test]

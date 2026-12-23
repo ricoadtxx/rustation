@@ -1,7 +1,7 @@
 //! Looks at the file system on a thread of its own, so a dead network path never blocks drawing.
 //! The window keeps what was found and draws from that.
 
-use crate::job::Wake;
+use crate::job::{STRIP_FOLDER, Wake};
 use crate::options::{self, Field, Problem, Values};
 use crate::project::{Project, leftovers, summary};
 use crate::station::{self, Looks};
@@ -58,7 +58,7 @@ pub fn spawn(project: &Project, rtklib: &str, previous: &Looks, wake: Wake) -> R
         .chain(defaults)
         .collect();
     let output = project.output.clone();
-    let sbets = project.dir.join("sbet");
+    let dir = project.dir.clone();
     let result_folders: Vec<(PathBuf, PathBuf)> = project
         .flights
         .iter()
@@ -103,7 +103,10 @@ pub fn spawn(project: &Project, rtklib: &str, previous: &Looks, wake: Wake) -> R
             files,
             leftovers: leftovers(&output)
                 .into_iter()
-                .chain(leftovers(&sbets).into_iter().map(|n| format!("sbet/{n}")))
+                .chain(["sbet", STRIP_FOLDER].into_iter().flat_map(|sub| {
+                    let names = leftovers(&dir.join(sub)).into_iter();
+                    names.map(move |n| format!("{sub}/{n}"))
+                }))
                 .collect(),
             looks: station::look(&flights, &outputs, &rtklib, &previous),
             results,
@@ -303,6 +306,9 @@ mod tests {
         let root = temp("probe");
         let mut p = Project::create(&root, "p").unwrap();
         std::fs::create_dir_all(p.output.join("_unfinished_x")).unwrap();
+        let strips = root.join(STRIP_FOLDER);
+        std::fs::create_dir_all(&strips).unwrap();
+        std::fs::write(strips.join("_unfinished_copy"), "x").unwrap();
         let gcp = root.join("g.txt");
         std::fs::write(&gcp, "ID X Y Z\n1 2 3 4\n").unwrap();
         let gcp = gcp.to_str().unwrap().to_owned();
@@ -314,7 +320,10 @@ mod tests {
         let found = spawn(&p, "", &Looks::default(), Arc::new(|| {}))
             .recv_timeout(Duration::from_secs(30))
             .unwrap();
-        assert_eq!(found.leftovers, ["_unfinished_x"]);
+        assert_eq!(
+            found.leftovers,
+            ["_unfinished_x", "strip_adjustment/_unfinished_copy"]
+        );
         assert_eq!(found.files.get(&(Field::Gcp, gcp)), Some(&None));
         assert_eq!(
             problems(&p.options, &found.files),
