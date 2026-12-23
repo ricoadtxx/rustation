@@ -51,7 +51,7 @@ pub struct NavRow {
     /// Roll, pitch, heading (0..360).
     pub att_deg: [f64; 3],
     pub vel_ned: [f64; 3],
-    /// Body axes (forward, right, down): `C_eb^T v_e`.
+    /// IMU body axes x, y, z (down): `C_eb^T v_e`. x can point backwards (docs/frames.md).
     pub vel_body: [f64; 3],
     /// East, north of the start (local level of the start), ellipsoidal height minus the start's.
     pub rel_m: [f64; 3],
@@ -364,7 +364,7 @@ fn attitude_velocity_position(g: &mut Graphs<'_>, r: &SbetReport<'_>) {
         |i: usize| -> Vec<(GpsTime, f64)> { r.sigma.iter().map(|(t, s)| (*t, s[i])).collect() };
     g.pdf.section(
         "Attitude",
-        "Orientation of the sensor over time. A line keeps the smallest and largest value of each short interval.",
+        "Heading is that of the IMU x axis: 180° from the course when x points backwards. Each short interval keeps its extremes.",
         true,
         CHART_H,
     );
@@ -398,15 +398,13 @@ fn attitude_velocity_position(g: &mut Graphs<'_>, r: &SbetReport<'_>) {
 
     g.pdf.section(
         "Velocity",
-        "Velocity of the sensor over time, along its own axes and north, east, down.",
+        "Along the IMU axes (x can point backwards on the aircraft, then VX is negative in flight; z is down) and north, east, down.",
         true,
         CHART_H,
     );
-    let mut body = three(["VX forward", "VY right", "VZ down"], |i| {
-        nav(&|n| n.vel_body[i])
-    });
+    let mut body = three(["VX", "VY", "VZ"], |i| nav(&|n| n.vel_body[i]));
     body.push(("norm", DARK, nav(&|n| norm(n.vel_body))));
-    g.over_time("Velocity in body axes", "velocity (m/s)", body, None, false);
+    g.over_time("Velocity in IMU axes", "velocity (m/s)", body, None, false);
     let mut ned = three(["north", "east", "down"], |i| nav(&|n| n.vel_ned[i]));
     ned.push(("norm", DARK, nav(&|n| norm(n.vel_ned))));
     g.over_time(
@@ -736,10 +734,11 @@ fn imu_ok(imu: &[ImuSample]) -> Option<bool> {
 }
 
 /// GNSS rule: the observation file was read and covers the trajectory, to within one of its mean
-/// intervals at each end. `None` without a trajectory.
+/// intervals at each end. `None` without a trajectory or when its span cannot be read (RINEX 2, which
+/// RTKLIB itself can use).
 fn gnss_ok(obs: Option<&Obs>, span: Option<(GpsTime, GpsTime)>) -> Option<bool> {
-    let (a, b) = span?;
-    Some(obs.is_some_and(|o| {
+    let ((a, b), o) = span.zip(obs)?;
+    Some({
         let step = o.mean_interval_s();
         let slack = if step.is_finite() {
             (step * NS_PER_S) as i64
@@ -747,7 +746,7 @@ fn gnss_ok(obs: Option<&Obs>, span: Option<(GpsTime, GpsTime)>) -> Option<bool> 
             0
         };
         o.first.as_ns() - a.as_ns() <= slack && b.as_ns() - o.last.as_ns() <= slack
-    }))
+    })
 }
 
 /// `Check` if any rule fails, else `-` if any cannot be evaluated, else valid.
@@ -1024,7 +1023,10 @@ pub fn write_report(r: &SbetReport<'_>) -> Vec<u8> {
         170.0,
     );
     if let Some(name) = b.name {
-        pdf.subtitle(&format!("Base station {name}"), 130.0, false);
+        // a long name is only in the table below, where it wraps
+        let title = format!("Base station {name}");
+        let fits = width(&title, 11.0, true) <= TEXT_W;
+        pdf.subtitle(if fits { &title } else { "Base station" }, 130.0, false);
     }
     let degrees = |v: f64, plus: char, minus: char| {
         format!("{:.9}° {}", v.abs(), if v < 0.0 { minus } else { plus })
@@ -1083,7 +1085,7 @@ pub fn write_report(r: &SbetReport<'_>) -> Vec<u8> {
         &[Table::pairs("POSITION USED", position)],
         &[Table::pairs("ANTENNA AND OBSERVATION", antenna)],
     );
-    pdf.paragraph("This report contains the base station coordinates.");
+    pdf.paragraph("This report contains the base station coordinates. With them, the graphs can reveal where the flight took place.");
 
     pdf.section(
         "IMU",
@@ -1675,7 +1677,7 @@ mod tests {
         assert_eq!(gnss_ok(Some(&obs), span(0.0, 12.0)), Some(true));
         assert_eq!(gnss_ok(Some(&obs), span(0.0, 12.5)), Some(false));
         assert_eq!(gnss_ok(Some(&obs), span(-0.5, 11.0)), Some(false));
-        assert_eq!(gnss_ok(None, span(1.0, 2.0)), Some(false));
+        assert_eq!(gnss_ok(None, span(1.0, 2.0)), None);
         assert_eq!(gnss_ok(Some(&obs), None), None);
         assert_eq!(overall(&[Some(true), Some(true)]), Some(true));
         assert_eq!(overall(&[Some(true), None]), None);
@@ -1713,7 +1715,7 @@ mod tests {
             "Heading and course over ground \\(course above 1 m/s only\\)",
             "Attitude standard deviation",
             "Velocity",
-            "Velocity in body axes",
+            "Velocity in IMU axes",
             "Velocity north, east, down",
             "Velocity standard deviation",
             "Position",
@@ -1752,7 +1754,7 @@ mod tests {
             "(33.3333) Tj",
             "(12.3456 \\(source: manual\\)) Tj",
             "(BM_TEST) Tj",
-            "(This report contains the base station coordinates.) Tj",
+            "(This report contains the base station coordinates. With them, the graphs can reveal where the flight took place.) Tj",
             "(2026-03-01 00:00:00 UTC) Tj",
         ] {
             assert!(text.contains(want), "missing {want}");
