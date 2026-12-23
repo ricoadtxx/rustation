@@ -1,5 +1,5 @@
-//! LAS 1.4 (PDRF 6/7) and LAZ streaming writer, LAS/LAZ recompression, and a decimating reader and
-//! a thinned copy for display.
+//! LAS 1.4 (PDRF 6/7) and LAZ streaming writer, LAS/LAZ recompression and merging, and a
+//! decimating reader and a thinned copy for display.
 //! See `SPEC.md`.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
@@ -11,9 +11,11 @@ use std::path::{Path, PathBuf};
 use rustation_time::GpsTime;
 
 mod convert;
+mod merge;
 mod read;
 mod view;
 pub use convert::convert;
+pub use merge::{Merged, merge};
 pub use read::{Cloud, CloudPoint, read_cloud};
 pub use view::ViewSample;
 
@@ -96,7 +98,7 @@ pub enum LasioError {
         path: PathBuf,
         reason: &'static str,
     },
-    /// The progress callback of [`read_cloud`] or [`convert`] asked to stop.
+    /// The progress callback of [`read_cloud`], [`convert`] or [`merge`] asked to stop.
     Cancelled,
 }
 

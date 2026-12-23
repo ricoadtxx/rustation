@@ -4,7 +4,7 @@ use crate::view::pick::{Pick, path_field};
 use crate::{App, typed};
 use eframe::egui::{self, RichText};
 use rustation_gui::job::{self, Export, ExportItem, Outcome, Spawner, Wake};
-use rustation_gui::project::{Project, State};
+use rustation_gui::project::{Project, State, safe_name};
 use rustation_gui::station::Looks;
 use rustation_gui::style;
 use rustation_gui::text::{self, Text};
@@ -20,12 +20,60 @@ pub struct ExportForm {
     laz: bool,
     pub target: String,
     overwrite: bool,
+    merge: bool,
+    merged_name: String,
     run: Option<Export>,
 }
 
 impl ExportForm {
     pub fn running(&self) -> bool {
         self.run.as_ref().is_some_and(|r| !r.is_finished())
+    }
+
+    fn ticked(&self, results: &[(&str, PathBuf)]) -> usize {
+        results
+            .iter()
+            .filter(|(name, _)| !self.skipped.contains(*name))
+            .count()
+    }
+
+    /// One file for all ticked flights; needs at least two of them.
+    fn merging(&self, results: &[(&str, PathBuf)]) -> bool {
+        self.merge && self.ticked(results) >= 2
+    }
+
+    fn name_valid(&self) -> bool {
+        !self.merged_name.is_empty() && safe_name(&self.merged_name) == self.merged_name
+    }
+
+    /// What to write; nothing without a full target folder, or when merging without a valid name.
+    fn items(&self, results: Vec<(&str, PathBuf)>) -> Vec<ExportItem> {
+        let target = PathBuf::from(typed(&self.target));
+        if !target.is_absolute() {
+            return Vec::new();
+        }
+        let extension = if self.laz { "laz" } else { "las" };
+        let merging = self.merging(&results);
+        let ticked = results
+            .into_iter()
+            .filter(|(name, _)| !self.skipped.contains(*name));
+        if merging {
+            if !self.name_valid() {
+                return Vec::new();
+            }
+            return vec![ExportItem {
+                name: self.merged_name.clone(),
+                sources: ticked.map(|(_, source)| source).collect(),
+                target: target.join(format!("{}.{extension}", self.merged_name)),
+            }];
+        }
+        ticked
+            .map(|(name, source)| ExportItem {
+                name: name.to_owned(),
+                sources: vec![source],
+                target: target.join(format!("{name}.{extension}")),
+            })
+            .collect()
     }
 }
 
@@ -85,6 +133,24 @@ impl App {
                 }
             }
         }
+        let two = form.ticked(&results) >= 2;
+        let mut merge = form.merge && two;
+        let check = egui::Checkbox::new(&mut merge, Text::MergeIntoOne.get(lang));
+        if ui.add_enabled(two, check).changed() {
+            form.merge = merge;
+            if merge && form.merged_name.is_empty() {
+                form.merged_name = format!("{}_merged", safe_name(&project.name));
+            }
+        }
+        if merge {
+            let id = ui.label(Text::MergedName.get(lang)).id;
+            ui.text_edit_singleline(&mut form.merged_name)
+                .labelled_by(id);
+            if !form.name_valid() {
+                ui.label(RichText::new(Text::MergedNameInvalid.get(lang)).color(style::ERROR));
+            }
+            ui.label(RichText::new(Text::NoteMerge.get(lang)).color(style::MUTED));
+        }
         ui.label(Text::ExportFormat.get(lang));
         ui.radio_value(&mut form.laz, false, Text::FormatLas.get(lang));
         ui.radio_value(&mut form.laz, true, Text::FormatLaz.get(lang));
@@ -131,23 +197,12 @@ impl App {
         }
     }
 
-    /// The ticked results with their targets; none without a full target folder.
+    /// The ticked results with their targets, see [`ExportForm::items`].
     fn export_items(&self) -> Vec<ExportItem> {
-        let form = &self.export;
-        let target = PathBuf::from(typed(&form.target));
-        let Some(project) = self.project.as_ref().filter(|_| target.is_absolute()) else {
-            return Vec::new();
-        };
-        let extension = if form.laz { "laz" } else { "las" };
-        exportable(project, &self.looks)
-            .into_iter()
-            .filter(|(name, _)| !form.skipped.contains(*name))
-            .map(|(name, source)| ExportItem {
-                name: name.to_owned(),
-                source,
-                target: target.join(format!("{name}.{extension}")),
-            })
-            .collect()
+        match &self.project {
+            Some(project) => self.export.items(exportable(project, &self.looks)),
+            None => Vec::new(),
+        }
     }
 
     fn start_export(&mut self, ctx: &egui::Context, items: Vec<ExportItem>) {
@@ -216,5 +271,42 @@ impl App {
                 ui.ctx().request_repaint();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merging_needs_two_ticked_flights_and_a_valid_name() {
+        let folder = std::env::temp_dir();
+        let results = || vec![("a", folder.join("a.laz")), ("b", folder.join("b.laz"))];
+        let mut form = ExportForm {
+            target: folder.join("out").display().to_string(),
+            laz: true,
+            ..Default::default()
+        };
+        assert_eq!(form.items(results()).len(), 2);
+        form.merge = true;
+        for bad in ["", "a/b", "x.", " x", "nul"] {
+            form.merged_name = bad.into();
+            assert!(form.items(results()).is_empty(), "{bad:?}");
+        }
+        form.merged_name = "p_merged".into();
+        let items = form.items(results());
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "p_merged");
+        assert_eq!(
+            items[0].sources,
+            [folder.join("a.laz"), folder.join("b.laz")]
+        );
+        assert_eq!(items[0].target, folder.join("out").join("p_merged.laz"));
+        // one ticked flight is exported alone, whatever the name field holds
+        form.skipped.insert("a".into());
+        form.merged_name.clear();
+        let items = form.items(results());
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].sources, [folder.join("b.laz")]);
     }
 }

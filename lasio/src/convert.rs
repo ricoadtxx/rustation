@@ -26,31 +26,48 @@ pub fn convert(
     progress: &mut dyn FnMut(u64, u64) -> bool,
 ) -> Result<u64, LasioError> {
     let (input, output) = (input.as_ref(), output.as_ref());
-    let laz = match output
+    let laz = is_laz(output)?;
+    let resolved_input = fs::canonicalize(input).map_err(|e| io_error(input, e))?;
+    check_output(output, &[resolved_input], overwrite)?;
+    let (mut reader, head) = open(input)?;
+    let header = output_header(reader.header(), laz, output)?;
+    publish(output, overwrite, header, |writer| {
+        fill(writer, &mut reader, input, output, &head, progress)
+    })
+}
+
+/// Whether the output extension asks for LAZ.
+pub(crate) fn is_laz(output: &Path) -> Result<bool, LasioError> {
+    match output
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
-        Some("laz") => true,
-        Some("las") => false,
-        _ => return Err(LasioError::Options("extension must be .las or .laz")),
-    };
-    let io_in = |source| io_error(input, source);
-    let resolved_input = fs::canonicalize(input).map_err(io_in)?;
-    if fs::canonicalize(output).is_ok_and(|o| o == resolved_input) {
+        Some("laz") => Ok(true),
+        Some("las") => Ok(false),
+        _ => Err(LasioError::Options("extension must be .las or .laz")),
+    }
+}
+
+/// Refuses an output that is one of the (canonical) inputs, or that exists without `overwrite`.
+pub(crate) fn check_output(
+    output: &Path,
+    inputs: &[PathBuf],
+    overwrite: bool,
+) -> Result<(), LasioError> {
+    if fs::canonicalize(output).is_ok_and(|o| inputs.contains(&o)) {
         return Err(LasioError::Options("input and output are the same file"));
     }
     if !overwrite && output.symlink_metadata().is_ok() {
         return Err(LasioError::Options("the output file already exists"));
     }
-    let Some(name) = output.file_name() else {
-        return Err(LasioError::Options("output has no file name"));
-    };
-    let mut temp_name = name.to_os_string();
-    temp_name.push(format!(".tmp-{}", std::process::id()));
-    let temp: PathBuf = output.with_file_name(temp_name);
+    Ok(())
+}
 
+/// A reader of a LAS 1.4 PDRF 6/7 file that can be copied, and its raw header.
+pub(crate) fn open(input: &Path) -> Result<(las::Reader, [u8; HEADER_LEN]), LasioError> {
+    let io_in = |source| io_error(input, source);
     let mut file = File::open(input).map_err(io_in)?;
     if let Some(reason) = check_header(&mut file).map_err(io_in)? {
         return Err(bad(input, reason));
@@ -61,7 +78,7 @@ pub fn convert(
         .map_err(|_| bad(input, "not a LAS 1.4 file"))?;
     file.seek(SeekFrom::Start(0)).map_err(io_in)?;
     // `las` and `laz` can panic on corrupt input.
-    let mut reader = guarded(input, || {
+    let reader = guarded(input, || {
         las::Reader::new(BufReader::new(file)).map_err(|e| backend(input, e))
     })?;
     let version = reader.header().version();
@@ -75,11 +92,36 @@ pub fn convert(
     if let Some(reason) = unsupported(&head, reader.header()) {
         return Err(bad(input, reason));
     }
-    let mut builder = las::Builder::from(reader.header().clone());
+    Ok((reader, head))
+}
+
+/// The header of the output: that of `source`, compressed or not.
+pub(crate) fn output_header(
+    source: &las::Header,
+    laz: bool,
+    output: &Path,
+) -> Result<las::Header, LasioError> {
+    let mut builder = las::Builder::from(source.clone());
     builder.point_format.is_compressed = laz;
     // `las` appends its own laszip record when compressing and keeps any old one.
     builder.vlrs.retain(|v| !las::laz::is_laszip_vlr(v));
-    let header = builder.into_header().map_err(|e| backend(input, e))?;
+    builder.into_header().map_err(|e| backend(output, e))
+}
+
+/// Writes through a temporary file that takes the name `output` only when `fill` succeeds.
+/// `fill` must close the writer.
+pub(crate) fn publish<T>(
+    output: &Path,
+    overwrite: bool,
+    header: las::Header,
+    fill: impl FnOnce(Inner) -> Result<T, LasioError>,
+) -> Result<T, LasioError> {
+    let Some(name) = output.file_name() else {
+        return Err(LasioError::Options("output has no file name"));
+    };
+    let mut temp_name = name.to_os_string();
+    temp_name.push(format!(".tmp-{}", std::process::id()));
+    let temp: PathBuf = output.with_file_name(temp_name);
 
     // `create_new`: never truncate something that is already there.
     let out = OpenOptions::new()
@@ -89,9 +131,9 @@ pub fn convert(
         .map_err(|e| io_error(&temp, e))?;
     let result = las::Writer::new(BufWriter::new(out), header)
         .map_err(|e| backend(output, e))
-        .and_then(|writer| fill(writer, &mut reader, input, output, &head, progress))
+        .and_then(fill)
         .and_then(|n| {
-            // the conversion may take minutes: the name can be taken by now
+            // the copy may take minutes: the name can be taken by now
             if !overwrite && output.symlink_metadata().is_ok() {
                 return Err(LasioError::Options("the output file already exists"));
             }
@@ -153,43 +195,66 @@ fn copy(
     progress: &mut dyn FnMut(u64, u64) -> bool,
 ) -> Result<u64, LasioError> {
     let total = reader.header().number_of_points();
+    let mut done = 0;
+    batches(reader, input, &mut done, total, progress, |data| {
+        writer.write_points(data).map_err(|e| backend(output, e))
+    })?;
+    if !progress(done, total) {
+        return Err(LasioError::Cancelled);
+    }
+    Ok(done)
+}
+
+/// Gives every point of `reader` to `each`, batch by batch, adding to `done` of `total`.
+/// `progress` runs before each batch.
+pub(crate) fn batches(
+    reader: &mut las::Reader,
+    input: &Path,
+    done: &mut u64,
+    total: u64,
+    progress: &mut dyn FnMut(u64, u64) -> bool,
+    mut each: impl FnMut(&las::PointData) -> Result<(), LasioError>,
+) -> Result<(), LasioError> {
+    let points = reader.header().number_of_points();
     let len = u64::from(reader.header().point_format().len()).max(1);
     // Bounds the buffer for records with many extra bytes, as `read_cloud` does.
     let batch = ((16 << 20) / len).clamp(1, BATCH_POINTS as u64);
     let mut data = las::PointDataBuilder::new()
         .for_header(reader.header())
         .build();
-    let mut done = 0;
-    loop {
-        if !progress(done, total) {
+    let mut read = 0;
+    while read < points {
+        if !progress(*done, total) {
             return Err(LasioError::Cancelled);
         }
-        if done >= total {
-            return Ok(done);
-        }
         let n = reader
-            .fill_points(batch.min(total - done), &mut data)
+            .fill_points(batch.min(points - read), &mut data)
             .map_err(|e| backend(input, e))?;
         if n == 0 || data.len() as u64 != n {
             return Err(bad(input, "fewer points than the header count"));
         }
-        writer.write_points(&data).map_err(|e| backend(output, e))?;
-        done += n;
+        each(&data)?;
+        read += n;
+        *done = done.saturating_add(n);
     }
+    Ok(())
 }
 
-fn guarded<T>(path: &Path, f: impl FnOnce() -> Result<T, LasioError>) -> Result<T, LasioError> {
+pub(crate) fn guarded<T>(
+    path: &Path,
+    f: impl FnOnce() -> Result<T, LasioError>,
+) -> Result<T, LasioError> {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| Err(bad(path, "corrupt file")))
 }
 
-fn bad(path: &Path, reason: &'static str) -> LasioError {
+pub(crate) fn bad(path: &Path, reason: &'static str) -> LasioError {
     LasioError::Backend {
         path: path.to_path_buf(),
         reason,
     }
 }
 
-fn io_error(path: &Path, source: io::Error) -> LasioError {
+pub(crate) fn io_error(path: &Path, source: io::Error) -> LasioError {
     LasioError::Io {
         path: path.to_path_buf(),
         source,

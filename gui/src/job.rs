@@ -393,7 +393,7 @@ impl Runner {
     /// [`Runner::abandon`] then leaves behind.
     fn export(
         mut cmd: Command,
-        source: PathBuf,
+        sources: Vec<PathBuf>,
         target: PathBuf,
         prepare: Prepare,
         wake: Wake,
@@ -403,7 +403,7 @@ impl Runner {
         let (send, messages) = channel();
         let (flag, claim) = (cancel.clone(), claimed.clone());
         let thread = std::thread::spawn(move || {
-            let ready = prepare(&source, &target);
+            let ready = prepare(&sources, &target);
             if claim.swap(true, Ordering::SeqCst) {
                 return;
             }
@@ -844,11 +844,12 @@ fn end(
     project.save()
 }
 
-/// One result to write somewhere else.
+/// One file to write from results.
 pub struct ExportItem {
-    /// The flight, for the list of outcomes.
+    /// The flight, or the merged file, for the list of outcomes.
     pub name: String,
-    pub source: PathBuf,
+    /// One result is converted, several are merged in this order.
+    pub sources: Vec<PathBuf>,
     pub target: PathBuf,
 }
 
@@ -863,8 +864,8 @@ pub enum Outcome {
     Cancelled,
 }
 
-/// `rustation convert` for one item after another. It only reads the results: the project is not
-/// touched.
+/// `rustation convert` or `merge` for one item after another. It only reads the results: the project
+/// is not touched.
 pub struct Export {
     spawn: Spawner,
     wake: Wake,
@@ -880,10 +881,10 @@ pub struct Export {
 }
 
 /// What an export item does before its child starts; an error is how the item ends.
-type Prepare = fn(&Path, &Path) -> Result<(), Outcome>;
+type Prepare = fn(&[PathBuf], &Path) -> Result<(), Outcome>;
 
-fn prepare(source: &Path, target: &Path) -> Result<(), Outcome> {
-    if same_file(source, target) {
+fn prepare(sources: &[PathBuf], target: &Path) -> Result<(), Outcome> {
+    if sources.iter().any(|source| same_file(source, target)) {
         return Err(Outcome::SameFile);
     }
     target
@@ -892,7 +893,7 @@ fn prepare(source: &Path, target: &Path) -> Result<(), Outcome> {
         .map_err(|e| Outcome::Failed(e.to_string()))
 }
 
-/// The file `convert` writes before it renames it; it names it after its own process.
+/// The file `convert` and `merge` write before they rename it, named after their own process.
 fn part_file(target: &Path, id: u32) -> PathBuf {
     let mut name = target.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".tmp-{id}"));
@@ -978,19 +979,20 @@ impl Export {
 
     fn start(&mut self, item: ExportItem) {
         self.progress = None;
-        let mut args: Vec<OsString> = vec![
-            "convert".into(),
-            item.source.clone().into(),
-            "-o".into(),
-            item.target.clone().into(),
-            "--progress".into(),
-        ];
+        let command = if item.sources.len() > 1 {
+            "merge"
+        } else {
+            "convert"
+        };
+        let mut args: Vec<OsString> = vec![command.into()];
+        args.extend(item.sources.iter().map(OsString::from));
+        args.extend(["-o".into(), item.target.clone().into(), "--progress".into()]);
         if self.overwrite {
             args.push("--overwrite".into());
         }
         let runner = Runner::export(
             (self.spawn)(&args),
-            item.source.clone(),
+            item.sources.clone(),
             item.target.clone(),
             self.prepare,
             self.wake.clone(),
@@ -1685,7 +1687,7 @@ mod tests {
             .iter()
             .map(|n| ExportItem {
                 name: (*n).to_owned(),
-                source: root.join(format!("{n}.laz")),
+                sources: vec![root.join(format!("{n}.laz"))],
                 target: root.join("out").join(format!("{n}.las")),
             })
             .collect();
@@ -1721,9 +1723,53 @@ mod tests {
         assert!(matches!(&e.results[0].1, Outcome::Failed(t) if t.contains("broken input")));
         // the result itself is never a target
         let mut e = export(&root, "ok", &["a"]);
-        e.queue[0].target = e.queue[0].source.clone();
+        e.queue[0].target = e.queue[0].sources[0].clone();
         drive(&mut e, Export::is_finished);
         assert_eq!(e.results[0].1, Outcome::SameFile);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn several_sources_are_merged() {
+        let root = temp("export-merge");
+        let items = |target: &str| {
+            vec![ExportItem {
+                name: "m".into(),
+                sources: vec![root.join("a.laz"), root.join("b.laz")],
+                target: root.join(target),
+            }]
+        };
+        let seen: Arc<std::sync::Mutex<Vec<OsString>>> = Arc::default();
+        let (log, fake) = (seen.clone(), spawner("ok"));
+        let spawn: Spawner = Box::new(move |args| {
+            log.lock().unwrap().extend(args.iter().cloned());
+            fake(args)
+        });
+        let mut e = Export::new(items("out/m.las"), true, spawn, Arc::new(|| {}));
+        drive(&mut e, Export::is_finished);
+        assert_eq!(e.results, [("m".to_owned(), Outcome::Done(2))]);
+        let want: [OsString; 7] = [
+            "merge".into(),
+            root.join("a.laz").into(),
+            root.join("b.laz").into(),
+            "-o".into(),
+            root.join("out/m.las").into(),
+            "--progress".into(),
+            "--overwrite".into(),
+        ];
+        assert_eq!(*seen.lock().unwrap(), want);
+        // no source is ever a target, not only the first
+        let mut e = Export::new(items("b.laz"), true, spawner("ok"), Arc::new(|| {}));
+        drive(&mut e, Export::is_finished);
+        assert_eq!(e.results[0].1, Outcome::SameFile);
+        // a cancelled merge removes its part file
+        std::fs::create_dir_all(root.join("part")).unwrap();
+        let mut e = Export::new(items("part/m.las"), false, spawner("part"), Arc::new(|| {}));
+        drive(&mut e, |e| e.progress().is_some());
+        e.cancel();
+        drive(&mut e, Export::is_finished);
+        assert_eq!(e.results, [("m".to_owned(), Outcome::Cancelled)]);
+        assert!(files(&root.join("part")).is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 

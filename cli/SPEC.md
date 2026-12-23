@@ -1,7 +1,7 @@
 # SPEC: rustation-cli
 
 ## Tujuan
-Biner `rustation`: antarmuka baris perintah untuk seluruh alur, dari berkas mentah sampai LAS berwarna. Subcommand: `info` (v0.1 langkah 1), `process` (langkah 2.5), `ppk`, dan `sbet` (langkah 4c), `convert` (langkah 8e).
+Biner `rustation`: antarmuka baris perintah untuk seluruh alur, dari berkas mentah sampai LAS berwarna. Subcommand: `info` (v0.1 langkah 1), `process` (langkah 2.5), `ppk`, dan `sbet` (langkah 4c), `convert` (langkah 8e), `merge`.
 
 ## API publik
 Biner `rustation`:
@@ -60,6 +60,7 @@ Biner `rustation`:
   - Pil status (hijau "Good", "Valid", "Written"; kuning "Check"; `-` bila aturan tidak bisa dinilai): IMU baik bila tidak ada selang antar sampel di atas `IMU_GAP_NS` (50 ms); tidak bisa dinilai dengan kurang dari dua sampel. GNSS (rover dan base, masing-masing) baik bila berkas observasi RINEX terbaca dan mencakup rentang lintasan, dengan toleransi satu interval rata-ratanya di tiap ujung; tidak bisa dinilai (`-`) tanpa lintasan atau bila rentang waktunya tidak terbaca, misalnya RINEX 2, yang tetap bisa dipakai RTKLIB. Pil halaman pertama: "Check" bila salah satu dari tiga aturan itu gagal, `-` bila tidak ada yang gagal tetapi ada yang tidak bisa dinilai, selain itu "Valid". "Written" berarti berkas itu sudah ditulis. Pil bukan penilaian akurasi.
   - **Laporan memuat koordinat base station** (keputusan pemilik), hanya di bagian base station: lintang dan bujur (9 desimal) dan tinggi elipsoid persis seperti yang diberikan ke RTKLIB, untuk tinggi ortometrik juga H, N, dan sumber N, serta tinggi antena di atas titik ikat. Posisi penerbangan hanya digambar relatif terhadap awal, tetapi bersama koordinat base dan grafik jarak dari base lokasi penerbangan bisa diturunkan: perlakukan laporan seperti data penerbangan. Tanpa lever arm, nilai kalibrasi, nomor seri, nama berkas masukan, atau folder. Periksa isinya sebelum membagikan.
 - `convert <in.las|in.laz> -o <out.las|out.laz> [--overwrite] [--progress]`: menulis ulang point cloud buatan RUSTATION (LAS 1.4 PDRF 6/7) dengan kompresi yang dipilih ekstensi `-o`; titik, header, dan VLR tetap (aturan di `lasio/SPEC.md`). Keluaran yang sudah ada adalah galat (kode 1) tanpa `--overwrite`. Stdout: `points: <n>`, `seconds: <x.x>`. `--progress`: baris `progress: <0..100>` di stderr seperti `process`.
+- `merge <in> <in>... -o <out.las|out.laz> [--overwrite] [--progress]`: menggabungkan dua atau lebih hasil menjadi satu berkas (aturan di `lasio/SPEC.md`). **Beda antar penerbangan tidak dikoreksi**, dan `point_source_id` masukan kedua dan seterusnya digeser. Stdout: `points: <n>`, satu baris `id_shift: <nama berkas> <n>` per masukan (tanpa jalur), `seconds: <x.x>`. Kurang dari dua masukan adalah galat pemakaian (kode 2). `--progress` seperti `convert`, atas semua masukan.
 - Argumen lain: mencetak galat dan usage ke stderr, lalu keluar dengan kode 2.
 
 ## Invariant

@@ -1,7 +1,7 @@
 # SPEC: rustation-lasio
 
 ## Tujuan
-Menulis point cloud ke LAS 1.4 PDRF 6 (tanpa warna) dan PDRF 7 (RGB 16 bit) atau LAZ, secara streaming. Titik langsung diteruskan ke penulis `las`; tidak ada buffer seluruh cloud. Juga membaca `.las`/`.laz` dengan desimasi untuk ditampilkan, dan menulis ulang LAS/LAZ buatan RUSTATION dengan kompresi lain.
+Menulis point cloud ke LAS 1.4 PDRF 6 (tanpa warna) dan PDRF 7 (RGB 16 bit) atau LAZ, secara streaming. Titik langsung diteruskan ke penulis `las`; tidak ada buffer seluruh cloud. Juga membaca `.las`/`.laz` dengan desimasi untuk ditampilkan, menulis ulang LAS/LAZ buatan RUSTATION dengan kompresi lain, dan menggabungkan beberapa hasil menjadi satu berkas.
 
 ## API publik
 ```rust
@@ -105,6 +105,23 @@ pub struct CloudPoint {
 - Masukan dan keluaran yang sama menurut `std::fs::canonicalize` adalah galat `Options` (hard link tidak terdeteksi, tetapi rename tidak mengubah isi masukan). Keluaran yang sudah ada adalah galat tanpa `overwrite`.
 - LAZ tidak punya checksum: byte terkompresi yang rusak bisa terdekode menjadi nilai salah tanpa galat.
 - Diuji: LAS ke LAZ ke LAS identik byte per byte, dan LAZ hasil `convert` identik dengan LAZ yang ditulis langsung oleh `Writer` (`lasio/tests/convert.rs`).
+
+## Penggabungan
+```rust
+pub fn merge(
+    inputs: &[impl AsRef<Path>], output: impl AsRef<Path>, overwrite: bool,
+    progress: &mut dyn FnMut(u64, u64) -> bool,  // (selesai, total semua masukan)
+) -> Result<Merged, LasioError>;
+pub struct Merged { pub points: u64, pub id_shifts: Vec<u16> }  // id_shifts per masukan
+```
+- **Penggabungan tidak mengoreksi beda antar penerbangan** (tinggi, posisi); titik hanya disatukan.
+- Paling sedikit 2 masukan LAS 1.4 PDRF 6/7, dengan syarat penolakan yang sama seperti `convert`. Masukan yang sama dua kali (menurut `canonicalize`) dan keluaran yang sama dengan salah satu masukan ditolak.
+- Ditolak bila berbeda dari masukan pertama: format titik (6 lawan 7), CRS (isi semua record `LASF_Projection` dan bit WKT), skala, extra bytes (panjang dan VLR `LASF_Spec` 4), atau jenis GPS time. Semua masukan diperiksa sebelum ada yang ditulis; galat `Backend` menyebut berkasnya.
+- Header, VLR, dan offset diambil dari masukan pertama; hitungan titik, hitungan per return, dan batas dihitung `las` dari titik gabungan; hitungan legacy nol. VLR lain milik masukan berikutnya tidak disalin.
+- Offset masukan lain dikodekan ulang dengan menambah `round((offset_masukan - offset_keluaran) / skala)` pada `i32` tersimpan: persis bila selisih offset kelipatan 1 mm, selain itu galat paling banyak setengah langkah. Hasil di luar `i32` adalah galat.
+- `point_source_id` bukan nol pada masukan berikutnya digeser sebesar id tertinggi yang sudah dipakai, supaya nomor jalur tetap berbeda; 0 (di luar jalur) tetap 0. Id di atas 65535 adalah galat.
+- Field lain tidak diubah. Urutan titik: urutan masukan, lalu urutan dalam berkas. Deterministik.
+- Titik disalin per batch sebagai byte rekaman, hanya x, y, z, dan `point_source_id` yang diubah di tempat. Berkas sementara, `overwrite`, pembatalan, dan penjaga panic sama seperti `convert`. Diuji di `lasio/tests/merge.rs`.
 
 ## Konvensi
 - **Waktu:** Adjusted Standard GPS Time, yaitu GPST detik dikurangi 1e9, disimpan sebagai `f64` di kolom GPS time; global encoding bit 0 = 1. `t = (gps_time.as_ns() - 1_000_000_000_000_000_000) as f64 / 1e9`; pengurangan dalam integer nanodetik, jadi `f64` menyimpan sekitar 0,1 µs pada nilai saat ini. Di luar jangkauan `i64` galat.
