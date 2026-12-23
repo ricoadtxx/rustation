@@ -1,6 +1,6 @@
 # Desain aplikasi desktop
 
-Keputusan pemilik 2026-12-22: tata letak, ukuran huruf, jarak, dan gaya tombol mengikuti prototipe Python milik pemilik (`ys2las`). Warnanya hanya tema gelap, dan tidak terlalu gelap. Tidak ada tema terang.
+Keputusan pemilik 2026-12-22: tata letak, ukuran huruf, jarak, dan gaya tombol mengikuti prototipe Python milik pemilik (`ys2las`). Keputusan pemilik 2026-12-23: tema gelapnya hitam sungguhan dengan abu-abu netral, di semua layar (menggantikan keputusan "tidak terlalu gelap"). Tidak ada tema terang.
 
 Dokumen ini berisi nilai desain saja. Kode prototipe tidak disalin. Semua nilai di bawah ditulis di satu modul, `gui/src/style.rs`; layar tidak menulis warna atau ukuran sendiri.
 
@@ -19,11 +19,11 @@ Dokumen ini berisi nilai desain saja. Kode prototipe tidak disalin. Semua nilai 
 - **Rel ikon** (lebar 56, selalu tampil): Beranda, Impor, Trajektori, Strip adjustment, Pewarnaan; di bawah: Ekspor LAS/LAZ, lalu Pengaturan. Tombol 40 × 40, ikon 22. Setiap ikon punya tooltip dan nama untuk pembaca layar, dan bisa dicapai dengan keyboard.
 - **Beranda**: di kiri judul "Proyek" dengan jumlah proyek tersimpan; di kanan kotak cari, "Buka proyek", "Proyek baru" (utama). Di bawahnya grid kartu 280 × 132: ikon folder, nama, jumlah penerbangan, garis, waktu perubahan (UTC), folder. Seluruh kartu bisa diklik; menu di klik kanan atau tombol "...". Keadaan kosong: ikon di tengah, "Belum ada proyek", petunjuk, tombol "Proyek baru".
 - **Tab beranda**: "Proyek" dan "Penerbangan lama" di bawah judul. Tab kedua: tombol folder data dan daftarnya, lalu tabel (centang, nama, waktu UTC, ukuran, SBET, LAS, proyek) dengan "Tambah ke proyek" di atasnya.
-- **Ruang kerja**: panel proyek di kiri berisi pohon penerbangan dan jalurnya (folder keluaran dan tempel jalur di bagian tertutup), tombol "Proses" besar di bawah panel; penampil 3D di kanan; timeline di bawahnya; bilah status tipis di dasar jendela.
-- **Penampil**: bilah tampilan di atas tengah (tombol ikon 28 × 28, ikon 18, lalu combo warna dan ukuran titik), kartu info 300 px di kanan atas, kartu segmen aktif di kiri bawah, legenda warna di kanan bawah. Trajektori: jalur `#9aa3b2` 1,5 px, belokan dan transit `#5f6878` 1 px, aktif 3 px bergradasi `accent` ke `accent_text`, penanda waktu `#ff5c5c`, grid `#39404e`.
-- **Pohon jalur**: baris berjarak sekitar 24 px; kotak centang, nama dan durasi, "diubah" sebagai teks, tombol "...". Di atasnya "Semua", "Tidak ada", "n dari m jalur dipilih".
-- **Rentang jalur** (timeline dengan jalur survei aktif): bilah diperbesar ke jalur, gagang 8 px `accent_text` di kedua ujung, garis dimensi berpanah dengan label "J05 · 92.0 s", judul dengan waktu GPS dan "Reset jalur". Path folder proyek satu baris, dipotong di tengah, lengkap di tooltip.
-- **Strip adjustment** (dialog 560 px): judul, nama penerbangan, kotak "Pakai strip adjustment", kartu koreksi, kartu jalur (kotak centang dalam sampai 4 kolom), kartu GCP, kartu sudut pindai, keterangan metode; di bawah "Jalankan" (utama), "Simpan", "Tutup", dengan alasan bila "Jalankan" nonaktif.
+- **Ruang kerja**: panel proyek di kiri (230) berjudul "Proyek" berisi pohon yang bersih: baris proyek, lalu penerbangan dan jalurnya. Folder keluaran dan tambah lewat jalur folder adalah entri menu proyek yang membuka kartu modal. Tombol "Proses" besar di bawah panel; penampil 3D di kanan; timeline di bawahnya; bilah status tipis di dasar jendela. Selain "Proses", tombol di layar ini hanya ikon (digambar dengan garis, dengan tooltip dan nama aksesibel).
+- **Penampil**: bilah tampilan di atas tengah (hanya tombol ikon 28 × 28, ikon 18: tampak atas, perspektif, paskan, grid, menu warna titik, menu ukuran titik), kartu "INFO PENERBANGAN" 300 px di kanan atas (nama penerbangan di baris pertama, ikon minus/plus; tertutup: kartu kecil berisi judul), kartu "JALUR TERPILIH" di kiri bawah, legenda warna di kanan bawah (judul kecil abu-abu huruf besar, gradien selebar kartu, nilai rendah di kiri dan tinggi di kanan). Trajektori: jalur `#a0a0a0` 1,5 px, belokan `#d8d8d8` dan transit `#808080` 1 px, aktif 3 px bergradasi `accent` ke `accent_text`, penanda waktu `#ff5c5c`, grid `#2a2a2a`, jalur yang tidak diproses `#666666`.
+- **Pohon jalur**: baris 23 px berjarak 1 px, menjorok 14 px per tingkat: ikon, nama, ikon status, tombol menu (kebab, digambar hanya saat baris disorot, terpilih, atau tombol berfokus; klik kanan membuka menu yang sama). Tidak ada kotak centang dan tidak ada durasi di baris. Jalur yang diubah ditulis miring berwarna `#5eead4`. Di bawah penerbangan terpilih: baris tombol ikon (proses lagi, hasil, hasil strip adjustment, buka folder hasil) dan masalahnya dengan huruf kecil. Belokan dan transit di grup tertutup "Transit (n)".
+- **Rentang jalur** (timeline): tanpa jalur aktif hanya sumbu waktu GPS dengan penanda merah dan petunjuk. Dengan jalur survei aktif: tampilan jalur dengan tepi max(20 detik, 25%), daerah rentang tembus pandang (aksen, atau `#5eead4` bila diubah) dengan gagang berpanah di kedua ujung, garis dimensi berpanah "J05 · 92.0 s", garis putus-putus di batas jalur; judul dengan waktu GPS, tombol ikon "Snap ke batas jalur" dan "Reset jalur". Tanpa trajektori: bilah segmen.
+- **Strip adjustment** (dialog 560 px): judul, nama penerbangan, kotak "Pakai strip adjustment", kartu koreksi, kartu jalur ("Semua", "Tidak ada", kotak centang dalam sampai 4 kolom), kartu GCP, kartu sudut pindai, keterangan metode; di bawah "Jalankan" (utama), "Simpan", "Tutup", dengan alasan bila "Jalankan" nonaktif.
 - **Hasil strip adjustment** (dialog 820 x 720): peringatan usang, kartu angka 200 px (sebelum, sesudah, persen, kata "lebih baik/lebih buruk/tetap" berwarna), tabel; tombol "Buka laporan", "Simpan laporan", "Buka folder hasil", "Tutup".
 - **Wizard dan pengaturan** (dialog 1000 × 620 dan 1080 × 640, mengecil bila jendela lebih kecil; Pengaturan mengikuti jendela, 85% ukurannya, paling kecil 1080 × 640 bila muat dan paling besar 1500 × 960): navigasi halaman di kiri selebar 230, isi di kanan, tombol di kanan bawah. Halaman trajektori: Sumber, Base station, Payload/opsi PPK, Ringkasan, dengan "Kembali" dan "Lanjut" di kanan bawah. Dialog ekspor tanpa navigasi halaman, dengan "Ekspor" di samping "Tutup". Halaman pengaturan: LiDAR, Kamera, Umum, dengan "Batal" dan "Simpan" (utama). LiDAR dan Kamera dua kolom: daftar berkas selebar 330 (paling banyak 35% isi) dengan "Pilih berkas..." di bawahnya; di kanan rincian berkas, bagian lanjutan yang tertutup untuk nilai manual, lalu nilai kalibrasi. Tiap kolom bergulir sendiri.
 - **Proyek baru**: kartu modal selebar 520 di tengah beranda yang diredupkan; "Batal" dan "Buat proyek" (utama) di kanan bawah.
@@ -66,7 +66,8 @@ Tidak ada teks di bawah 8 pt (prototipe memakai 7 pt untuk label angka; di sini 
 |---|---|
 | Biasa | latar `raised`, garis `field_border`, tepi 10 × 5, sudut 6 |
 | Utama (satu per layar) | latar `accent`, teks putih tebal, tanpa garis, tepi 18 × 6 |
-| Proses | seperti utama, selebar panel, tepi 10, sudut 8, 11 pt |
+| Proses | seperti utama, selebar panel, tepi 10, sudut 8, 11 pt; satu-satunya tombol berkata di ruang kerja |
+| Ikon | tanpa latar; `raised` saat disorot, `selected` saat menyala; wajib tooltip dan nama |
 | Berbahaya (hapus) | teks dan garis `error` |
 | Tautan | tanpa latar, teks `accent_text`, bergaris bawah saat disorot |
 | Rel ikon | tanpa latar; `raised` saat disorot, `selected` saat aktif |
@@ -77,20 +78,20 @@ Fokus keyboard selalu terlihat: garis 2 px `accent_text`.
 
 | Nama | Nilai | Pemakaian |
 |---|---|---|
-| `view` | `#1f232b` | latar penampil 3D |
-| `sidebar` | `#272c36` | rel ikon, navigasi dialog, kaki dialog |
-| `surface` | `#2f3541` | latar utama, panel, dialog |
-| `raised` | `#3a4150` | kartu, tombol, isian |
-| `selected` | `#34486b` | baris atau tombol terpilih |
-| `border` | `#4a5263` | pemisah (hiasan saja) |
-| `field_border` | `#7d8799` | garis isian dan tombol |
-| `text` | `#e6e9ef` | teks utama |
-| `muted` | `#aeb7c5` | keterangan |
+| `view` | `#000000` | latar penampil 3D |
+| `sidebar` | `#0a0a0a` | rel ikon, navigasi dialog, kaki dialog |
+| `surface` | `#121212` | latar utama, panel, dialog |
+| `raised` | `#1e1e1e` | kartu, tombol, isian |
+| `selected` | `#1f3557` | baris atau tombol terpilih |
+| `border` | `#303030` | pemisah dan garis tepi 1 px semua lapisan mengambang (dialog, kartu, menu, tooltip, kartu beranda) |
+| `field_border` | `#808080` | garis isian dan tombol |
+| `text` | `#ededed` | teks utama |
+| `muted` | `#a8a8a8` | keterangan |
 | `accent` | `#2563eb`, disorot `#1d4ed8` | tombol utama, bilah progres |
 | `accent_text` | `#8ab8ff` | tautan, fokus, halaman aktif |
 | `ok` / `warn` / `error` | `#6ee7a0` / `#fbcf5a` / `#ff9d9d` | status, selalu bersama kata |
 
-Kontras terhitung (rumus WCAG 2): teks utama dan keterangan minimal 4,5:1 di semua latar di atas (terendah 4,54, `muted` di `selected`); putih di `accent` 5,2:1; `field_border` di `surface` 3,4:1.
+Kontras terhitung (rumus WCAG 2, diuji di `style.rs`): teks utama, keterangan, dan warna "diubah" minimal 4,5:1 di `view`, `sidebar`, `surface`, `raised`, dan `selected` (keterangan 5,18 di `selected` dan 7,01 di `raised`; teks utama 10,52 di `selected`); putih di `accent` 5,17:1; `field_border` 4,74:1 di `surface` dan 4,22:1 di `raised`. Bayangan dan latar redup dibuat lebih pekat supaya modal tetap terpisah di atas hitam.
 
 Gradien tinggi di penampil 3D memakai peta warna publik berlisensi bebas, bukan warna dari CloudStation (AGENTS.md §15).
 

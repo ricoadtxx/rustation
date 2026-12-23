@@ -20,7 +20,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use view::cards::Card as ProjectCard;
 use view::dialog::{Before, Dialog};
 use view::export::ExportForm;
 use view::home::NewProject;
@@ -77,8 +78,10 @@ struct App {
     fields: Fields,
     /// Translated title and details (English for errors of the file system and pipeline).
     notice: Option<(Text, String)>,
-    /// The flight whose removal waits for a yes.
-    confirm_remove: Option<usize>,
+    /// What the status bar says about the last change of a range, and since when.
+    said: Option<(String, Instant)>,
+    /// The small card open over the project.
+    card: Option<ProjectCard>,
     confirm_close: bool,
     /// Leaving was refused because the project could not be saved.
     leaving: Option<Leave>,
@@ -235,7 +238,8 @@ impl App {
         self.export = ExportForm::default();
         self.looking = None;
         self.pending = None;
-        self.confirm_remove = None;
+        self.card = None;
+        self.said = None;
         self.selected = None;
         self.shown = None;
         self.tracks.clear();
@@ -348,6 +352,19 @@ impl App {
         };
         edits::set_range(&mut flight.edits, &track, request.segment, request.range);
         if request.done {
+            let adjust = project.adjusts(i);
+            let flight = &project.flights[i];
+            let shown = self.tracks.edited(&flight.folder, &flight.edits, epsg);
+            let line = shown.as_ref().and_then(|t| {
+                let s = t.segments.get(request.segment)?;
+                let seconds = request
+                    .range
+                    .map(|_| rustation_gui::track::seconds(s.t0, s.t1))
+                    .filter(|_| s.ranged);
+                let name = text::track_name(s.kind, s.number);
+                Some(text::range_said(self.settings.lang, &name, seconds, adjust))
+            });
+            self.said = line.map(|l| (l, Instant::now()));
             self.save_project();
         }
         ctx.request_repaint();
@@ -369,7 +386,7 @@ impl App {
         let mut blocked = Vec::new();
         let mut reasons = Vec::new();
         for &i in &wanted {
-            let adjust = options::get(&project.effective(i), Field::Adjust) == "yes";
+            let adjust = project.adjusts(i);
             let flight = &mut project.flights[i];
             let epsg = flight.epsg();
             let track = self.tracks.edited(&flight.folder, &flight.edits, epsg);
@@ -439,7 +456,7 @@ impl App {
             self.notice = skipped.or_else(|| Some((Text::NothingToDo, String::new())));
         } else {
             self.notice = skipped;
-            self.confirm_remove = None;
+            self.card = None;
             self.batch = Some(batch);
         }
     }
@@ -555,6 +572,8 @@ impl eframe::App for App {
             }
             self.commit_output();
             if !self.save_project() {
+                // its notice must be reachable
+                self.card = None;
                 self.leaving = Some(Leave::App);
                 self.closing = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -639,11 +658,13 @@ impl eframe::App for App {
         if self.project.is_none() {
             self.new_project_card(&ctx);
         }
+        self.project_card(&ctx);
         self.dialog(&ctx);
         self.progress_card(&ctx);
         // Asked for after the screen is drawn, and a frame after the dialog, which still holds
         // the lower layers out of focus in the frame it closes.
         if self.dialog.is_none()
+            && self.card.is_none()
             && self.new_form.is_none()
             && !self.busy()
             && self.pending.is_none()

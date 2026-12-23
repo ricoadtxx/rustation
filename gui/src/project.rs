@@ -574,6 +574,11 @@ impl Project {
     }
 
     /// A finished flight whose result was made with other options.
+    /// Whether a run of flight `i` uses strip adjustment.
+    pub fn adjusts(&self, i: usize) -> bool {
+        options::get(&self.effective(i), Field::Adjust) == "yes"
+    }
+
     pub fn outdated(&self, i: usize) -> bool {
         self.flights.get(i).is_some_and(|f| {
             f.state == State::Done && options::canonical(&f.used) != self.effective(i)
@@ -707,6 +712,7 @@ pub(crate) mod tests {
             start: None,
             end: None,
             skip: true,
+            fitted: false,
         }];
         p.flights[0].used_lines = Some(vec!["1.000000001 2.000000000".into()]);
         p.save().unwrap();

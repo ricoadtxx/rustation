@@ -252,9 +252,17 @@ texts! {
     ),
     Add => ("Tambah", "Add"),
     Flights => ("Penerbangan", "Flights"),
-    NoFlights => ("Belum ada penerbangan.", "No flights yet."),
-    ProcessAll => ("Proses semua", "Process all"),
-    KeepFlight => ("Biarkan di daftar", "Keep in the list"),
+    NoFlights => ("Belum ada penerbangan", "No flights yet"),
+    NoFlightsHint => (
+        "Pakai ikon Tambah penerbangan di kiri, atau seret folder ke jendela ini.",
+        "Use the Add flights icon on the left, or drag a folder onto this window."
+    ),
+    Process => ("Proses", "Process"),
+    ProcessTip => (
+        "Memproses semua penerbangan proyek yang belum selesai.",
+        "Processes all flights of the project that are not done yet."
+    ),
+    OpenProjectFolder => ("Buka folder proyek", "Open project folder"),
     StateNotStarted => ("belum dimulai", "not started"),
     StateRunning => ("sedang diproses", "running"),
     StateDone => ("selesai", "done"),
@@ -380,8 +388,14 @@ texts! {
     ColorBy => ("Warna titik", "Point colour"),
     PointSizeName => ("Ukuran titik", "Point size"),
     PointAuto => ("Otomatis", "Automatic"),
-    InfoOpen => ("Info", "Info"),
-    InfoClose => ("Ciutkan", "Collapse"),
+    InfoTitle => ("INFO PENERBANGAN", "FLIGHT INFO"),
+    InfoOpen => ("Bentangkan info", "Expand info"),
+    InfoClose => ("Ciutkan info", "Collapse info"),
+    ActiveTitle => ("JALUR TERPILIH", "SELECTED LINE"),
+    TimelineHint => (
+        "Klik jalur di 3D atau di daftar untuk mengatur rentangnya",
+        "Click a line in 3D or in the list to set its range"
+    ),
     SelectAll => ("Semua", "All"),
     SelectNone => ("Tidak ada", "None"),
     MakeTransit => ("Jadikan transit", "Make transit"),
@@ -396,8 +410,8 @@ texts! {
         "Strip adjustment, GCP and the scan angle limit apply to the whole project. \"Run\" processes this flight only."
     ),
     StripSharedLines => (
-        "Ini kotak centang yang sama dengan di pohon penerbangan: jalur yang tidak dicentang juga tidak ditulis ke point cloud.",
-        "These are the same checkboxes as in the flight tree: unchecked lines are also left out of the point cloud."
+        "Pilihan ini hanya berlaku saat memproses dengan strip adjustment. Tanpa strip adjustment, yang diproses adalah jalur yang rentangnya diubah, atau semua jalur bila tidak ada yang diubah.",
+        "This choice applies to strip adjustment runs only. Without strip adjustment the lines whose range was changed are processed, or all lines when none was."
     ),
     StripRunsWithProcessing => (
         "Adjustment dijalankan bersama pemrosesan, karena angka sesudahnya butuh lintasan kedua atas data yang sama.",
@@ -448,8 +462,8 @@ texts! {
     ReportError => ("Laporan tidak bisa dibuka atau disimpan", "The report cannot be opened or saved"),
     ResetLine => ("Reset jalur", "Reset line"),
     LinesChanged => (
-        "Jalur yang dipilih sudah berubah sejak hasil ini dibuat. Nomor J di point cloud bisa berbeda.",
-        "The chosen lines changed since this result was made. The J numbers in the point cloud may differ."
+        "Jalur yang diproses sudah berubah sejak hasil ini dibuat. Nomor J di point cloud bisa berbeda.",
+        "The processed lines changed since this result was made. The J numbers in the point cloud may differ."
     ),
     NotProcessed => ("Penerbangan tidak diproses", "Flights not processed"),
     NoRoom => (
@@ -469,8 +483,8 @@ texts! {
     TrackError => ("Trajektori tidak bisa dibaca", "Cannot read the trajectory"),
     OpenResultFolder => ("Buka folder hasil", "Open result folder"),
     FolderError => ("Folder tidak bisa dibuka", "Cannot open the folder"),
-    OutputSection => ("Keluaran", "Output"),
-    PasteSection => ("Tempel jalur folder", "Paste folder paths"),
+    OutputSection => ("Folder keluaran", "Output folder"),
+    PasteSection => ("Tambah lewat jalur folder", "Add by folder path"),
     Ready => ("Siap", "Ready"),
     ColorHeight => ("Tinggi", "Height"),
     ColorIntensity => ("Intensitas", "Intensity"),
@@ -490,6 +504,8 @@ texts! {
     ViewerStopped => ("Pemuatan berhenti tak terduga.", "Loading stopped unexpectedly."),
     Timeline => ("Timeline jalur", "Line timeline"),
     ShowAll => ("Tampilkan semua", "Show all"),
+    SnapToLines => ("Snap ke batas jalur", "Snap to line borders"),
+    NotTaken => ("tidak diproses", "not processed"),
     HeightCleared => (
         "Tinggi dikosongkan: posisi yang ditempel tidak memuat tinggi.",
         "Height emptied: the pasted position has none."
@@ -653,14 +669,78 @@ pub fn dimension(s: &TrackSegment) -> String {
 
 /// What the user did to a segment, or nothing.
 pub fn marks(lang: Lang, s: &TrackSegment) -> String {
-    let mut out = String::new();
     if s.edited {
-        out += &format!(", {}", lang.pick("diubah", "modified"));
+        format!(", {}", Text::Edited.get(lang))
+    } else {
+        String::new()
     }
-    if s.skip {
-        out += &format!(", {}", lang.pick("tidak diproses", "not processed"));
+}
+
+/// "J05 · 92.0 s · 08:15:02-08:16:34 GPST".
+pub fn line_header(s: &TrackSegment) -> String {
+    let of_day = |t: GpsTime| hms(t.week_sow().1.rem_euclid(86_400.0));
+    format!(
+        "{} \u{b7} {}-{} GPST",
+        dimension(s),
+        of_day(s.t0),
+        of_day(s.t1)
+    )
+}
+
+/// What a run without strip adjustment, or with it, takes of the `all` survey lines.
+pub fn processed_lines(lang: Lang, names: &[String], all: usize, adjust: bool) -> String {
+    let list = names.join(", ");
+    match (adjust, names.len() < all, lang) {
+        (true, _, Lang::Id) => format!(
+            "Strip adjustment: jalur yang dicentang di dialognya diproses ({} dari {all})",
+            names.len()
+        ),
+        (true, _, Lang::En) => format!(
+            "Strip adjustment: the lines checked in its dialog are processed ({} of {all})",
+            names.len()
+        ),
+        (false, true, Lang::Id) => {
+            format!("Hanya jalur yang rentangnya diubah yang diproses: {list}")
+        }
+        (false, true, Lang::En) => format!("Only lines with a changed range are processed: {list}"),
+        (false, false, Lang::Id) => format!("Semua jalur survei diproses ({all})"),
+        (false, false, Lang::En) => format!("All survey lines are processed ({all})"),
     }
-    out
+}
+
+/// Said after the range of a line was changed (`seconds`), or set back (`None`).
+pub fn range_said(lang: Lang, name: &str, seconds: Option<f64>, adjust: bool) -> String {
+    let Some(s) = seconds else {
+        return format!(
+            "{name}: {}",
+            lang.pick(
+                "rentang kembali ke batas deteksi",
+                "range back to the detected one"
+            )
+        );
+    };
+    let then = if adjust {
+        lang.pick(
+            "diproses bila dicentang di strip adjustment",
+            "processed if checked in strip adjustment",
+        )
+    } else {
+        lang.pick("jalur ini akan diproses", "this line will be processed")
+    };
+    format!(
+        "{name}: {} {} {} ({then})",
+        lang.pick("rentang", "range"),
+        duration_s(s),
+        lang.pick("disimpan", "saved")
+    )
+}
+
+/// Said while a turn or a transit is shown.
+pub fn not_a_line(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::Id => format!("{name} bukan jalur survei; jadikan jalur survei lewat menunya"),
+        Lang::En => format!("{name} is not a survey line; its menu can make it one"),
+    }
 }
 
 pub fn strip_result_of(lang: Lang, name: &str) -> String {
@@ -742,8 +822,8 @@ pub fn blocked(lang: Lang, why: crate::edits::Blocked) -> &'static str {
             "strip adjustment needs at least 2 checked lines",
         ),
         crate::edits::Blocked::NoLine => lang.pick(
-            "tidak ada jalur yang dicentang",
-            "no survey line is checked",
+            "tidak ada jalur survei yang akan diproses",
+            "no survey line is left to process",
         ),
     }
 }
@@ -766,23 +846,6 @@ pub fn line_start(lang: Lang, name: &str) -> String {
 
 pub fn line_end(lang: Lang, name: &str) -> String {
     format!("{} {name}", lang.pick("Akhir", "End of"))
-}
-
-/// "GPS time 10:00:00.0 to 10:01:32.0".
-pub fn gps_range(lang: Lang, t0: GpsTime, t1: GpsTime) -> String {
-    let of_day = |t: GpsTime| {
-        let tenths = (t.week_sow().1.rem_euclid(86_400.0) * 10.0) as u64;
-        let s = tenths / 10;
-        let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
-        format!("{h:02}:{m:02}:{s:02}.{}", tenths % 10)
-    };
-    format!(
-        "{} {} {} {}",
-        lang.pick("Waktu GPS", "GPS time"),
-        of_day(t0),
-        lang.pick("s.d.", "to"),
-        of_day(t1)
-    )
 }
 
 /// A count with a thousands separator: "5.000.000" or "5,000,000".
@@ -1178,7 +1241,7 @@ pub fn process_again(lang: Lang, name: &str) -> String {
 }
 
 pub fn result_of(lang: Lang, name: &str) -> String {
-    format!("{}: {name}", lang.pick("Hasil", "Result"))
+    format!("{} {name}", lang.pick("Hasil", "Result"))
 }
 
 pub fn remove_flight(lang: Lang, name: &str) -> String {
@@ -1825,10 +1888,9 @@ mod tests {
         assert_eq!(grouped(Lang::Id, 5_000_000), "5.000.000");
         assert_eq!(grouped(Lang::En, 1234), "1,234");
         assert_eq!(grouped(Lang::En, 999), "999");
-        let t = GpsTime::from_ns(3_600_250_000_000);
         assert_eq!(
-            gps_range(Lang::En, t, t),
-            "GPS time 01:00:00.2 to 01:00:00.2"
+            processed_lines(Lang::En, &["J05".into()], 16, false),
+            "Only lines with a changed range are processed: J05"
         );
     }
 

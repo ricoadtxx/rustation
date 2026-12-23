@@ -124,13 +124,16 @@ impl App {
             Pick::Import => {
                 let current = self.fields.import.lines().next().unwrap_or_default();
                 if let Some(folders) = dialog(frame, current).pick_folders() {
+                    // the card the folders were asked from has done its job
+                    self.card = None;
+                    self.fields.import.clear();
                     self.import(folders);
                 }
             }
             Pick::Output => {
                 if let Some(dir) = self.folder(frame, &self.fields.output.clone()) {
+                    // the card's "Save" takes it over
                     self.fields.output = dir;
-                    self.commit_output();
                 }
             }
             Pick::Location => {

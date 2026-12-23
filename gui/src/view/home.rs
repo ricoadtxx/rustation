@@ -124,7 +124,7 @@ fn card(ui: &mut egui::Ui, lang: Lang, dir: &str, read: Option<&Card>) -> Option
     } else if response.hovered() {
         Stroke::new(1.0, style::ACCENT_TEXT)
     } else {
-        Stroke::NONE
+        Stroke::new(1.0, style::BORDER)
     };
     let fill = if response.hovered() {
         style::SELECTED

@@ -62,24 +62,24 @@ Setiap kolom jalur punya tombol **Pilih...**. Jalur lengkap juga bisa diketik at
    - **Berkas SBET (trajektori yang sudah jadi)**: pilih berkas `.sbet` atau `.out` milik penerbangan ini, misalnya dari CloudStation atau POSPac. Aplikasi memperingatkan bila berkas mencakup kurang dari separuh penerbangan, dan menolak berkas yang tidak mencakupnya sama sekali. Satu berkas yang mencakup beberapa penerbangan (satu misi) boleh dipakai semuanya; bila tidak, isi tiap berkas lewat **Pengaturan untuk** penerbangan itu.
 5. Untuk trajektori sendiri, isi halaman **Base station** (bagian 6). Halaman **Payload / opsi PPK** memuat **SNR mask**: biarkan bawaan kecuali Anda tahu alasannya. Ia membuang sinyal satelit yang lemah, misalnya di bawah pohon. Halaman **Ringkasan** menunjukkan yang masih kurang dan apakah alat RTKLIB ditemukan; setelah pemrosesan ada **Buka laporan trajektori**. **Tutup**.
 6. Bila perlu: **Strip adjustment** (bagian 8) dan **Pewarnaan** (bagian 9).
-7. Pilih **Proses semua**. Jendela progres menampilkan langkahnya; **Batalkan** menghentikan proses. Penerbangan yang sudah selesai dilewati lain kali.
-8. Klik penerbangan yang selesai untuk melihat point cloud di tampilan 3D. Angka-angkanya ada di **Hasil: <nama>**.
+7. Pilih **Proses** (bawah panel kiri; semua penerbangan yang belum selesai). Jendela progres menampilkan langkahnya; **Batalkan** menghentikan proses. Penerbangan yang sudah selesai dilewati lain kali.
+8. Klik penerbangan yang selesai untuk melihat point cloud di tampilan 3D. Angka-angkanya ada di **Hasil <nama>** (ikon di bawah penerbangan).
 
 ### Penerbangan sebelum diproses
 
 Begitu sebuah penerbangan dipilih, trajektorinya digambar di tampilan 3D, dibaca dari berkas `.sbg`. Tidak perlu memproses dulu.
 
-- Di bawah penerbangan di panel kiri ada jalur surveinya (J01, J02 ...) dan grup tertutup **Transit** (T01 ...: belokan dan transit). Klik satu jalur di sana, di tampilan 3D, atau di timeline untuk menampilkannya sendiri; klik lagi atau tekan Escape untuk menampilkan semua. Bila point cloud sudah dimuat, hanya titik jalur itu yang tersisa.
-- **Timeline jalur** punya penanda waktu: klik atau seret di sumbu waktu, atau pakai tombol panah (1 detik, 10 detik dengan Shift). Titik merah menunjukkan posisinya di trajektori.
-- Kartu di kanan atas berisi angka-angka penerbangan. Bilah di atas tengah berisi tombol pandangan, grid tanah, warna titik, dan ukuran titik. Bilah di dasar jendela menunjukkan yang sedang dikerjakan program.
-- Menu **...** pada penerbangan membuka folder hasilnya atau menghapusnya dari daftar. **Keluaran** dan **Tempel jalur folder** ada di bagian tertutup di bawah daftar penerbangan.
+- Di bawah penerbangan di panel kiri ada jalur surveinya (J01, J02 ...) dan grup tertutup **Transit** (T01 ...: belokan dan transit). Klik satu jalur di sana atau di tampilan 3D untuk menampilkannya sendiri; klik lagi atau tekan Escape untuk menampilkan semua. Bila point cloud sudah dimuat, hanya titik jalur itu yang tersisa.
+- **Timeline** di bawah tampilan 3D punya penanda waktu merah: klik atau seret di sumbu waktu, atau pakai tombol panah (1 detik, 10 detik dengan Shift). Titik merah menunjukkan posisinya di trajektori. Tanpa jalur terpilih hanya sumbu waktu seluruh penerbangan yang tampil.
+- Kartu **Info penerbangan** di kanan atas berisi angka-angka penerbangan. Bilah di atas tengah berisi ikon tampak atas, perspektif, paskan, grid tanah, warna titik, dan ukuran titik; arahkan mouse untuk melihat namanya. Bilah di dasar jendela menunjukkan yang sedang dikerjakan program.
+- Setiap baris pohon punya menu (tombol titik tiga atau klik kanan). Menu penerbangan membuka folder hasilnya atau menghapusnya dari daftar. Menu proyek berisi **Buka folder proyek**, **Folder keluaran...**, dan **Tambah lewat jalur folder...**. Ikon di bawah penerbangan terpilih: proses lagi, hasil, hasil strip adjustment, dan buka folder hasil.
 
 #### Memilih dan menyunting jalur
 
-- Kotak centang di depan tiap jalur menentukan apakah ia diproses. **Semua** dan **Tidak ada** mengubah semuanya sekaligus.
-- **Hanya titik di dalam jalur yang tercentang yang ditulis ke point cloud.** Belokan dan transit tidak ikut, kecuali Anda menjadikannya jalur survei (klik kanan atau tombol **...**: **Jadikan jalur survei**). Sebaliknya **Jadikan transit** mengeluarkan jalur, dan **Kembali ke otomatis** membatalkan perubahan.
-- Klik satu jalur: timeline memperbesarnya. Seret gagang di ujung untuk mengubah awal atau akhir, atau seret bagian tengah untuk menggeser seluruhnya. Dengan keyboard, fokuskan gagang lalu tekan panah (0,1 detik; 1 detik dengan Shift). **Reset jalur** mengembalikan rentang otomatis, **Tampilkan semua** kembali ke seluruh penerbangan.
-- Setelah pilihan atau rentang diubah, hasil lama ditandai usang dengan tombol **Proses lagi**. Sampai diproses lagi, nomor J di point cloud lama bisa berbeda dari yang di timeline.
+- **Jalur yang diproses.** Selama strip adjustment mati: bila Anda mengubah rentang minimal satu jalur survei, **hanya jalur yang diubah itu** yang diproses; bila tidak ada yang diubah, semua jalur survei diproses. Tooltip tombol **Proses** dan bilah status menyebutkannya. Dengan strip adjustment, yang diproses adalah jalur yang dicentang di dialognya (bagian 8). Proyek lama yang punya jalur tanpa centang kini memproses semua jalurnya selama strip adjustment mati.
+- **Hanya titik di dalam jalur yang diproses yang ditulis ke point cloud.** Belokan dan transit tidak ikut, kecuali Anda menjadikannya jalur survei (menu jalur: **Jadikan jalur survei**). Sebaliknya **Jadikan transit** mengeluarkan jalur, dan **Kembali ke otomatis** membatalkan perubahan.
+- Klik satu jalur: timeline menampilkan jalur itu dengan sedikit waktu di kiri dan kanannya. Seret gagang di ujung untuk mengubah awal atau akhir, atau seret bagian tengah untuk menggeser seluruhnya. Ikon magnet mematikan atau menyalakan tempel ke batas jalur. Dengan keyboard, fokuskan gagang lalu tekan panah (0,1 detik; 1 detik dengan Shift). Ikon **Reset jalur** mengembalikan rentang otomatis, **Tampilkan semua** kembali ke seluruh penerbangan.
+- Setelah jalur yang diproses atau rentangnya diubah, hasil lama ditandai usang dan muncul ikon **Proses lagi** di bawah penerbangan. Sampai diproses lagi, nomor J di point cloud lama bisa berbeda dari yang di timeline.
 
 Trajektori yang digambar adalah solusi waktu nyata dari sensor, jadi hasil yang dibuat dengan trajektori sendiri (PPK) bisa sedikit bergeser darinya.
 
@@ -129,14 +129,14 @@ X dan Y adalah easting dan northing UTM (WGS84) di zona yang sama dengan keluara
 
 Pilih penerbangan, lalu buka **Strip adjustment**.
 
-- **Jalur**: kotak centang yang sama dengan di pohon penerbangan, jadi jalur yang tidak dicentang juga tidak masuk point cloud. Perlu paling sedikit 2 jalur.
+- **Jalur**: centang jalur yang diikutkan (**Semua**, **Tidak ada**). Kotak centang ini hanya berlaku untuk proses dengan strip adjustment; jalur yang tidak dicentang tidak masuk point cloud. Perlu paling sedikit 2 jalur.
 - **Pakai GCP** (opsional): pilih berkasnya; jumlah titik yang terbaca ditampilkan. Baris pertama berkas harus persis `ID X Y Z`.
 - **Pakai strip adjustment** (paling atas) menyalakan atau mematikannya. **Jalankan** selalu menyalakannya, menyimpan, dan langsung memproses penerbangan itu. **Simpan** hanya menyimpan yang tampil. Adjustment menyamakan tinggi antar jalur yang bertumpang dan mengoreksi boresight sensor, sehingga waktu proses sekitar dua kali lipat. Hanya efek tinggi yang dimodelkan.
 - **Batas sudut pindai** (di dialog yang sama): hanya titik sampai sudut ini yang ditulis. Kosongkan untuk semua.
 - Strip adjustment, GCP, dan batas sudut pindai berlaku untuk seluruh proyek. **Hapus koreksi** menghilangkan centang adjustment (tekan **Simpan** untuk menyimpannya); tidak ada berkas yang dihapus.
 - Tanpa strip adjustment, GCP hanya memeriksa point cloud. Dengan adjustment, GCP juga menggeser tingginya, sehingga RMSE GCP **bukan** uji akurasi yang independen. Sisihkan beberapa titik cek di luar berkas dan periksa sendiri di perangkat lunak GIS atau CAD.
 
-Setelah selesai, tombol **Hasil strip adjustment: <nama>** muncul di bawah penerbangan. Dialognya menampilkan angka sebelum dan sesudah, tabel per jalur, dan tombol untuk membuka atau menyimpan laporan HTML (bisa dicetak ke PDF).
+Setelah selesai, ikon **Hasil strip adjustment: <nama>** muncul di bawah penerbangan. Dialognya menampilkan angka sebelum dan sesudah, tabel per jalur, dan tombol untuk membuka atau menyimpan laporan HTML (bisa dicetak ke PDF).
 
 ## 9. Pewarnaan
 
@@ -176,7 +176,7 @@ Angka di **Hasil** (nama angka berbahasa Inggris):
 
 Setelah setiap proses dengan berkas GCP, periksa `gcp_used` dan, dengan strip adjustment, `adjust_gcp_used`: keduanya harus di atas 0 dan sama dengan jumlah titik di berkas. GCP yang titik di sekitarnya terlalu sedikit dilewati tanpa galat. Angka 0 biasanya berarti zona UTM salah, kolom X dan Y tertukar, atau titik di luar area terbang; dengan `adjust_gcp_used: 0` tinggi **tidak** diikat ke GCP mana pun.
 
-Di tampilan 3D, tombol di atas adalah **Tampak atas**, **Perspektif**, **Paskan**, dan **Grid tanah**, diikuti warna titik (tinggi, intensitas, jalur terbang, nomor return, atau RGB) dan ukuran titik (otomatis, 1 px, atau 2 px). Di **Timeline jalur** klik satu segmen untuk menampilkannya sendiri; **Tampilkan semua** mengembalikan.
+Di tampilan 3D, ikon di atas adalah **Tampak atas**, **Perspektif**, **Paskan**, dan **Grid tanah**, diikuti menu warna titik (tinggi, intensitas, jalur terbang, nomor return, atau RGB) dan menu ukuran titik (otomatis, 1 px, atau 2 px). Klik satu jalur untuk menampilkannya sendiri; **Tampilkan semua** di timeline mengembalikan.
 
 ### Ekspor ke LAS atau LAZ
 
@@ -196,7 +196,7 @@ Di tampilan 3D, tombol di atas adalah **Tampak atas**, **Perspektif**, **Paskan*
 | "baris pertama harus persis: ID X Y Z" | Perbaiki berkas GCP (bagian 7). |
 | Ortomosaik ditolak karena sistem koordinatnya | Ekspor ulang di zona UTM WGS84 keluaran (pesannya menyebut kedua kode EPSG). |
 | Pewarnaan foto berhenti karena jumlah event dan foto | Jumlah foto tidak cocok dengan event kamera di berkas `.sbg`. Periksa apakah ada foto yang dihapus atau ditambah. |
-| "terputus, jalankan lagi" | Proses terpotong. Pilih **Proses semua**. |
+| "terputus, jalankan lagi" | Proses terpotong. Pilih **Proses**. |
 | Aplikasi melaporkan folder yang belum selesai di folder keluaran | RUSTATION tidak menghapusnya. Periksa, lalu hapus sendiri. Folder itu bisa memuat posisi base. |
 
 ## 12. Baris perintah

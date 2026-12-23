@@ -11,21 +11,21 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
 }
 
 /// 3D viewer background.
-pub const VIEW: Color32 = rgb(0x1f, 0x23, 0x2b);
+pub const VIEW: Color32 = rgb(0x00, 0x00, 0x00);
 /// Icon rail, dialog navigation and footer.
-pub const SIDEBAR: Color32 = rgb(0x27, 0x2c, 0x36);
+pub const SIDEBAR: Color32 = rgb(0x0a, 0x0a, 0x0a);
 /// Main background, panels, dialogs.
-pub const SURFACE: Color32 = rgb(0x2f, 0x35, 0x41);
+pub const SURFACE: Color32 = rgb(0x12, 0x12, 0x12);
 /// Cards, buttons, inputs.
-pub const RAISED: Color32 = rgb(0x3a, 0x41, 0x50);
+pub const RAISED: Color32 = rgb(0x1e, 0x1e, 0x1e);
 /// Selected row or button.
-pub const SELECTED: Color32 = rgb(0x34, 0x48, 0x6b);
+pub const SELECTED: Color32 = rgb(0x1f, 0x35, 0x57);
 /// Separators (decoration only).
-pub const BORDER: Color32 = rgb(0x4a, 0x52, 0x63);
+pub const BORDER: Color32 = rgb(0x30, 0x30, 0x30);
 /// Input and button outlines.
-pub const FIELD_BORDER: Color32 = rgb(0x7d, 0x87, 0x99);
-pub const TEXT: Color32 = rgb(0xe6, 0xe9, 0xef);
-pub const MUTED: Color32 = rgb(0xae, 0xb7, 0xc5);
+pub const FIELD_BORDER: Color32 = rgb(0x80, 0x80, 0x80);
+pub const TEXT: Color32 = rgb(0xed, 0xed, 0xed);
+pub const MUTED: Color32 = rgb(0xa8, 0xa8, 0xa8);
 /// Primary buttons, progress bar.
 pub const ACCENT: Color32 = rgb(0x25, 0x63, 0xeb);
 pub const ACCENT_HOVER: Color32 = rgb(0x1d, 0x4e, 0xd8);
@@ -72,12 +72,12 @@ pub const TIMELINE_TRANSIT_HEIGHT: f32 = 0.35;
 pub const TIMELINE_TICK_SPACE: f32 = 64.0;
 /// Trajectory lines of the 3D view: survey lines, turns and transits, the active one from its
 /// start to its end, and the playhead.
-pub const TRACK_LINE: Color32 = rgb(0x9a, 0xa3, 0xb2);
-pub const TRACK_OTHER: Color32 = rgb(0x5f, 0x68, 0x78);
+pub const TRACK_LINE: Color32 = rgb(0xa0, 0xa0, 0xa0);
+pub const TRACK_OTHER: Color32 = rgb(0x66, 0x66, 0x66);
 pub const TRACK_START: Color32 = ACCENT;
 pub const TRACK_END: Color32 = ACCENT_TEXT;
 pub const PLAYHEAD: Color32 = rgb(0xff, 0x5c, 0x5c);
-pub const GRID: Color32 = rgb(0x39, 0x40, 0x4e);
+pub const GRID: Color32 = rgb(0x2a, 0x2a, 0x2a);
 pub const TRACK_WIDTH: f32 = 1.5;
 pub const TRACK_ACTIVE_WIDTH: f32 = 3.0;
 /// How near the pointer must be to a line to pick it.
@@ -87,23 +87,40 @@ pub const PLAYHEAD_DOT: f32 = 4.5;
 pub const PLAYHEAD_HANDLE: f32 = 5.0;
 /// Width of the handle at each end of the range of a survey line.
 pub const RANGE_HANDLE: f32 = 8.0;
+/// Opacity of the region over the range of a line.
+pub const RANGE_FILL: f32 = 0.22;
 /// Arrow head of the dimension line above the timeline bar.
 pub const DIMENSION_ARROW: f32 = 4.0;
 /// A dragged end this close to a segment boundary goes there.
 pub const RANGE_SNAP: f32 = 8.0;
 pub const VIEW_BUTTON: f32 = 28.0;
 pub const VIEW_ICON: f32 = 18.0;
-pub const COMBO_WIDTH: f32 = 88.0;
+/// The minus and plus button of the info card.
+pub const SMALL_BUTTON: f32 = 20.0;
+pub const SMALL_ICON: f32 = 14.0;
+/// Width of the gradient of the colour legend.
+pub const LEGEND_WIDTH: f32 = 180.0;
 pub const INFO_WIDTH: f32 = 300.0;
 /// Room the closed info card takes.
-pub const INFO_CLOSED: f32 = 70.0;
+pub const INFO_CLOSED: f32 = 190.0;
 /// A narrower view starts with the info card closed.
 pub const INFO_MIN_VIEW: f32 = 600.0;
 pub const INFO_HEIGHT_SHARE: f32 = 0.6;
 pub const INFO_ROW_GAP: f32 = 2.0;
-/// Spacing and control height in the tree of flights: rows about 24 px apart.
-pub const TREE_GAP: f32 = 4.0;
-pub const TREE_ROW: f32 = 20.0;
+/// Rows of the project tree: height, space between them, indentation per level, icon, the
+/// square of the status and "more" icons, and the room left for the floating scroll bar.
+pub const TREE_ROW: f32 = 23.0;
+pub const TREE_GAP: f32 = 1.0;
+pub const TREE_INDENT: f32 = 14.0;
+pub const TREE_ICON: f32 = 14.0;
+pub const TREE_END: f32 = 20.0;
+pub const TREE_SCROLL: f32 = 6.0;
+/// A line whose range or kind was changed.
+pub const EDITED: Color32 = rgb(0x5e, 0xea, 0xd4);
+/// Width of the small cards (removal, output folder, paste paths).
+pub const CONFIRM_WIDTH: f32 = 420.0;
+/// Lines of a failed run shown under its flight.
+pub const ERROR_ROWS: usize = 3;
 pub const STRIP_SIZE: Vec2 = vec2(560.0, 700.0);
 pub const RESULT_SIZE: Vec2 = vec2(820.0, 720.0);
 /// Room for the buttons and the line that says why "Run" is off.
@@ -112,8 +129,8 @@ pub const KPI_WIDTH: f32 = 200.0;
 /// Least width of a column of line checkboxes in the strip dialog.
 pub const LINE_COLUMN: f32 = 120.0;
 pub const STATUS_MARGIN: Margin = Margin::symmetric(8, 2);
-pub const TURN: Color32 = rgb(0xd5, 0xda, 0xe3);
-pub const TRANSIT: Color32 = rgb(0x7c, 0x85, 0x99);
+pub const TURN: Color32 = rgb(0xd8, 0xd8, 0xd8);
+pub const TRANSIT: Color32 = rgb(0x80, 0x80, 0x80);
 pub const HOME_MARGIN: Margin = Margin::symmetric(40, 32);
 pub const HOME_GAP: f32 = 16.0;
 pub const DIALOG_MARGIN: Margin = Margin::symmetric(36, 28);
@@ -168,10 +185,12 @@ pub const DIALOG_BAR_MARGIN: Margin = Margin::same(12);
 pub const DIALOG_FOOTER_HEIGHT: f32 = 52.0;
 pub const NOTICE_HEIGHT: f32 = 120.0;
 pub const IMPORT_ROWS: usize = 2;
-pub const GRADIENT: Vec2 = vec2(160.0, 10.0);
+pub const GRADIENT_HEIGHT: f32 = 10.0;
 pub const SWATCH: Vec2 = vec2(10.0, 10.0);
 /// Dims what is behind a dialog or the progress card.
-pub const BACKDROP: Color32 = Color32::from_black_alpha(150);
+pub const BACKDROP: Color32 = Color32::from_black_alpha(190);
+/// Under menus, tooltips and windows.
+pub const SHADOW: Color32 = Color32::from_black_alpha(200);
 
 /// Black or white, whichever reads better on `fill`.
 pub fn text_on(fill: Color32) -> Color32 {
@@ -209,6 +228,9 @@ pub fn apply(ctx: &egui::Context) {
         v.window_stroke = Stroke::new(1.0, BORDER);
         v.window_corner_radius = CornerRadius::same(RADIUS_CARD);
         v.menu_corner_radius = CornerRadius::same(RADIUS_PANEL);
+        // black surfaces are close to each other: what floats has its outline and a shadow
+        v.popup_shadow.color = SHADOW;
+        v.window_shadow.color = SHADOW;
         v.extreme_bg_color = SIDEBAR;
         v.faint_bg_color = SIDEBAR;
         v.text_edit_bg_color = Some(RAISED);
@@ -307,6 +329,7 @@ pub fn dialog_frame(radius: u8, margin: Margin) -> egui::Frame {
 pub fn card() -> egui::Frame {
     egui::Frame::new()
         .fill(RAISED)
+        .stroke(Stroke::new(1.0, BORDER))
         .inner_margin(CARD_MARGIN)
         .corner_radius(RADIUS_CARD)
 }
@@ -325,6 +348,24 @@ pub enum Icon {
     Fit,
     Grid,
     Export,
+    PointSize,
+    More,
+    ChevronRight,
+    ChevronDown,
+    Refresh,
+    Undo,
+    Report,
+    Chart,
+    Plus,
+    Minus,
+    NotStarted,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+    Interrupted,
+    Line,
+    Snap,
 }
 
 /// Draws `icon` to fill the square `area`.
@@ -335,6 +376,16 @@ pub fn paint_icon(ui: &Ui, icon: Icon, area: egui::Rect, color: Color32) {
 /// An icon button of the rail. `name` is both the tooltip and the screen reader name.
 pub fn rail_button(ui: &mut Ui, icon: Icon, name: &str, active: bool) -> Response {
     icon_button(ui, icon, name, active, RAIL_BUTTON, RAIL_ICON)
+}
+
+/// The small icon button of a card title.
+pub fn small_button(ui: &mut Ui, icon: Icon, name: &str) -> Response {
+    icon_button(ui, icon, name, false, SMALL_BUTTON, SMALL_ICON)
+}
+
+/// The small muted title of a card over the view.
+pub fn card_title(ui: &mut Ui, title: &str) -> Response {
+    ui.label(RichText::new(title).small().color(MUTED))
 }
 
 /// The smaller icon button of the view bar.
@@ -380,7 +431,120 @@ fn icon_shapes(icon: Icon, area: egui::Rect, color: Color32) -> Vec<Shape> {
         Shape::line(points.iter().map(|&(x, y)| at(x, y)).collect(), stroke)
     };
     let dot = |x, y, r| Shape::circle_stroke(at(x, y), r, stroke);
+    let full = |x, y, r: f32| Shape::circle_filled(at(x, y), r * area.width() / 22.0, color);
     match icon {
+        Icon::PointSize => vec![
+            full(4.0, 17.0, 1.8),
+            full(9.5, 12.0, 2.8),
+            full(16.0, 6.0, 4.0),
+        ],
+        Icon::More => vec![
+            full(11.0, 4.0, 2.0),
+            full(11.0, 11.0, 2.0),
+            full(11.0, 18.0, 2.0),
+        ],
+        Icon::ChevronRight => vec![line(&[(8.0, 5.0), (14.0, 11.0), (8.0, 17.0)])],
+        Icon::ChevronDown => vec![line(&[(5.0, 8.0), (11.0, 14.0), (17.0, 8.0)])],
+        // three quarters of a circle, clockwise, with its arrow head
+        Icon::Refresh => vec![
+            line(&[
+                (17.9, 7.0),
+                (15.7, 4.6),
+                (12.4, 3.1),
+                (8.8, 3.3),
+                (5.7, 5.0),
+                (3.6, 7.9),
+                (3.0, 11.0),
+                (3.6, 14.1),
+                (5.7, 17.0),
+                (8.8, 18.7),
+                (12.4, 18.9),
+                (15.7, 17.4),
+                (17.9, 15.0),
+            ]),
+            line(&[(18.5, 2.5), (18.2, 7.4), (13.3, 7.6)]),
+        ],
+        Icon::Undo => vec![
+            line(&[(8.0, 3.0), (4.0, 8.0), (8.0, 13.0)]),
+            line(&[
+                (4.0, 8.0),
+                (14.0, 8.0),
+                (17.5, 10.0),
+                (19.0, 13.5),
+                (17.5, 17.0),
+                (14.0, 19.0),
+                (8.0, 19.0),
+            ]),
+        ],
+        Icon::Report => vec![
+            line(&[
+                (4.0, 2.0),
+                (18.0, 2.0),
+                (18.0, 20.0),
+                (4.0, 20.0),
+                (4.0, 2.0),
+            ]),
+            line(&[(7.5, 7.0), (14.5, 7.0)]),
+            line(&[(7.5, 11.0), (14.5, 11.0)]),
+            line(&[(7.5, 15.0), (12.0, 15.0)]),
+        ],
+        Icon::Chart => vec![
+            line(&[(3.0, 3.0), (3.0, 19.0), (20.0, 19.0)]),
+            line(&[(7.5, 19.0), (7.5, 12.0)]),
+            line(&[(12.0, 19.0), (12.0, 6.0)]),
+            line(&[(16.5, 19.0), (16.5, 10.0)]),
+        ],
+        Icon::Line => vec![line(&[(4.0, 18.0), (18.0, 4.0)])],
+        // a magnet
+        Icon::Snap => vec![
+            line(&[
+                (4.0, 3.0),
+                (4.0, 12.0),
+                (6.0, 17.0),
+                (11.0, 19.0),
+                (16.0, 17.0),
+                (18.0, 12.0),
+                (18.0, 3.0),
+                (14.0, 3.0),
+                (14.0, 12.0),
+                (13.0, 14.0),
+                (11.0, 15.0),
+                (9.0, 14.0),
+                (8.0, 12.0),
+                (8.0, 3.0),
+                (4.0, 3.0),
+            ]),
+            line(&[(4.0, 7.0), (8.0, 7.0)]),
+            line(&[(14.0, 7.0), (18.0, 7.0)]),
+        ],
+        Icon::Plus => vec![
+            line(&[(4.0, 11.0), (18.0, 11.0)]),
+            line(&[(11.0, 4.0), (11.0, 18.0)]),
+        ],
+        Icon::Minus => vec![line(&[(4.0, 11.0), (18.0, 11.0)])],
+        Icon::NotStarted => vec![dot(11.0, 11.0, 7.0 * area.width() / 22.0)],
+        Icon::Running => vec![
+            dot(11.0, 11.0, 8.5 * area.width() / 22.0),
+            Shape::convex_polygon(
+                vec![at(8.5, 6.5), at(16.0, 11.0), at(8.5, 15.5)],
+                color,
+                Stroke::NONE,
+            ),
+        ],
+        Icon::Done => vec![line(&[(3.0, 11.5), (8.5, 17.0), (19.0, 6.0)])],
+        Icon::Failed => vec![
+            line(&[(5.0, 5.0), (17.0, 17.0)]),
+            line(&[(17.0, 5.0), (5.0, 17.0)]),
+        ],
+        Icon::Cancelled => vec![
+            dot(11.0, 11.0, 8.5 * area.width() / 22.0),
+            line(&[(6.5, 11.0), (15.5, 11.0)]),
+        ],
+        Icon::Interrupted => vec![
+            line(&[(11.0, 2.0), (21.0, 19.0), (1.0, 19.0), (11.0, 2.0)]),
+            line(&[(11.0, 8.0), (11.0, 13.0)]),
+            full(11.0, 16.0, 1.3),
+        ],
         Icon::Folder => vec![line(&[
             (2.0, 7.0),
             (2.0, 4.0),
@@ -507,11 +671,25 @@ mod tests {
     #[test]
     fn text_contrast_is_at_least_wcag_aa() {
         for bg in [VIEW, SIDEBAR, SURFACE, RAISED, SELECTED] {
-            for fg in [TEXT, MUTED] {
+            for fg in [TEXT, MUTED, EDITED] {
                 assert!(contrast(fg, bg) >= 4.5, "{fg:?} on {bg:?}");
             }
         }
+        for bg in [SURFACE, RAISED] {
+            assert!(contrast(FIELD_BORDER, bg) >= 3.0, "{bg:?}");
+        }
         assert!(contrast(ON_ACCENT, ACCENT) >= 4.5);
+        // the figures of docs/design/gui.md
+        for (name, fg, bg) in [
+            ("muted/selected", MUTED, SELECTED),
+            ("muted/raised", MUTED, RAISED),
+            ("text/selected", TEXT, SELECTED),
+            ("field/raised", FIELD_BORDER, RAISED),
+            ("field/surface", FIELD_BORDER, SURFACE),
+            ("white/accent", ON_ACCENT, ACCENT),
+        ] {
+            println!("{name} {:.2}", contrast(fg, bg));
+        }
         assert!((contrast(Color32::WHITE, Color32::BLACK) - 21.0).abs() < 1e-9);
     }
 

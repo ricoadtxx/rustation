@@ -5,6 +5,11 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ## Unreleased
 
 ### Changed
+- Which lines are processed has changed. With strip adjustment off: if you changed the range of at least one survey line, only those lines are processed; otherwise all survey lines are. The checkboxes in the project tree are gone, and checks made in an existing project no longer apply unless strip adjustment is on, so such a project now processes all its survey lines and its old result is marked as out of date. With strip adjustment on, the lines checked in its dialog are processed, as before.
+- Desktop application: the open project has a clean tree with icons and a menu on every row; apart from "Process", its buttons are icons with tooltips. Output folder, adding by folder path, removing a flight and the flight result open as cards.
+- Desktop application: the timeline works on one line at a time: its range with handles, a dimension line, snapping to line borders that can be switched off, and reset.
+- Desktop application: the dark theme is now black with neutral greys on every screen.
+- A project file may now hold `fitted: true` in a line edit (a range that is only what the neighbouring lines leave).
 - Desktop application: the settings have the pages LiDAR, Camera and General. The calibration is chosen as a file from a list (the flight's own file is the default), its details show beside it, values typed by hand moved to an "advanced" section, and changes take effect only with Save.
 - Desktop application: "New project" opens a card over the home screen.
 - `rustation process --calib` and `--camera-calib` accept the calibration file itself as well as a folder with one file.

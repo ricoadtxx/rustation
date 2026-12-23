@@ -1,5 +1,5 @@
 //! What the user changed about the automatic segments of one flight: the range of a line, survey
-//! line or transit, and whether a line is processed. No egui. Only times, no positions.
+//! line or transit, and which lines a run processes. No egui. Only times, no positions.
 //!
 //! An entry is found again by a time inside its automatic segment, not by a number.
 
@@ -24,8 +24,11 @@ pub struct Edit {
     pub kind: Option<SegmentKind>,
     pub start: Option<GpsTime>,
     pub end: Option<GpsTime>,
-    /// Not processed.
+    /// Left out of strip adjustment runs.
     pub skip: bool,
+    /// `start` and `end` are only as much of the automatic range as the neighbour lines
+    /// leave: the user did not change the range.
+    pub fitted: bool,
 }
 
 impl Edit {
@@ -56,6 +59,8 @@ pub fn apply(track: &Track, edits: &[Edit]) -> Track {
         s.kind = e.kind.unwrap_or(s.kind);
         s.edited = e.kind.is_some() || e.start.is_some() || e.end.is_some();
         s.skip = e.skip && s.kind == SegmentKind::Survey;
+        s.ranged =
+            s.kind == SegmentKind::Survey && !e.fitted && (e.start.is_some() || e.end.is_some());
         if s.kind == SegmentKind::Survey {
             s.t0 = e.start.unwrap_or(s.t0);
             s.t1 = e.end.unwrap_or(s.t1);
@@ -126,6 +131,7 @@ fn change(edits: &mut Vec<Edit>, auto: &[TrackSegment], i: usize, with: impl FnO
             start: None,
             end: None,
             skip: false,
+            fitted: false,
         });
         edits.len() - 1
     });
@@ -176,10 +182,12 @@ pub fn set_range(edits: &mut Vec<Edit>, shown: &Track, i: usize, range: Option<S
             None => return,
         },
     };
+    let fitted = fit(shown, i, auto) == Some(range);
     let range = (range != auto).then_some(range);
     change(edits, &shown.auto, i, |e| {
         e.start = range.map(|r| r.0);
         e.end = range.map(|r| r.1);
+        e.fitted = fitted && range.is_some();
     });
 }
 
@@ -187,15 +195,23 @@ pub fn set_skip(edits: &mut Vec<Edit>, shown: &Track, i: usize, skip: bool) {
     change(edits, &shown.auto, i, |e| e.skip = skip);
 }
 
-/// Makes segment `i` a survey line, with the range it is shown with, or takes it out of them.
+/// Makes segment `i` a survey line, with its automatic range when the neighbour lines leave
+/// room for it and else what they leave of the range shown, or takes it out of the lines. Neither
+/// counts as a change of the range.
 pub fn set_survey(edits: &mut Vec<Edit>, shown: &Track, i: usize, survey: bool) {
     let (Some(auto), Some(now)) = (shown.auto.get(i), shown.segments.get(i)) else {
         return;
     };
     let was = auto.kind == SegmentKind::Survey;
     let (kind, range) = if survey {
-        let Some(range) = fit(shown, i, (now.t0, now.t1)) else {
-            return;
+        let whole = (auto.t0, auto.t1);
+        let range = if fit(shown, i, whole) == Some(whole) {
+            whole
+        } else {
+            match fit(shown, i, (now.t0, now.t1)) {
+                Some(range) => range,
+                None => return,
+            }
         };
         let range = (range != (auto.t0, auto.t1)).then_some(range);
         ((!was).then_some(SegmentKind::Survey), range)
@@ -207,6 +223,7 @@ pub fn set_survey(edits: &mut Vec<Edit>, shown: &Track, i: usize, survey: bool) 
         e.kind = kind;
         e.start = range.map(|r| r.0);
         e.end = range.map(|r| r.1);
+        e.fitted = range.is_some();
         e.skip = false;
     });
 }
@@ -233,6 +250,7 @@ pub fn revert(edits: &mut Vec<Edit>, shown: &Track, i: usize) {
     if let Some(range) = range.filter(|&r| r != want) {
         change(edits, &shown.auto, i, |e| {
             (e.start, e.end) = (Some(range.0), Some(range.1));
+            e.fitted = true;
         });
     }
 }
@@ -242,10 +260,27 @@ pub fn revert(edits: &mut Vec<Edit>, shown: &Track, i: usize) {
 pub enum Blocked {
     /// The user changed lines and the trajectory is not there.
     NoTrack,
-    /// No survey line is left checked.
+    /// No line is left to process.
     NoLine,
     /// Strip adjustment compares lines and only one is checked.
     OneLine,
+}
+
+/// The survey lines a run processes, with their index. With strip adjustment: those checked in
+/// its dialog. Without: those whose range the user changed, or all when none was.
+pub fn processed(track: &Track, adjust: bool) -> Vec<(usize, &TrackSegment)> {
+    let mut lines: Vec<_> = track
+        .segments
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.kind == SegmentKind::Survey && s.t1 > s.t0)
+        .collect();
+    if adjust {
+        lines.retain(|(_, s)| !s.skip);
+    } else if lines.iter().any(|(_, s)| s.ranged) {
+        lines.retain(|(_, s)| s.ranged);
+    }
+    lines
 }
 
 /// The `--lines` rows of a run; `None` lets the pipeline detect the lines. `track` has `edits`
@@ -255,17 +290,21 @@ pub fn run_lines(
     edits: &[Edit],
     adjust: bool,
 ) -> Result<Option<Vec<String>>, Blocked> {
+    // without adjustment a check in its dialog changes nothing
+    let none = edits
+        .iter()
+        .all(|e| !adjust && e.kind.is_none() && e.start.is_none() && e.end.is_none());
     let Some(track) = track else {
-        return if edits.is_empty() {
+        return if none {
             Ok(None)
         } else {
             Err(Blocked::NoTrack)
         };
     };
-    if edits.is_empty() && !track.auto.iter().any(|s| s.kind == SegmentKind::Survey) {
+    if none && !track.auto.iter().any(|s| s.kind == SegmentKind::Survey) {
         return Ok(None);
     }
-    let rows = lines_rows(track);
+    let rows = lines_rows(track, adjust);
     if rows.is_empty() {
         return Err(Blocked::NoLine);
     }
@@ -275,13 +314,13 @@ pub fn run_lines(
     Ok(Some(rows))
 }
 
-/// Whether a result made from the rows `used` is not of the lines shown now. Without a record,
-/// the result was made from the automatic lines.
-pub fn stale(track: &Track, used: Option<&[String]>) -> bool {
-    let now = lines_rows(track);
+/// Whether a result made from the rows `used` is not of the lines a run would take now. Without
+/// a record, the result was made from the automatic lines.
+pub fn stale(track: &Track, used: Option<&[String]>, adjust: bool) -> bool {
+    let now = lines_rows(track, adjust);
     match used {
         Some(used) => used != now,
-        None => now != lines_rows(&apply(track, &[])),
+        None => now != lines_rows(&apply(track, &[]), adjust),
     }
 }
 
@@ -291,13 +330,11 @@ fn gps_seconds(t: GpsTime) -> String {
     format!("{}.{:09}", ns / 1_000_000_000, ns % 1_000_000_000)
 }
 
-/// The rows of the `--lines` file: the processed survey lines in time order.
-pub fn lines_rows(track: &Track) -> Vec<String> {
-    track
-        .segments
-        .iter()
-        .filter(|s| s.kind == SegmentKind::Survey && !s.skip && s.t1 > s.t0)
-        .map(|s| format!("{} {}", gps_seconds(s.t0), gps_seconds(s.t1)))
+/// The rows of the `--lines` file: the [`processed`] lines in time order.
+pub fn lines_rows(track: &Track, adjust: bool) -> Vec<String> {
+    processed(track, adjust)
+        .into_iter()
+        .map(|(_, s)| format!("{} {}", gps_seconds(s.t0), gps_seconds(s.t1)))
         .collect()
 }
 
@@ -386,8 +423,10 @@ pub(crate) fn to_yaml(edits: &[Edit]) -> Yaml {
                 yaml::put(&mut h, key, Yaml::Integer(t.as_ns()));
             }
         }
-        if e.skip {
-            yaml::put(&mut h, "skip", Yaml::Boolean(true));
+        for (key, on) in [("skip", e.skip), ("fitted", e.fitted)] {
+            if on {
+                yaml::put(&mut h, key, Yaml::Boolean(true));
+            }
         }
         Yaml::Hash(h)
     };
@@ -408,16 +447,17 @@ pub(crate) fn from_yaml(list: &Yaml) -> Option<Vec<Edit>> {
             Some(v) if v.as_str() == Some(TRANSIT) => Some(SegmentKind::Transit),
             Some(_) => return None,
         };
-        let skip = match yaml::get(h, "skip") {
-            None => false,
-            Some(v) => v.as_bool()?,
+        let flag = |key| match yaml::get(h, key) {
+            None => Some(false),
+            Some(v) => v.as_bool(),
         };
         Some(Edit {
             at: time("at")??,
             kind,
             start: time("start")?,
             end: time("end")?,
-            skip,
+            skip: flag("skip")?,
+            fitted: flag("fitted")?,
         })
     };
     list.as_vec()?.iter().map(entry).collect()
@@ -463,7 +503,7 @@ mod tests {
         assert_eq!(lines(&t).len(), 3);
         let shown = apply(&t, &[]);
         assert_eq!(shown.segments, *t.auto);
-        assert_eq!(lines_rows(&shown).len(), 3);
+        assert_eq!(lines_rows(&shown, false).len(), 3);
     }
 
     #[test]
@@ -508,7 +548,7 @@ mod tests {
         let shown = apply(&t, &edits);
         assert_eq!(shown.segments[turn].number, 2);
         assert_eq!(shown.segments[b].number, 3);
-        assert_eq!(lines_rows(&shown).len(), 4);
+        assert_eq!(lines_rows(&shown, false).len(), 4);
         let shown = apply(&t, &edits);
         set_survey(&mut edits, &shown, turn, false);
         assert!(edits.is_empty());
@@ -520,7 +560,9 @@ mod tests {
         assert_eq!(shown.segments[a].kind, Transit);
         assert_eq!(shown.segments[b].number, 1);
         assert!(shown.segments[c].skip && shown.segments[c].number == 2);
-        assert_eq!(lines_rows(&shown).len(), 1);
+        assert_eq!(lines_rows(&shown, true).len(), 1);
+        // the check counts only for strip adjustment
+        assert_eq!(lines_rows(&shown, false).len(), 2);
         let shown = apply(&t, &edits);
         revert(&mut edits, &shown, a);
         set_skip(&mut edits, &t, c, false);
@@ -532,6 +574,7 @@ mod tests {
             start: None,
             end: None,
             skip: true,
+            fitted: false,
         };
         assert_eq!(apply(&t, &[lost]).segments, *t.auto);
     }
@@ -612,35 +655,104 @@ mod tests {
     }
 
     #[test]
+    fn without_adjustment_only_changed_ranges_narrow_the_run() {
+        let t = track();
+        let [a, b, c] = lines(&t)[..] else {
+            panic!("three lines");
+        };
+        let chosen = |t: &Track, adjust| -> Vec<usize> {
+            processed(t, adjust).into_iter().map(|(i, _)| i).collect()
+        };
+        let all = lines_rows(&t, false);
+        let mut edits = Vec::new();
+        assert_eq!(chosen(&t, false), [a, b, c]);
+        assert!(!stale(&t, None, false) && !stale(&t, None, true));
+        // one range changed: only that line; adjustment ignores this rule
+        let auto = t.segments[b];
+        set_range(&mut edits, &t, b, Some((secs(auto.t0, 5.0), auto.t1)));
+        let one = apply(&t, &edits);
+        assert_eq!(chosen(&one, false), [b]);
+        assert_eq!(chosen(&one, true), [a, b, c]);
+        assert!(stale(&one, None, false) && stale(&one, Some(&all), false));
+        assert!(!stale(&one, Some(&lines_rows(&one, false)), false));
+        // the other mode takes other lines
+        assert!(stale(&one, Some(&lines_rows(&one, false)), true));
+        // changed and reset: all again
+        set_range(&mut edits, &one, b, None);
+        assert!(edits.is_empty());
+        // a turn made a line, and a line taken out and put back, changed no range
+        let turn = a + 1;
+        set_survey(&mut edits, &t, turn, true);
+        let made = apply(&t, &edits);
+        assert_eq!(chosen(&made, false), [a, turn, b, c]);
+        set_survey(&mut edits, &made, b, false);
+        let out = apply(&t, &edits);
+        assert_eq!(chosen(&out, false), [a, turn, c]);
+        set_survey(&mut edits, &out, b, true);
+        assert_eq!(chosen(&apply(&t, &edits), false), [a, turn, b, c]);
+    }
+
+    #[test]
+    fn a_line_trimmed_by_its_neighbour_did_not_change() {
+        let t = track();
+        let [a, b, _] = lines(&t)[..] else {
+            panic!("three lines");
+        };
+        let mut edits = Vec::new();
+        let end = t.segments[a].t1;
+        // a takes less, b takes the room, a is put back as far as it goes
+        set_range(
+            &mut edits,
+            &t,
+            a,
+            Some((t.segments[a].t0, secs(end, -30.0))),
+        );
+        let shown = apply(&t, &edits);
+        set_range(
+            &mut edits,
+            &shown,
+            b,
+            Some((secs(end, -20.0), t.segments[b].t1)),
+        );
+        let shown = apply(&t, &edits);
+        set_range(&mut edits, &shown, a, None);
+        let back = apply(&t, &edits);
+        assert_eq!(back.segments[a].t1, plus(secs(end, -20.0), -1));
+        let chosen: Vec<_> = processed(&back, false).iter().map(|l| l.0).collect();
+        assert_eq!(chosen, [b]);
+        // nor does touching it without moving it
+        let range = (back.segments[a].t0, back.segments[a].t1);
+        set_range(&mut edits, &back, a, Some(range));
+        assert!(!apply(&t, &edits).segments[a].ranged);
+    }
+
+    #[test]
     fn a_run_without_the_chosen_lines_is_refused() {
         let t = track();
-        let [a, ..] = lines(&t)[..] else {
+        let [a, b, _] = lines(&t)[..] else {
             panic!("three lines");
         };
         let mut edits = Vec::new();
         assert_eq!(run_lines(None, &edits, false), Ok(None));
-        assert!(!stale(&t, None));
         set_skip(&mut edits, &t, a, true);
-        assert_eq!(run_lines(None, &edits, false), Err(Blocked::NoTrack));
+        assert_eq!(run_lines(None, &edits, false), Ok(None));
+        assert_eq!(run_lines(None, &edits, true), Err(Blocked::NoTrack));
         let shown = apply(&t, &edits);
         assert_eq!(
             run_lines(Some(&shown), &edits, false),
-            Ok(Some(lines_rows(&shown)))
+            Ok(Some(lines_rows(&t, false)))
         );
-        assert!(stale(&shown, None));
-        assert!(!stale(&shown, Some(&lines_rows(&shown))));
-        assert!(stale(&shown, Some(&lines_rows(&t))));
+        assert!(!stale(&shown, None, false));
+        assert!(stale(&shown, None, true));
         // two lines are left: enough for an adjustment, one is not
         assert!(run_lines(Some(&shown), &edits, true).is_ok());
-        let [_, b, _] = lines(&t)[..] else {
-            panic!("three lines");
-        };
         set_skip(&mut edits, &t, b, true);
         let one = apply(&t, &edits);
         assert_eq!(run_lines(Some(&one), &edits, true), Err(Blocked::OneLine));
         assert!(run_lines(Some(&one), &edits, false).is_ok());
         for i in lines(&t) {
-            set_skip(&mut edits, &t, i, true);
+            let shown = apply(&t, &edits);
+            set_survey(&mut edits, &shown, i, false);
         }
         let shown = apply(&t, &edits);
         assert_eq!(run_lines(Some(&shown), &edits, false), Err(Blocked::NoLine));
@@ -664,6 +776,7 @@ mod tests {
             start: Some(GpsTime::from_ns(1_450_000_000_000_000_001)),
             end: None,
             skip: true,
+            fitted: true,
         }];
         assert_eq!(from_yaml(&to_yaml(&edits)), Some(edits));
         assert_eq!(from_yaml(&Yaml::Array(vec![Yaml::Integer(1)])), None);

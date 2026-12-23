@@ -282,6 +282,7 @@ mod tests {
             length_m: 0.0,
             edited: false,
             skip: false,
+            ranged: false,
         };
         let track = [line(1, 0, 10), line(2, 20, 30), line(3, 39, 52)];
         let numbers = line_numbers(&cloud, origin, &track);

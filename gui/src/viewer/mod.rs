@@ -16,7 +16,7 @@ use eframe::egui::{
 };
 use eframe::egui_wgpu::{self, wgpu};
 
-use crate::edits::Grip;
+use crate::edits::{self, Grip};
 use crate::style::{self, Icon};
 use crate::text::{self, Lang, Text};
 use crate::track::{self, Track};
@@ -111,6 +111,10 @@ pub struct Viewer {
     info: Vec<(String, String)>,
     drag: Option<Drag>,
     request: Option<Request>,
+    /// Whether dragged ends of a range go to the borders of the survey lines.
+    snap: bool,
+    /// Whether runs of this flight use strip adjustment, which decides the lines they take.
+    adjust: bool,
 }
 
 impl Viewer {
@@ -137,6 +141,8 @@ impl Viewer {
             info: Vec::new(),
             drag: None,
             request: None,
+            snap: true,
+            adjust: false,
         }
     }
 
@@ -197,9 +203,21 @@ impl Viewer {
         self.track.as_ref().and(self.selected)
     }
 
-    /// Isolates a segment of the track, or shows all if it already is.
+    /// Isolates a segment of the track, or shows all if it already is. A survey line gets the
+    /// playhead in its middle.
     pub fn toggle(&mut self, segment: usize) {
         self.selected = (self.selected != Some(segment)).then_some(segment);
+        let line = self.selected.and(self.track.as_ref()).and_then(|t| {
+            let s = t.segments.get(segment)?;
+            (s.kind == TrackKind::Survey).then_some((t.start(), s.t0, s.t1))
+        });
+        if let Some((start, t0, t1)) = line {
+            self.playhead = (track::seconds(start, t0) + track::seconds(start, t1)) / 2.0;
+        }
+    }
+
+    pub fn set_adjust(&mut self, adjust: bool) {
+        self.adjust = adjust;
     }
 
     pub fn show_all(&mut self) {
@@ -407,6 +425,15 @@ impl Viewer {
             && self.track.as_ref().is_some_and(|t| i < t.segments.len())
         {
             self.toggle(i);
+            // the playhead goes where the line was clicked
+            if let (Some(t), Some(at)) = (&self.track, response.interact_pointer_pos())
+                && self.selected == Some(i)
+                && let Some(s) = t.segments.get(i)
+                && let Some(share) = share_at(&pieces[i], at)
+            {
+                let since = |t_| track::seconds(t.start(), t_);
+                self.playhead = since(s.t0) + f64::from(share) * track::seconds(s.t0, s.t1);
+            }
         }
         self.draw_grid(ui, &projector);
         self.draw(ui, rect);
@@ -626,12 +653,12 @@ impl Viewer {
             }
         }
         let active = self.selected;
-        let survey = |i: usize| {
-            track
-                .segments
-                .get(i)
-                .is_some_and(|s| s.kind == TrackKind::Survey && !s.skip)
-        };
+        // the lines a run would take stand out
+        let processed: Vec<usize> = edits::processed(track, self.adjust)
+            .into_iter()
+            .map(|l| l.0)
+            .collect();
+        let survey = |i: usize| processed.contains(&i);
         // turns below lines, the hovered and the active one on top
         let mut order: Vec<usize> = (0..pieces.len()).collect();
         order.sort_by_key(|&i| (active == Some(i), hovered == Some(i), survey(i)));
@@ -778,7 +805,7 @@ impl Viewer {
                 let current = ColorMode::resolve(self.mode, has_color);
                 let name = modes.iter().find(|m| m.0 == current).map(|m| m.1);
                 let name = name.map_or("", |n| n.get(lang));
-                combo(ui, "colour", Text::ColorBy.get(lang), name, |ui| {
+                menu_button(ui, Icon::Palette, Text::ColorBy.get(lang), name, |ui| {
                     for (mode, name) in modes {
                         if (has_color || mode != ColorMode::Rgb)
                             && ui
@@ -796,17 +823,12 @@ impl Viewer {
                 ];
                 let name = sizes.iter().find(|s| s.0 == self.point_size).map(|s| s.1);
                 let name = name.map_or("", |n| n.get(lang));
-                combo(
-                    ui,
-                    "point size",
-                    Text::PointSizeName.get(lang),
-                    name,
-                    |ui| {
-                        for (size, name) in sizes {
-                            ui.selectable_value(&mut self.point_size, size, name.get(lang));
-                        }
-                    },
-                );
+                let title = Text::PointSizeName.get(lang);
+                menu_button(ui, Icon::PointSize, title, name, |ui| {
+                    for (size, name) in sizes {
+                        ui.selectable_value(&mut self.point_size, size, name.get(lang));
+                    }
+                });
             });
         })
     }
@@ -826,21 +848,29 @@ impl Viewer {
         }
         let mut toggle = false;
         Self::overlay(ui, area, "info", Align2::RIGHT_TOP, |ui| {
+            let margins = style::CARD_MARGIN.sum().x;
+            if open {
+                ui.set_width(style::INFO_WIDTH.min(area.width() - 2.0 * INSET) - margins);
+            }
+            ui.horizontal(|ui| {
+                style::card_title(ui, Text::InfoTitle.get(lang));
+                let (icon, name) = if open {
+                    (Icon::Minus, Text::InfoClose)
+                } else {
+                    (Icon::Plus, Text::InfoOpen)
+                };
+                let button = |ui: &mut Ui| style::small_button(ui, icon, name.get(lang)).clicked();
+                toggle = if open {
+                    let end = egui::Layout::right_to_left(egui::Align::Center);
+                    ui.with_layout(end, button).inner
+                } else {
+                    button(ui)
+                };
+            });
             if !open {
-                toggle = ui.button(Text::InfoOpen.get(lang)).clicked();
                 return;
             }
-            let margins = style::CARD_MARGIN.sum().x;
-            ui.set_width(style::INFO_WIDTH.min(area.width() - 2.0 * INSET) - margins);
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let close = ui.button(Text::InfoClose.get(lang));
-                    toggle = close.clicked();
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
-                    });
-                });
-            });
+            ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
             let height = (area.height() * style::INFO_HEIGHT_SHARE).max(style::FONT_HOME);
             egui::ScrollArea::vertical()
                 .id_salt("info rows")
@@ -872,13 +902,19 @@ impl Viewer {
             return;
         };
         Self::overlay(ui, rect, "active line", Align2::LEFT_BOTTOM, |ui| {
+            style::card_title(ui, Text::ActiveTitle.get(lang));
             ui.label(RichText::new(text::track_name(s.kind, s.number)).strong());
             for line in text::track_facts(lang, s, track::seconds(track.start(), s.t0)) {
                 ui.label(RichText::new(line).small());
             }
-            let marks = text::marks(lang, s);
-            if let Some(marks) = marks.strip_prefix(", ") {
-                ui.label(RichText::new(marks).small().color(style::WARN));
+            if s.edited {
+                let mark = RichText::new(Text::Edited.get(lang)).small();
+                ui.label(mark.color(style::EDITED));
+            }
+            let mut lines = edits::processed(track, self.adjust).into_iter();
+            if s.kind == TrackKind::Survey && !lines.any(|l| l.0 == i) {
+                let mark = RichText::new(Text::NotTaken.get(lang)).small();
+                ui.label(mark.color(style::WARN));
             }
         });
     }
@@ -896,20 +932,25 @@ impl Viewer {
             return;
         }
         let lines = self.line_legend();
+        let title = |ui: &mut Ui, name: Text| {
+            style::card_title(ui, &name.get(lang).to_uppercase());
+        };
         let contents = |ui: &mut Ui| match mode {
             ColorMode::Height => {
-                ui.label(Text::ColorHeight.get(lang));
+                ui.set_width(style::LEGEND_WIDTH);
+                title(ui, Text::ColorHeight);
                 let z = |v: f32| format!("{:.1} m", info.origin[2] + f64::from(v));
                 gradient(ui, &HEIGHT_RAMP, z(info.height.0), z(info.height.1));
             }
             ColorMode::Intensity => {
-                ui.label(Text::ColorIntensity.get(lang));
+                ui.set_width(style::LEGEND_WIDTH);
+                title(ui, Text::ColorIntensity);
                 let (lo, hi) = info.intensity;
                 let stops = INTENSITY_GREY.map(|v| [v; 3]);
                 gradient(ui, &stops, format!("{lo:.0}"), format!("{hi:.0}"));
             }
             ColorMode::FlightLine => {
-                ui.label(Text::ColorLine.get(lang));
+                title(ui, Text::ColorLine);
                 for (slot, label) in lines.iter().take(LEGEND_LINES) {
                     swatch(ui, *slot, label);
                 }
@@ -918,14 +959,12 @@ impl Viewer {
                 }
             }
             ColorMode::ReturnNumber => {
-                ui.label(Text::ColorReturn.get(lang));
+                title(ui, Text::ColorReturn);
                 for n in 1..=info.max_return {
                     swatch(ui, usize::from(n) - 1, &n.to_string());
                 }
             }
-            ColorMode::Rgb => {
-                ui.label(Text::ColorRgb.get(lang));
-            }
+            ColorMode::Rgb => title(ui, Text::ColorRgb),
         };
         Self::overlay(ui, rect, "legend", Align2::RIGHT_BOTTOM, |ui| {
             egui::ScrollArea::vertical()
@@ -951,17 +990,20 @@ fn pick(pieces: &Pieces, at: Pos2) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
-/// A combo box with a name for screen readers.
-fn combo(ui: &mut Ui, id: &str, name: &str, current: &str, add: impl FnOnce(&mut Ui)) {
-    let response = egui::ComboBox::from_id_salt(id)
-        .selected_text(current)
-        .width(style::COMBO_WIDTH)
-        .show_ui(ui, add)
-        .response;
-    let enabled = ui.is_enabled();
+/// The share of its segment's time of the piece nearest to `at`.
+fn share_at(pieces: &[(f32, [Pos2; 2])], at: Pos2) -> Option<f32> {
+    pieces
+        .iter()
+        .min_by(|a, b| overlay::distance(at, a.1).total_cmp(&overlay::distance(at, b.1)))
+        .map(|p| p.0)
+}
+
+/// An icon button of the view bar that opens a menu of choices. Its tooltip and accessible name
+/// hold the current one.
+fn menu_button(ui: &mut Ui, icon: Icon, name: &str, current: &str, add: impl FnOnce(&mut Ui)) {
     let label = format!("{name}: {current}");
-    response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, enabled, &label));
-    response.on_hover_text(name);
+    let response = style::view_button(ui, icon, &label, false);
+    egui::Popup::menu(&response).show(add);
 }
 
 fn color32([r, g, b]: [u8; 3]) -> Color32 {
@@ -969,7 +1011,8 @@ fn color32([r, g, b]: [u8; 3]) -> Color32 {
 }
 
 fn gradient(ui: &mut Ui, stops: &[[u8; 3]], low: String, high: String) {
-    let (bar, _) = ui.allocate_exact_size(style::GRADIENT, Sense::hover());
+    let size = vec2(ui.available_width(), style::GRADIENT_HEIGHT);
+    let (bar, _) = ui.allocate_exact_size(size, Sense::hover());
     let mut mesh = Mesh::default();
     for (i, &stop) in stops.iter().enumerate() {
         let x = bar.left() + bar.width() * i as f32 / (stops.len() - 1) as f32;
@@ -982,7 +1025,12 @@ fn gradient(ui: &mut Ui, stops: &[[u8; 3]], low: String, high: String) {
         }
     }
     ui.painter().add(Shape::mesh(mesh));
-    ui.label(RichText::new(format!("{low} .. {high}")).small());
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(low).small());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(high).small());
+        });
+    });
 }
 
 fn swatch(ui: &mut Ui, index: usize, label: &str) {
