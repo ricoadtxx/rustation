@@ -735,6 +735,35 @@ impl Project {
         valid_name(folder).then(|| output.join(folder).join(format!("{}.laz", f.name)))
     }
 
+    /// The UTM zone of the 3D view, and the flights whose results it shows: the selected one
+    /// first, then those of its zone in project order. The zone is that of the selected flight's
+    /// report, else `track_epsg` (its track's), else that of the first result. A selected result
+    /// of unknown zone is shown alone.
+    pub fn drawn_flights(
+        &self,
+        selected: usize,
+        track_epsg: Option<u32>,
+    ) -> (Option<u32>, Vec<usize>) {
+        let Some(flight) = self.flights.get(selected) else {
+            return (None, Vec::new());
+        };
+        let own = self.result_file(selected).is_some();
+        let zone = flight.epsg().or(track_epsg);
+        if own && flight.epsg().is_none() {
+            return (zone, vec![selected]);
+        }
+        let results = || {
+            let flights = self.flights.iter().enumerate();
+            flights.filter(|&(i, _)| self.result_file(i).is_some())
+        };
+        let zone = zone.or_else(|| results().find_map(|(_, f)| f.epsg()));
+        let others = results()
+            .filter(|&(i, f)| i != selected && zone.is_some() && f.epsg() == zone)
+            .map(|(i, _)| i);
+        let drawn = own.then_some(selected).into_iter().chain(others);
+        (zone, drawn.collect())
+    }
+
     /// The thinned copy of that result which `process` writes for the 3D view, and the number of
     /// points of the whole cloud. `None` when the report does not give the number; the file
     /// itself may be missing (results of earlier versions).
@@ -954,6 +983,35 @@ pub(crate) mod tests {
             .collect();
         let dropped = [files, vec![dir.clone(), other.clone()]].concat();
         assert_eq!(dropped_folders(dropped), [dir, other]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_view_holds_the_results_of_one_zone_with_the_selected_one_first() {
+        let root = temp("drawn");
+        let mut p = Project::create(&root.join("p"), "p").unwrap();
+        for name in ["a", "b", "c", "d", "e"] {
+            p.add_flight(&flight(&root, name)).unwrap();
+        }
+        let done = |crs: Option<u32>| {
+            let crs = crs.map(|c| format!("crs: EPSG:{c}"));
+            crs.into_iter()
+                .chain([format!("{OUTPUT}run")])
+                .collect::<Vec<_>>()
+        };
+        // two zones, one result of unknown zone, one flight without a result
+        p.flights[0].report = done(Some(32_601));
+        p.flights[1].report = done(Some(32_602));
+        p.flights[2].report = done(Some(32_601));
+        p.flights[3].report = done(None);
+        assert_eq!(p.drawn_flights(2, None), (Some(32_601), vec![2, 0]));
+        assert_eq!(p.drawn_flights(1, Some(32_601)), (Some(32_602), vec![1]));
+        assert_eq!(p.drawn_flights(3, Some(32_601)), (Some(32_601), vec![3]));
+        assert_eq!(p.drawn_flights(3, None), (None, vec![3]));
+        // no result of its own: the zone of its track, else of the first result
+        assert_eq!(p.drawn_flights(4, Some(32_602)), (Some(32_602), vec![1]));
+        assert_eq!(p.drawn_flights(4, None), (Some(32_601), vec![0, 2]));
+        assert_eq!(p.drawn_flights(9, None), (None, vec![]));
         std::fs::remove_dir_all(root).unwrap();
     }
 

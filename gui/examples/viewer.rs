@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use eframe::egui;
 use rustation_gui::style;
 use rustation_gui::text::Lang;
-use rustation_gui::viewer::Viewer;
+use rustation_gui::viewer::{Viewer, Wanted};
 use rustation_lasio::{Options, Point, Writer};
 use rustation_time::GpsTime;
 
@@ -49,10 +49,17 @@ fn synthetic() -> Result<PathBuf, Box<dyn Error>> {
     Ok(path)
 }
 
-struct App(Viewer);
+struct App(Viewer, PathBuf);
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let wanted = Wanted {
+            flight: self.1.clone(),
+            path: self.1.clone(),
+            view: None,
+        };
+        self.0.set_flight(Some(&self.1), None, Vec::new());
+        self.0.set_clouds(ui.ctx(), None, vec![wanted]);
         if self.0.has_timeline() {
             egui::Panel::bottom("timeline")
                 .resizable(true)
@@ -85,9 +92,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .wgpu_render_state
                 .as_ref()
                 .ok_or("wgpu backend required")?;
-            let mut viewer = Viewer::new(rs);
-            viewer.load(&cc.egui_ctx, path, None);
-            Ok(Box::new(App(viewer)))
+            Ok(Box::new(App(Viewer::new(rs), path)))
         }),
     )?;
     Ok(())

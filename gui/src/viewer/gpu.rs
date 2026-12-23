@@ -14,7 +14,13 @@ const CHUNK: usize = 2_000_000;
 /// [`Uniforms::new`]'s `shown` when nothing is isolated: one bit per segment index.
 pub const ALL_SEGMENTS: [u32; 8] = [u32::MAX; 8];
 
-pub type Chunks = Vec<(wgpu::Buffer, u32)>;
+/// A cloud on the GPU. Each has uniforms of its own: egui prepares every draw of a frame before
+/// it paints one.
+pub struct Cloud {
+    chunks: Vec<(wgpu::Buffer, u32)>,
+    uniforms: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -85,12 +91,11 @@ impl Uniforms {
     }
 }
 
-/// Created once per viewer; loading a cloud only makes new vertex buffers.
+/// Created once per viewer; loading a cloud only makes its buffers.
 pub struct Pipeline {
     quads: wgpu::RenderPipeline,
     points: wgpu::RenderPipeline,
-    uniforms: wgpu::Buffer,
-    bind: wgpu::BindGroup,
+    layout: wgpu::BindGroupLayout,
 }
 
 impl Pipeline {
@@ -98,12 +103,6 @@ impl Pipeline {
     pub fn new(rs: &egui_wgpu::RenderState) -> Self {
         let device = &rs.device;
         let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("cloud uniforms"),
-            size: size_of::<Uniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cloud"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -115,14 +114,6 @@ impl Pipeline {
                     min_binding_size: None,
                 },
                 count: None,
-            }],
-        });
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("cloud"),
-            layout: &layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniforms.as_entire_binding(),
             }],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -181,15 +172,14 @@ impl Pipeline {
                 wgpu::VertexStepMode::Vertex,
                 wgpu::PrimitiveTopology::PointList,
             ),
-            uniforms,
-            bind,
+            layout,
         }
     }
 }
 
 /// Uploads in chunks. Callable from a worker thread.
-pub fn upload(device: &wgpu::Device, vertices: &[Vertex]) -> Chunks {
-    vertices
+pub fn upload(device: &wgpu::Device, pipeline: &Pipeline, vertices: &[Vertex]) -> Cloud {
+    let chunks = vertices
         .chunks(CHUNK)
         .map(|chunk| {
             let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -199,13 +189,32 @@ pub fn upload(device: &wgpu::Device, vertices: &[Vertex]) -> Chunks {
             });
             (buffer, chunk.len() as u32)
         })
-        .collect()
+        .collect();
+    let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("cloud uniforms"),
+        size: size_of::<Uniforms>() as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("cloud"),
+        layout: &pipeline.layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniforms.as_entire_binding(),
+        }],
+    });
+    Cloud {
+        chunks,
+        uniforms,
+        bind,
+    }
 }
 
 /// One frame's draw. It owns handles to everything, so dropping the viewer frees the GPU.
 pub struct Draw {
     pub pipeline: Arc<Pipeline>,
-    pub chunks: Arc<Chunks>,
+    pub cloud: Arc<Cloud>,
     pub uniforms: Uniforms,
     /// Single-pixel points instead of quads.
     pub single_pixel: bool,
@@ -220,11 +229,7 @@ impl egui_wgpu::CallbackTrait for Draw {
         _encoder: &mut wgpu::CommandEncoder,
         _resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        queue.write_buffer(
-            &self.pipeline.uniforms,
-            0,
-            bytemuck::bytes_of(&self.uniforms),
-        );
+        queue.write_buffer(&self.cloud.uniforms, 0, bytemuck::bytes_of(&self.uniforms));
         Vec::new()
     }
 
@@ -239,8 +244,8 @@ impl egui_wgpu::CallbackTrait for Draw {
         } else {
             &self.pipeline.quads
         });
-        pass.set_bind_group(0, &self.pipeline.bind, &[]);
-        for (buffer, len) in self.chunks.iter() {
+        pass.set_bind_group(0, &self.cloud.bind, &[]);
+        for (buffer, len) in &self.cloud.chunks {
             pass.set_vertex_buffer(0, buffer.slice(..));
             if self.single_pixel {
                 pass.draw(0..*len, 0..1);
