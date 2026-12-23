@@ -10,6 +10,7 @@ use crate::error::GnssError;
 use crate::pos::{PosSummary, read_pos, summarize};
 use crate::rinex::{has_snr, obs_span};
 use crate::rtklib::{Rtklib, Tool, native};
+use crate::status::stat_path;
 use crate::tolerance::POS_SPAN_NS;
 
 fn no_output(reason: impl Into<String>) -> GnssError {
@@ -30,7 +31,7 @@ fn remove_if_exists(p: &Path) -> Result<(), GnssError> {
 }
 
 /// Run PPK of the rover against the base. Writes `<out_pos>.conf` (it holds the base position;
-/// treat it like the data), then runs `rnx2rtkp -k <conf> -o <out_pos> rover base navs...`.
+/// treat it like the data; so is the status file at [`stat_path`], which RTKLIB writes), then runs `rnx2rtkp -k <conf> -o <out_pos> rover base navs...`.
 /// The SNR mask is switched off if the rover or base observations carry no SNR.
 ///
 /// Success is judged from the `.pos`: it parses, has epochs, and lies within the rover
@@ -86,6 +87,7 @@ pub fn rnx2rtkp_with_progress(
         source,
     })?;
     remove_if_exists(out_pos)?;
+    remove_if_exists(&stat_path(out_pos))?;
 
     let mut args: Vec<&std::ffi::OsStr> = vec![
         "-k".as_ref(),

@@ -11,8 +11,10 @@ publish.workspace = true
 [dependencies]
 rustation-parse = { path = "../parse" }
 rustation-time = { path = "../time" }
+nalgebra.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 rustation-testdata = { path = "../testdata" }
 
 [lints]

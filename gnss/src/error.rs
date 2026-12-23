@@ -67,6 +67,13 @@ pub enum GnssError {
         /// What is wrong.
         reason: &'static str,
     },
+    /// A `$SAT` line of the status file is malformed. Only the line number is given.
+    Status {
+        /// 1-based line number.
+        line: usize,
+        /// What is wrong.
+        reason: &'static str,
+    },
     /// A configuration value is out of range.
     BadConfig(&'static str),
 }
@@ -86,6 +93,7 @@ impl fmt::Display for GnssError {
             Self::Sbg(e) => write!(f, "sbg: {e}"),
             Self::Rinex { path, reason } => write!(f, "{}: RINEX {reason}", path.display()),
             Self::Pos { line, reason } => write!(f, ".pos line {line}: {reason}"),
+            Self::Status { line, reason } => write!(f, ".stat line {line}: {reason}"),
             Self::BadConfig(reason) => write!(f, "bad PPK config: {reason}"),
         }
     }
