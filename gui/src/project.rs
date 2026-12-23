@@ -573,12 +573,12 @@ impl Project {
         options::canonical(&all)
     }
 
-    /// A finished flight whose result was made with other options.
     /// Whether a run of flight `i` uses strip adjustment.
     pub fn adjusts(&self, i: usize) -> bool {
         options::get(&self.effective(i), Field::Adjust) == "yes"
     }
 
+    /// A finished flight whose result was made with other options.
     pub fn outdated(&self, i: usize) -> bool {
         self.flights.get(i).is_some_and(|f| {
             f.state == State::Done && options::canonical(&f.used) != self.effective(i)
