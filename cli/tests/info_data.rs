@@ -46,8 +46,8 @@ fn sample1() {
 }
 
 #[test]
-fn sample6() {
-    folder("sample6", "YS-20261219-023708");
+fn sample2() {
+    folder("sample2", "YS-20261219-023708");
 }
 
 /// Calibration is shared by both flights in `calibration/`.

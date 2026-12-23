@@ -20,7 +20,7 @@ const STRIDE: usize = 4;
 /// Aircraft distance from the flight's middle position, metres, within which packets are used.
 const RADIUS_M: f64 = 150.0;
 /// The expected axis map must have a median spread below this fraction of the runner-up's.
-/// Measured ratios are 0.04 (sample1) and 0.10 (sample6), see `docs/research/georef-axis.md`.
+/// Measured ratios are 0.04 (sample1) and 0.10 (sample2), see `docs/research/georef-axis.md`.
 const AXIS_MARGIN_RATIO: f64 = 0.3;
 /// Same physical filter as `examples/axis_search.rs`: sensor -Y points at least this far down.
 const MIN_DOWN: f64 = 0.5;
@@ -124,6 +124,6 @@ fn sample1_axis_map_and_utc_win() {
 }
 
 #[test]
-fn sample6_axis_map_and_utc_win() {
-    check("sample6");
+fn sample2_axis_map_and_utc_win() {
+    check("sample2");
 }

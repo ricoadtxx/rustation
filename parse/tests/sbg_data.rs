@@ -85,6 +85,6 @@ fn sample1() {
 }
 
 #[test]
-fn sample6() {
-    check("sample6/YS-20261219-023708.sbg");
+fn sample2() {
+    check("sample2/YS-20261219-023708.sbg");
 }
