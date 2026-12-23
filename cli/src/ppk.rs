@@ -15,7 +15,7 @@ use rustation_geo::wgs84::{Geodetic, ecef_to_geodetic};
 use rustation_geo::{Trajectory, survey_lines, trajectory_from_sbg};
 use rustation_gnss::{
     BasePosition, PpkConfig, Quality, Rtklib, antenna_delta, convbin, extract_ubx, has_snr,
-    l1_snr_below, read_pos, rnx2rtkp, summarize, summarize_window,
+    l1_snr_below, obs_span, read_pos, rnx2rtkp_with_progress, summarize, summarize_window,
 };
 use rustation_parse::summary::sbg_undulation_m;
 
@@ -30,6 +30,71 @@ const NS_PER_S: f64 = 1e9;
 /// SNR mask bounds, dB-Hz (exclusive).
 const SNR_MAX_DBHZ: f64 = 100.0;
 
+/// Percent reached at the end of each stage of `sbet --progress`, from the times of a real run.
+/// Only [`stage::PPK_READ`] to [`stage::PPK`] follows real progress (the epoch RTKLIB prints).
+pub(crate) mod stage {
+    pub(crate) const UBX: i64 = 2;
+    pub(crate) const RINEX: i64 = 7;
+    /// RTKLIB reads its input and prints no epoch: an estimate from the elapsed time.
+    pub(crate) const PPK_READ: i64 = 45;
+    pub(crate) const PPK: i64 = 86;
+    pub(crate) const IMU: i64 = 88;
+    pub(crate) const FORWARD: i64 = 92;
+    pub(crate) const SMOOTH: i64 = 95;
+    pub(crate) const SBET: i64 = 97;
+    pub(crate) const SMRMSG: i64 = 98;
+    pub(crate) const REPORT: i64 = 99;
+}
+
+/// Time constant of the estimate while RTKLIB reads, seconds.
+const READ_TAU_S: f64 = 10.0;
+/// A printed epoch this far outside the rover observations is not believed.
+const SPAN_MARGIN_NS: i64 = 1_000_000_000;
+
+/// Percent of the whole run while `rnx2rtkp` runs. The caller keeps it from going back.
+struct PpkPercent {
+    /// First and last rover epoch; `None`: only the estimate.
+    span: Option<(i64, i64)>,
+    last: Option<i64>,
+    backward: bool,
+}
+
+impl PpkPercent {
+    fn new(span: Option<(i64, i64)>) -> Self {
+        Self {
+            span,
+            last: None,
+            backward: false,
+        }
+    }
+
+    /// `epoch` is the latest printed one, `elapsed_s` the time since `rnx2rtkp` started. The
+    /// combined solution runs forward over the span (first half), then backward (second half).
+    /// Before the first epoch the value creeps towards [`stage::PPK_READ`] without reaching it.
+    fn at(&mut self, epoch: Option<i64>, elapsed_s: f64) -> i64 {
+        if let (Some(t), Some((t0, t1))) = (epoch, self.span)
+            && t >= t0.saturating_sub(SPAN_MARGIN_NS)
+            && t <= t1.saturating_add(SPAN_MARGIN_NS)
+        {
+            self.backward |= self.last.is_some_and(|l| t < l);
+            self.last = Some(t);
+        }
+        match (self.last, self.span) {
+            (Some(t), Some((t0, t1))) => {
+                let len = t1.saturating_sub(t0).max(1) as f64;
+                let half = (t.saturating_sub(t0) as f64 / len).clamp(0.0, 1.0) / 2.0;
+                let done = if self.backward { 1.0 - half } else { half };
+                stage::PPK_READ + (done * (stage::PPK - stage::PPK_READ) as f64) as i64
+            }
+            _ => {
+                let share = 1.0 - (-elapsed_s.max(0.0) / READ_TAU_S).exp();
+                let read = (share * (stage::PPK_READ - stage::RINEX) as f64) as i64;
+                (stage::RINEX + read).min(stage::PPK_READ - 1)
+            }
+        }
+    }
+}
+
 pub(crate) struct Args<'a> {
     pub(crate) flight: &'a Path,
     pub(crate) out: &'a Path,
@@ -40,6 +105,8 @@ pub(crate) struct Args<'a> {
     ant_h: Option<f64>,
     /// `--geoid-n` when `--base-height orthometric`.
     geoid_n: Option<GeoidN>,
+    /// `--progress`, of `sbet` only.
+    pub(crate) progress: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -163,11 +230,18 @@ pub(crate) fn parse_args<'a>(
     let (mut flight, mut out, mut base, mut base_obs, mut snr) = (None, None, None, None, None);
     let mut ant_h: Option<Option<f64>> = None;
     let (mut height_type, mut geoid_n) = (None, None);
+    let mut progress = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if !a.starts_with('-') {
             if flight.replace(Path::new(a)).is_some() {
                 return Err(usage(format!("{cmd} takes one flight folder")));
+            }
+            continue;
+        }
+        if a == "--progress" && cmd == "sbet" {
+            if std::mem::replace(&mut progress, true) {
+                return Err(usage("--progress given twice"));
             }
             continue;
         }
@@ -238,6 +312,7 @@ pub(crate) fn parse_args<'a>(
         snr,
         ant_h: ant_h.flatten(),
         geoid_n,
+        progress,
     })
 }
 
@@ -285,7 +360,13 @@ pub(crate) struct Solved {
 }
 
 /// Flight folder to a `.pos` solution in `<out_stem>_ppk/`. `copy_to` gets a copy of `solution.pos`.
-pub(crate) fn solve(a: &Args<'_>, copy_to: Option<&Path>) -> Result<Solved, CliError> {
+/// `report` gets the percent of the whole `sbet` run, see [`stage`].
+pub(crate) fn solve(
+    a: &Args<'_>,
+    copy_to: Option<&Path>,
+    report: &mut dyn FnMut(i64),
+) -> Result<Solved, CliError> {
+    report(0);
     let sbg = find_one(a.flight, "sbg", "flight folder")?
         .ok_or_else(|| fail("no *.sbg file in the flight folder"))?;
     let base_obs = match a.base_obs {
@@ -350,6 +431,7 @@ pub(crate) fn solve(a: &Args<'_>, copy_to: Option<&Path>) -> Result<Solved, CliE
         File::create(&ubx).map_err(|e| fail(format!("cannot create the rover.ubx file: {e}")))?;
     extract_ubx(BufReader::new(open(&sbg, "sbg")?), BufWriter::new(ubx_file))
         .map_err(|e| fail(e.to_string()))?;
+    report(stage::UBX);
     let rinex = convbin(&rtklib, &ubx, &work, TOOL_TIMEOUT).map_err(|e| fail(e.to_string()))?;
 
     let mut config = PpkConfig {
@@ -363,7 +445,12 @@ pub(crate) fn solve(a: &Args<'_>, copy_to: Option<&Path>) -> Result<Solved, CliE
     // rnx2rtkp writes the .conf and the _events.pos beside its output: solve inside the work
     // folder, then copy the solution to the requested path.
     let solution = work.join("solution.pos");
-    rnx2rtkp(
+    report(stage::RINEX);
+    // only read for the percent; `rnx2rtkp` reports what is wrong with the file
+    let span = a.progress.then(|| obs_span(&rinex.obs).ok()).flatten();
+    let mut ppk = PpkPercent::new(span.map(|s| (s.first.as_ns(), s.last.as_ns())));
+    let started = Instant::now();
+    rnx2rtkp_with_progress(
         &rtklib,
         &config,
         &rinex.obs,
@@ -371,6 +458,10 @@ pub(crate) fn solve(a: &Args<'_>, copy_to: Option<&Path>) -> Result<Solved, CliE
         std::slice::from_ref(&rinex.nav),
         &solution,
         TOOL_TIMEOUT,
+        &mut |epoch| {
+            let epoch = epoch.map(|t| t.as_ns());
+            report(ppk.at(epoch, started.elapsed().as_secs_f64()));
+        },
     )
     .map_err(|e| fail(e.to_string()))?;
     if let Some(out) = copy_to {
@@ -455,7 +546,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         inputs,
         traj,
         ..
-    } = solve(&a, Some(a.out))?;
+    } = solve(&a, Some(a.out), &mut |_| {})?;
 
     let traj = traj.map_err(fail)?;
     let lines = line_stats(&epochs, &traj);
@@ -491,6 +582,54 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_runs_forward_then_backward() {
+        const S: i64 = 1_000_000_000;
+        let mut p = PpkPercent::new(Some((100 * S, 200 * S)));
+        let mut last = 0;
+        // silent: creeps, never back, never to the end of the stage
+        for ms in (0..600_000).step_by(500) {
+            let v = p.at(None, f64::from(ms) / 1000.0);
+            assert!((last..stage::PPK_READ).contains(&v) || v == stage::RINEX);
+            last = v;
+        }
+        assert_eq!(last, stage::PPK_READ - 1);
+        // outside the observations: ignored
+        assert_eq!(p.at(Some(5 * S), 600.0), last);
+        assert_eq!(p.at(Some(900 * S), 600.0), last);
+        let half = (stage::PPK_READ + stage::PPK) / 2;
+        for t in (100..=200).chain((100..200).rev()) {
+            let v = p.at(Some(t * S), 600.0);
+            assert!((last..=stage::PPK).contains(&v), "{t}: {v} after {last}");
+            last = v;
+            if t == 200 {
+                assert!((half - 1..=half).contains(&v));
+            }
+        }
+        assert_eq!(last, stage::PPK);
+        // without the observation span only the estimate is left
+        assert!(PpkPercent::new(None).at(Some(150 * S), 1e9) < stage::PPK_READ);
+    }
+
+    #[test]
+    fn progress_is_a_flag_of_sbet_only() {
+        let parse = |cmd, out: &str, extra: &[&str]| {
+            let args: Vec<String> = ["f", "-o", out, "--base-llh", "1,2,3"]
+                .iter()
+                .chain(extra)
+                .map(|s| (*s).to_owned())
+                .collect();
+            parse_args(&args, cmd, &out[2..]).map(|a| a.progress)
+        };
+        assert!(matches!(parse("sbet", "o.sbet", &[]), Ok(false)));
+        assert!(matches!(parse("sbet", "o.sbet", &["--progress"]), Ok(true)));
+        assert!(matches!(
+            parse("sbet", "o.sbet", &["--progress", "--progress"]),
+            Err(CliError::Usage(m)) if m == "--progress given twice"
+        ));
+        assert!(parse("ppk", "o.pos", &["--progress"]).is_err());
+    }
 
     #[test]
     fn a_base_far_from_the_flight_names_the_mistake() {

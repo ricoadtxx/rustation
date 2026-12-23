@@ -22,6 +22,8 @@ pub const RAISED: Color32 = rgb(0x1e, 0x1e, 0x1e);
 pub const SELECTED: Color32 = rgb(0x1f, 0x35, 0x57);
 /// Separators (decoration only).
 pub const BORDER: Color32 = rgb(0x30, 0x30, 0x30);
+/// Height of a progress bar.
+pub const PROGRESS_HEIGHT: f32 = 8.0;
 /// Input and button outlines.
 pub const FIELD_BORDER: Color32 = rgb(0x80, 0x80, 0x80);
 pub const TEXT: Color32 = rgb(0xed, 0xed, 0xed);
@@ -320,6 +322,45 @@ pub fn danger_button(ui: &mut Ui, label: &str) -> Response {
         ui.button(label)
     })
     .inner
+}
+
+/// Left and right end, as shares of the width, of the part that slides through a bar without a
+/// known progress, `time` in seconds. It enters at the left and leaves at the right.
+fn sweep(time: f64) -> (f32, f32) {
+    const PART: f64 = 0.3;
+    const PERIOD_S: f64 = 1.6;
+    let left = (time / PERIOD_S).rem_euclid(1.0) * (1.0 + PART) - PART;
+    (left.max(0.0) as f32, (left + PART).min(1.0) as f32)
+}
+
+/// A thin progress bar with its state below it: the percentage, or `working` while the bar slides
+/// because the progress (0 to 100) is not known.
+pub fn progress(ui: &mut Ui, percent: Option<f32>, working: &str) {
+    let size = vec2(ui.available_width(), PROGRESS_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::ProgressIndicator, true, working);
+        info.value = percent.map(|p| f64::from(p.floor()));
+        info
+    });
+    let (from, to) = match percent {
+        Some(p) => (0.0, (p / 100.0).clamp(0.0, 1.0)),
+        None => {
+            ui.request_repaint();
+            sweep(ui.input(|i| i.time))
+        }
+    };
+    let part = egui::Rect::from_x_y_ranges(
+        rect.left() + from * rect.width()..=rect.left() + to * rect.width(),
+        rect.y_range(),
+    );
+    let radius = PROGRESS_HEIGHT / 2.0;
+    ui.painter().rect_filled(rect, radius, BORDER);
+    ui.painter().rect_filled(part, radius, ACCENT);
+    match percent {
+        Some(p) => ui.label(format!("{p:.0}%")),
+        None => ui.label(working),
+    };
 }
 
 /// The frame of a dialog or of the progress card.
@@ -693,6 +734,17 @@ mod tests {
     fn contrast(a: Color32, b: Color32) -> f64 {
         let (a, b) = (luminance(a), luminance(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn the_sliding_part_stays_inside_and_moves() {
+        let parts: Vec<_> = (0..200).map(|i| sweep(f64::from(i) * 0.05)).collect();
+        assert!(
+            parts
+                .iter()
+                .all(|(a, b)| (0.0..=1.0).contains(a) && a <= b && *b <= 1.0)
+        );
+        assert!(parts.iter().any(|p| p.1 < 0.2) && parts.iter().any(|p| p.0 > 0.8));
     }
 
     #[test]

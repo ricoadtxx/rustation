@@ -5,6 +5,10 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ## Unreleased
 
 ### Changed
+- Percentages while waiting: `rustation sbet --progress`, Generate SBET and the SBET step of Process (the part while RTKLIB reads its input is an estimate from elapsed time), trajectory loading, and the file check of the Generate SBET wizard.
+- Desktop application, Generate SBET, page Base: new optional "Benchmark name"; the height type, geoid and datum are dropdowns; the antenna height is always typed and only compared with the RINEX header; beside the fields only the baseline and that comparison remain, warnings are at the bottom left, and explanations are tooltips.
+- `rustation ppk`, `rustation sbet` and Generate SBET no longer fail with "unreadable line" when a folder name has a letter outside plain ASCII, such as `é`.
+- Desktop application: while the progress is not known, the progress bar moves and its text is below it.
 - Desktop application: an SBET is now made as its own action per flight, "Generate SBET" on the icon rail, a wizard with the pages Base, Payload and Export that runs at once; the flight then uses the file. "Load SBET..." uses a finished file and refuses one that covers less than half of the flight; a file in use that covers less is warned about under the flight. The flight menu can go back to the `.sbg` trajectory. The former "Trajectory" dialog with its Source and Summary pages is gone, and the trajectory is no longer set for the whole project; older projects that do so still process as before.
 - Desktop application: a project is now saved as `<project name>.rstn`. Older projects (`rustation-project.yaml`) still open; the next save writes the `.rstn` and leaves the old file as it is. Older versions of RUSTATION cannot open the new file. "Open project" asks for the file instead of the folder.
 - Desktop application, Windows: double clicking a `.rstn` file opens it. The application registers the file type for the current user at start; set `RUSTATION_NO_FILE_TYPE` to prevent that. `rustation-gui <file or folder>` opens that project.

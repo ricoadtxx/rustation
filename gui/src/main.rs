@@ -626,10 +626,14 @@ impl eframe::App for App {
             ));
         }
         if let Some(project) = &self.project {
-            let ctx = ctx.clone();
-            let wake: Wake = Arc::new(move || ctx.request_repaint());
+            let repaint = ctx.clone();
+            let wake: Wake = Arc::new(move || repaint.request_repaint());
             let folders = project.flights.iter().map(|f| f.folder.as_path());
             self.tracks.sync(folders, &wake);
+            if self.tracks.loading() {
+                // the percentage moves without any input
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
         }
         // after the look, and with every track there to take the chosen lines from
         if self.looking.is_none()

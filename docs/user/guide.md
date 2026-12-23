@@ -104,18 +104,19 @@ Beside the list, the pages **LiDAR** and **Camera** show what the chosen file ho
 
 A wrong value here shifts the whole result. Check each field.
 
-- **Latitude** and **Longitude** (WGS84): decimal degrees, or degrees, minutes and seconds. South latitude and west longitude are negative, or end with the letter S or W (Indonesian letters: U north, S south, T east, B west). Use a decimal point. The app shows **Read as** under the field: check the sign.
-- **Height (metres)** and its type:
+- **Latitude** and **Longitude** (WGS84): decimal degrees, or degrees, minutes and seconds. South latitude and west longitude are negative, or end with the letter S or W (Indonesian letters: U north, S south, T east, B west). Use a decimal point.
+- **Benchmark name**: optional, for your own records; saved in the project. While it is empty the field shows the name of the base file.
+- **Height (metres)** and its type (choose from the list):
   - **Ellipsoid height**: the height GNSS gives.
   - **Orthometric height**: height from mean sea level. You then also need the geoid N: **Take the geoid N from the .sbg file**, or **Type the geoid N** (ellipsoid height minus orthometric height).
     Use the N of the same geoid model your orthometric height was made with. The value in the `.sbg` file is the sensor's own model at the flight area: use it only for a base within a few kilometres of the flight.
 - The position is that of the **ground mark**.
-- **Antenna height**: the vertical distance from the ground mark to the antenna. Either **Antenna height from the RINEX header**, or **Type the antenna height**. Type 0 only if your coordinates are already at the antenna.
-- **Base observations (RINEX)**: leave empty to use the only one in the flight folder. The page shows which file that is (or that there is none, or more than one), its antenna height and station name, and warns when its observations do not cover the whole flight.
-- **Datum**: a note for you, saved in the project. Nothing is transformed; the point cloud is in the datum of the coordinates you typed.
+- **Antenna height**: the vertical distance from the ground mark to the antenna. Always type it. Type 0 only if your coordinates are already at the antenna. The app compares it with the height in the RINEX header and says whether they are the same; a difference is a warning, and your typed height is used. **Antenna height measured to** is the ARP.
+- **Base observations (RINEX)**: leave empty to use the only one in the flight folder. The field shows which file that is. The line at the bottom of the window warns when there is none or more than one, or its observations do not cover the whole flight.
+- **Datum**: hover over an entry to see what it is. A note for you, saved in the project. Nothing is transformed; the point cloud is in the datum of the coordinates you typed.
 - You can paste `latitude, longitude` or `latitude, longitude, height` into the latitude field; longitude is replaced too, and the height as well; if the paste has no height, the height is emptied so that two stations are never mixed.
 
-The typed position is compared with the approximate position in the RINEX header. A latitude or longitude with the opposite sign stops processing when the flight area confirms the mistake; otherwise it is a warning. More than 1 km away, or exactly equal to the header position, gives a warning. A baseline to the flight area above 30 km is marked in red.
+The typed position is compared with the approximate position in the RINEX header. A latitude or longitude with the opposite sign stops processing when the flight area confirms the mistake; otherwise it is a warning. More than 1 km away, or exactly equal to the header position, gives a warning. Warnings appear at the bottom left of the window (the most important first; hover to see all). The baseline to the flight area is shown beside the longitude, in red above 30 km.
 
 If the base is more than 100 km from the flight, processing stops and names the likely mistake (sign of latitude or longitude, or the two swapped).
 
@@ -196,7 +197,7 @@ In the 3D view the icons at the top are **Top view**, **Perspective**, **Fit** a
 | RTKLIB tools not found | Keep the `rtklib` folder beside the programs, and leave the RTKLIB folder setting empty. |
 | "Complete the settings first" | See the message with it and the messages under the fields. |
 | Base position more than 100 km from the flight | Check the sign of latitude and longitude and that they are not swapped. |
-| Antenna height missing in the RINEX header | Choose **Type the antenna height**. |
+| Antenna height missing in the RINEX header | Open **Generate SBET** and type the antenna height. |
 | No base observation file, or more than one | Choose the file in **Base observations (RINEX)**. |
 | "the first line must be exactly: ID X Y Z" | Correct the GCP file (section 7). |
 | Orthomosaic refused because of its coordinate system | Export it in the UTM WGS84 zone of the output (the message names both EPSG codes). |
@@ -221,7 +222,7 @@ In the 3D view the icons at the top are **Top view**, **Perspective**, **Fit** a
 
 `sbet` also writes `out_sbet_report.html` next to `out.sbet`: the run settings, PPK fix percentages, filter figures and a plot of the estimated uncertainty, without positions or file names. Its figures are the filter's own estimate, not measured accuracy.
 
-Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <for example 48S>`, `--scan-angle <deg>`, `--lines <file>` (own survey lines, one `<start> <end>` per row in GPS seconds since 1980-01-06; only returns inside them are written; not with `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (with `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <file.tif>`, `--progress`. Options of `ppk` and `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` with `--geoid-n <metres>|sbg`, `--base-ant-h <metres>|header`, `--snr-mask <dB-Hz>|off`. Put quotes around paths that contain spaces.
+Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <for example 48S>`, `--scan-angle <deg>`, `--lines <file>` (own survey lines, one `<start> <end>` per row in GPS seconds since 1980-01-06; only returns inside them are written; not with `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (with `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <file.tif>`, `--progress`. Options of `ppk` and `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` with `--geoid-n <metres>|sbg`, `--base-ant-h <metres>|header`, `--snr-mask <dB-Hz>|off`; `sbet` also `--progress`. Put quotes around paths that contain spaces.
 
 ## 13. Known limits
 

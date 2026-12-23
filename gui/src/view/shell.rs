@@ -99,7 +99,7 @@ impl App {
             let (i, n) = batch.position();
             text::processing_of(lang, i, n, batch.progress())
         } else if self.tracks.loading() {
-            Text::LoadingTrack.get(lang).to_owned()
+            text::loading_track(lang, self.tracks.overall())
         } else if let Some(fraction) = loading_cloud {
             text::loading_cloud(lang, fraction)
         } else if let Some(said) = self.said(ui.ctx()) {
@@ -240,15 +240,7 @@ impl App {
                     (1, 2) => ui.label(Text::StepTrajectory.get(lang)),
                     _ => ui.label(Text::StepCloud.get(lang)),
                 };
-                ui.add(
-                    match batch.progress() {
-                        Some(p) => egui::ProgressBar::new(p / 100.0).show_percentage(),
-                        None => egui::ProgressBar::new(0.0)
-                            .animate(true)
-                            .text(Text::Working.get(lang)),
-                    }
-                    .fill(style::ACCENT),
-                );
+                style::progress(ui, batch.progress(), Text::Working.get(lang));
                 ui.label(text::elapsed(lang, batch.elapsed().as_secs()));
                 if batch.cancelling() {
                     ui.label(Text::Cancelling.get(lang));

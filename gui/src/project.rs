@@ -1153,6 +1153,8 @@ pub(crate) mod tests {
             ranged: false,
         }];
         p.flights[0].used_lines = Some(vec!["1.000000001 2.000000000".into()]);
+        p.options.insert(Field::Source, "own".into());
+        p.options.insert(Field::BaseName, "BM_01".into());
         p.save().unwrap();
         assert_eq!(Project::open(&dir).unwrap(), p);
         p.flights[0].report = vec!["adjust: solved".into()];

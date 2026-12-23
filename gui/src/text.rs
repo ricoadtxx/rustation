@@ -312,7 +312,9 @@ texts! {
     LabelDatum => ("Datum", "Datum"),
     LabelAntenna => ("Tinggi antena (meter)", "Antenna height (metres)"),
     LabelAntennaRef => ("Acuan tinggi antena", "Antenna height measured to"),
-    Arp => ("Antenna reference point (ARP)", "Antenna reference point (ARP)"),
+    Arp => ("ARP (dari RINEX)", "ARP (from RINEX)"),
+    LabelBaseName => ("Nama BM", "Benchmark name"),
+    BaseNameExample => ("mis. BM_01", "e.g. BM_01"),
     LabelLever => ("Lever arm antena GNSS", "GNSS antenna lever arm"),
     LeverFromFlight => ("Dibaca dari berkas .ys penerbangan", "Read from the flight's .ys file"),
     NoteLever => (
@@ -336,11 +338,6 @@ texts! {
         "Also make it for the other flights with the same base"
     ),
     MakeSbet => ("Proses SBET", "Process SBET"),
-    FoundInFlight => ("Ditemukan di folder penerbangan.", "Found in the flight folder."),
-    NoteSurveyed => (
-        "Ketik koordinat titik base hasil pengukuran; tidak diisi dari header RINEX.",
-        "Type the surveyed point of the base; it is not filled from the RINEX header."
-    ),
     SbetRunning => ("Membuat SBET", "Making the SBET"),
     SbetDone => ("SBET selesai", "SBET made"),
     SbetFailed => ("SBET gagal", "SBET failed"),
@@ -354,31 +351,25 @@ texts! {
     PageGeneral => ("Umum", "General"),
     PageLidar => ("LiDAR", "LiDAR"),
     PageCamera => ("Kamera", "Camera"),
-    NoteCoordinate => (
-        "Derajat desimal (-7.5 atau 7.5 S) atau derajat menit detik (7 30 15.2 S). Huruf N/S/E/W atau U/S/T/B; desimal memakai titik.",
-        "Decimal degrees (-7.5 or 7.5 S) or degrees minutes seconds (7 30 15.2 S). Letters N/S/E/W or U/S/T/B; use a decimal point."
+    TipCoordinate => (
+        "Koordinat hasil pengukuran titik base. Derajat desimal (-7.5 atau 7.5 S) atau derajat menit detik (7 30 15.2 S). Huruf N/S/E/W atau U/S/T/B; desimal memakai titik.",
+        "The surveyed point of the base. Decimal degrees (-7.5 or 7.5 S) or degrees minutes seconds (7 30 15.2 S). Letters N/S/E/W or U/S/T/B; use a decimal point."
     ),
     HeightEllipsoid => ("Tinggi elipsoid", "Ellipsoid height"),
     HeightOrthometric => ("Tinggi ortometrik", "Orthometric height"),
-    NoteHeight => (
+    TipHeight => (
         "Elipsoid adalah tinggi dari GNSS; ortometrik adalah tinggi dari muka laut rata-rata (geoid).",
         "Ellipsoid height is what GNSS gives; orthometric height is measured from mean sea level (the geoid)."
     ),
     GeoidSbg => ("Ambil geoid N dari berkas .sbg", "Take the geoid N from the .sbg file"),
     GeoidTyped => ("Ketik geoid N", "Type the geoid N"),
-    NoteGeoid => (
+    TipGeoid => (
         "Geoid N adalah selisih tinggi elipsoid dikurangi tinggi ortometrik di lokasi itu.",
         "The geoid N is ellipsoid height minus orthometric height at that place."
     ),
-    AntennaHeader => ("Tinggi antena dari header RINEX", "Antenna height from the RINEX header"),
-    AntennaTyped => ("Ketik tinggi antena", "Type the antenna height"),
-    NoteAntenna => (
+    TipAntenna => (
         "Jarak tegak dari titik base di tanah ke antena; isi 0 bila koordinat base sudah di antena.",
         "Vertical distance from the ground mark to the antenna; type 0 if the base position is already at the antenna."
-    ),
-    NoteBaseObs => (
-        "Kosongkan untuk memakai satu-satunya berkas observasi RINEX di folder penerbangan.",
-        "Leave empty to use the only RINEX observation file in the flight folder."
     ),
     SnrDefault => ("SNR mask bawaan", "Default SNR mask"),
     SnrTyped => ("Ketik SNR mask", "Type an SNR mask"),
@@ -564,36 +555,28 @@ texts! {
         "The base observation file cannot be read."
     ),
     NoAntennaHeader => (
-        "Header tidak memuat tinggi antena: pilih \"Ketik tinggi antena\".",
-        "The header holds no antenna height: choose \"Type the antenna height\"."
+        "Header RINEX tidak memuat tinggi antena.",
+        "The RINEX header holds no antenna height."
     ),
-    AntennaUsed => ("dipakai pemrosesan", "used by processing"),
-    AntennaNotUsed => (
-        "tidak dipakai: tinggi antena diketik",
-        "not used: the antenna height is typed"
-    ),
-    SpanCovers => (
-        "Observasi base mencakup seluruh penerbangan.",
-        "The base observations cover the whole flight."
-    ),
+    AntennaSame => ("Sama dengan header RINEX", "Same as the RINEX header"),
     SpanShort => (
         "Peringatan: observasi base tidak mencakup seluruh penerbangan.",
         "Warning: the base observations do not cover the whole flight."
     ),
     SpanUnknown => (
-        "Rentang waktu observasi base tidak diperiksa.",
-        "The time span of the base observations was not checked."
+        "Peringatan: rentang waktu observasi base tidak bisa diperiksa.",
+        "Warning: the time span of the base observations could not be checked."
     ),
-    HeaderNotChecked => (
-        "Posisi tidak dibandingkan dengan header RINEX (header tanpa posisi, atau lintang dan bujur belum diisi).",
-        "The position was not compared with the RINEX header (no position in the header, or latitude and longitude not typed yet)."
+    AntennaBeside => (
+        "Peringatan: header RINEX memuat offset antena ke timur/utara. SBET hanya memakai tinggi yang diketik.",
+        "Warning: the RINEX header has an east/north antenna offset. The SBET only uses the typed height."
     ),
     HeaderSame => (
         "Peringatan: posisi sama persis dengan posisi di header RINEX, yang biasanya hanya perkiraan. Pakai koordinat hasil pengukuran titik base.",
         "Warning: the position is exactly the one in the RINEX header, which is usually only approximate. Use the surveyed coordinates of the base point."
     ),
     DatumNone => ("Tidak disebutkan", "Not stated"),
-    NoteDatum => (
+    TipDatum => (
         "Hanya keterangan: koordinat dipakai seperti diketik, tanpa transformasi, dan point cloud mewarisi datum itu.",
         "Information only: the coordinates are used as typed, nothing is transformed, and the point cloud inherits that datum."
     ),
@@ -1006,6 +989,14 @@ pub fn track_error(lang: Lang, e: &crate::track::TrackError) -> String {
         TrackError::Read(detail) => detail.clone(),
     };
     format!("{}: {why}", Text::TrackError.get(lang))
+}
+
+pub fn loading_track(lang: Lang, percent: u8) -> String {
+    format!("{} {percent}%", Text::LoadingTrack.get(lang))
+}
+
+pub fn checking_files(lang: Lang, percent: u8) -> String {
+    format!("{} {percent}%", Text::CheckingFiles.get(lang))
 }
 
 pub fn loading_cloud(lang: Lang, fraction: f32) -> String {
@@ -1421,10 +1412,6 @@ pub fn own_colour(lang: Lang, name: &str) -> String {
     )
 }
 
-pub fn read_as(lang: Lang, degrees: f64) -> String {
-    format!("{}: {degrees:.7}°", lang.pick("Dibaca sebagai", "Read as"))
-}
-
 pub fn not_deleted(lang: Lang, path: &str) -> String {
     format!(
         "{} {path}",
@@ -1475,6 +1462,7 @@ pub fn field_label(lang: Lang, field: Field) -> &'static str {
         SnrValue => ("SNR mask (dB-Hz)", "SNR mask (dB-Hz)"),
         SbetFile => ("Berkas SBET (jalur lengkap)", "SBET file (full path)"),
         Datum => ("Datum koordinat base", "Datum of the base position"),
+        BaseName => ("Nama BM", "Benchmark name"),
         CalibFolder => (
             "Berkas kalibrasi LiDAR (jalur lengkap, opsional)",
             "LiDAR calibration file (full path, optional)",
@@ -1728,18 +1716,20 @@ pub fn coverage(lang: Lang, share: f64, low: bool) -> String {
     format!("{all} {hint}")
 }
 
-pub fn antenna_header(lang: Lang, metres: f64, used: Text) -> String {
+pub fn antenna_header(lang: Lang, metres: f64) -> String {
     format!(
-        "{}: {metres:.4} m ({})",
-        lang.pick("Tinggi antena di header", "Antenna height in the header"),
-        used.get(lang)
+        "{}: {metres:.4} m",
+        lang.pick("Tinggi antena di header", "Antenna height in the header")
     )
 }
 
-pub fn marker(lang: Lang, name: &str) -> String {
+pub fn antenna_differs(lang: Lang, metres: f64) -> String {
     format!(
-        "{}: {name}",
-        lang.pick("Nama stasiun (marker)", "Station name (marker)")
+        "{}: {metres:.4} m",
+        lang.pick(
+            "Berbeda dari header RINEX, yang menulis",
+            "Differs from the RINEX header, which says"
+        )
     )
 }
 
@@ -1906,7 +1896,6 @@ mod tests {
                 problem(lang, Problem::SharedPhotos),
                 problem(lang, Problem::Above(0.0)),
                 problem(lang, Problem::NoCameraCalib),
-                read_as(lang, 1.5),
                 result_kept(lang, "p"),
                 not_deleted(lang, "p"),
                 earlier_result(lang, "p"),
@@ -1935,8 +1924,8 @@ mod tests {
                 far_from_header(lang, 2000.0),
                 baseline(lang, 40_000.0, true),
                 coverage(lang, 0.4, true),
-                antenna_header(lang, 1.0, Text::AntennaUsed),
-                marker(lang, "p"),
+                antenna_header(lang, 1.0),
+                antenna_differs(lang, 1.0),
                 export_done(lang, "p", 1),
                 export_failed(lang, "p", "q"),
                 export_same(lang, "p"),

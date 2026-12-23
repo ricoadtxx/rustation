@@ -586,13 +586,13 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
 }
 
 /// Percent lines on stderr for the desktop app: `progress: <0..100>`, only when the number grows.
-struct Progress {
+pub(crate) struct Progress {
     passes: i64,
     last: Option<i64>,
 }
 
 impl Progress {
-    fn new(passes: i64) -> Self {
+    pub(crate) fn new(passes: i64) -> Self {
         Self { passes, last: None }
     }
 
@@ -611,7 +611,7 @@ impl Progress {
         new.then(|| *self.last.insert(percent))
     }
 
-    fn report(&mut self, percent: i64) {
+    pub(crate) fn report(&mut self, percent: i64) {
         if let Some(p) = self.advance(percent) {
             // A closed stderr must not stop the run.
             let _ = writeln!(std::io::stderr(), "progress: {p}");

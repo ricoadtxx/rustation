@@ -74,9 +74,21 @@ fn flight(sample: &str, sbg: &str, vendor: bool) {
     if orthometric {
         cmd.args(["--base-height", "orthometric", "--geoid-n", "sbg"]);
     }
+    cmd.arg("--progress");
     let res = cmd.output().expect("run rustation");
     assert!(res.status.success(), "sbet exited with {:?}", res.status);
     let so = String::from_utf8(res.stdout).expect("utf-8 output");
+    let percents: Vec<i64> = String::from_utf8_lossy(&res.stderr)
+        .lines()
+        .filter_map(|l| l.strip_prefix("progress: ")?.parse().ok())
+        .collect();
+    assert!(
+        percents.windows(2).all(|w| w[1] > w[0]) && percents.last() == Some(&100),
+        "progress rises to 100"
+    );
+    // the epochs of RTKLIB were followed: more than the stage ends
+    assert!(percents.len() > 30, "progress steps: {}", percents.len());
+    println!("{sample}: progress steps={}", percents.len());
 
     let report = fs::read_to_string(tmp.join("traj_sbet_report.html")).expect("report");
     assert!(report.contains("</html>") && report.contains("<polyline"));

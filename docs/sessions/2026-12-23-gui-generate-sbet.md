@@ -7,3 +7,5 @@
 - Hilang: halaman Sumber dan Ringkasan, pengaturan trajektori untuk seluruh proyek.
 - Tidak ada di pipeline, jadi tidak ditampilkan: payload diputar 180 derajat, lever arm manual, SBET referensi. Dua yang pertama menunggu keputusan pemilik (AGENTS §14).
 - Review silang: Opus effort low (kuota Gemini 0%). 9 temuan, semua diperbaiki. Terpenting: penerbangan lain diam-diam memakai berkas base penerbangan pertama.
+- Lanjutan (umpan balik pemilik): bar loading bergerak, persen untuk SBET dan pemuatan trajektori, halaman Base (Nama BM, dropdown, tinggi antena diketik dan dibandingkan dengan header, kalimat dikurangi), `.pos` dengan jalur non-ASCII terbaca. Review silang Opus (kuota Gemini 0%): 5 temuan, semua ditangani.
+- Berikut: laporan SBET berupa PDF dengan susunan bagian seperti laporan YellowScan (branch `feat/cli-sbet-pdf`).

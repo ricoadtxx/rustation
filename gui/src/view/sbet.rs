@@ -6,7 +6,7 @@ use crate::view::pick::{Pick, browse_button};
 use crate::{App, typed};
 use eframe::egui::{self, Color32, RichText};
 use rustation_gui::job::{self, Batch, Spawner, Wake};
-use rustation_gui::options::{self, Axis, DATUMS, Field, Problem, Values};
+use rustation_gui::options::{self, DATUMS, Field, Problem, Values};
 use rustation_gui::probe::Files;
 use rustation_gui::project::Project;
 use rustation_gui::station::{
@@ -14,22 +14,31 @@ use rustation_gui::station::{
 };
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
+use rustation_gui::tolerance::ANTENNA_SAME_M;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Duration;
+
+/// How often the wizard is drawn again while files are read, so that the percentage moves.
+const REPAINT: Duration = Duration::from_millis(100);
+
+/// Lines a warning may take in the footer.
+const FOOTER_ROWS: usize = 2;
 
 const PAGES: [Text; 3] = [Text::StepBase, Text::StepPayload, Text::StepExport];
 /// The fields each page is checked for.
 const FIELDS: [&[Field]; 3] = [
     &[
         Field::BaseObs,
+        Field::BaseName,
         Field::Lat,
         Field::Lon,
         Field::Height,
         Field::HeightType,
         Field::Geoid,
         Field::GeoidN,
-        Field::Antenna,
         Field::AntennaH,
     ],
     &[Field::Snr, Field::SnrValue],
@@ -58,9 +67,21 @@ pub struct Wizard {
     files: Files,
     looked: Option<Key>,
     looking: Option<(Key, Receiver<(Looks, Files)>)>,
+    /// Percentage of the running look.
+    percent: Arc<AtomicU8>,
     message: Option<String>,
     /// "Make SBET" was pressed and waits for the file checks.
     go: bool,
+}
+
+/// The wizard has the antenna height typed, always. A height left beside the older choice "from
+/// the header" was not in use, so it is not shown.
+fn typed_antenna(mut values: Values) -> Values {
+    if options::get(&values, Field::Antenna) != "typed" {
+        values.remove(&Field::AntennaH);
+        values.insert(Field::Antenna, "typed".to_owned());
+    }
+    values
 }
 
 /// Why the wizard cannot go on: still reading, or the first thing that is wrong.
@@ -85,13 +106,14 @@ impl Wizard {
                 .chain(others.map(target))
                 .collect(),
             page: 0,
-            values: project.sbet_prefill(flight),
+            values: typed_antenna(project.sbet_prefill(flight)),
             output: output.to_string_lossy().into_owned(),
             others: false,
             looks: Looks::default(),
             files: Files::new(),
             looked: None,
             looking: None,
+            percent: Arc::default(),
             message: None,
             go: false,
         })
@@ -132,12 +154,14 @@ impl Wizard {
     /// Sets the field a file dialog was opened for.
     pub fn picked_base(&mut self, path: String) {
         self.values.insert(Field::BaseObs, path);
+        self.message = None;
     }
 
     /// A picked folder holds the run's own folder, named like the flight.
     pub fn picked_output(&mut self, dir: &str) {
         let output = Path::new(dir).join(&self.flights[0].name);
         self.output = output.to_string_lossy().into_owned();
+        self.message = None;
     }
 
     /// Reads the files the checks need, on a thread of its own, one look at a time.
@@ -152,7 +176,20 @@ impl Wizard {
                 }
                 // a look that died must not stop the later ones
                 Err(TryRecvError::Disconnected) => self.looking = None,
-                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Empty) => {
+                    ctx.request_repaint_after(REPAINT);
+                    return;
+                }
+            }
+            // "Next" was pressed too early: its message would hide what was found
+            let checking = [Lang::Id, Lang::En].map(|l| Text::CheckingFiles.get(l));
+            if !self.go
+                && self
+                    .message
+                    .as_deref()
+                    .is_some_and(|m| checking.contains(&m))
+            {
+                self.message = None;
             }
         }
         let key = (
@@ -170,16 +207,25 @@ impl Wizard {
             .collect();
         let (old, rtklib) = (self.looks.clone(), rtklib.to_owned());
         let (send, receive) = channel();
+        ctx.request_repaint_after(REPAINT);
         let ctx = ctx.clone();
+        self.percent = Arc::default();
+        let percent = self.percent.clone();
         std::thread::spawn(move || {
             let files = options::paths(&v)
                 .map(|(f, p)| ((f, p.to_owned()), options::check_path(f, p)))
                 .collect();
-            let looks = station::look(&flights, &[], &rtklib, &old);
+            let looks = station::look_counted(&flights, &[], &rtklib, &old, &percent);
             let _ = send.send((looks, files));
             ctx.request_repaint();
         });
         self.looking = Some((key, receive));
+    }
+
+    /// "Checking files..." with how far it is.
+    fn checking(&self, lang: Lang) -> (String, Color32) {
+        let percent = self.percent.load(Ordering::Relaxed);
+        (text::checking_files(lang, percent), style::MUTED)
     }
 
     fn station(&self, t: &Target) -> Option<Station> {
@@ -379,11 +425,23 @@ fn path_row(
 
 /// A text field of the wizard's values, with what is wrong with it below. An empty one is only
 /// reported by "Next".
-fn text_field(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, f: Field, label: egui::Id) {
+fn text_field(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    w: &mut Wizard,
+    f: Field,
+    label: egui::Id,
+    hint: &str,
+    tip: Option<Text>,
+) {
     let mut s = w.values.get(&f).cloned().unwrap_or_default();
-    let response = ui
-        .add(egui::TextEdit::singleline(&mut s).desired_width(f32::INFINITY))
-        .labelled_by(label);
+    let field = egui::TextEdit::singleline(&mut s)
+        .hint_text(hint)
+        .desired_width(f32::INFINITY);
+    let mut response = ui.add(field).labelled_by(label);
+    if let Some(tip) = tip {
+        response = response.on_hover_text(tip.get(lang));
+    }
     if response.changed() {
         w.values.insert(f, s);
         w.message = None;
@@ -394,6 +452,57 @@ fn text_field(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, f: Field, label: eg
     {
         let problem = text::field_problem(lang, f, why);
         ui.label(RichText::new(problem).color(style::ERROR));
+    }
+}
+
+/// A dropdown of `(value, name, what it means)`, shared by the choices of the base page. Returns
+/// the value picked.
+fn dropdown(
+    ui: &mut egui::Ui,
+    label: egui::Id,
+    salt: &str,
+    current: &str,
+    tip: Option<&str>,
+    choices: &[(&str, &str, Option<&str>)],
+) -> Option<String> {
+    let mut picked = None;
+    let shown = choices.iter().find(|c| c.0 == current);
+    let response = egui::ComboBox::from_id_salt(salt)
+        .width(ui.available_width())
+        // a value of a newer version is shown as it is
+        .selected_text(shown.map_or(current, |c| c.1))
+        .show_ui(ui, |ui| {
+            for &(value, name, about) in choices {
+                let mut entry = ui.selectable_label(current == value, name);
+                if let Some(about) = about {
+                    entry = entry.on_hover_text(about);
+                }
+                if entry.clicked() && current != value {
+                    picked = Some(value.to_owned());
+                }
+            }
+        })
+        .response
+        .labelled_by(label);
+    if let Some(tip) = tip {
+        response.on_hover_text(tip);
+    }
+    picked
+}
+
+/// A [`dropdown`] that sets a field of the wizard.
+fn choose(
+    ui: &mut egui::Ui,
+    w: &mut Wizard,
+    f: Field,
+    label: egui::Id,
+    tip: Option<&str>,
+    choices: &[(&str, &str, Option<&str>)],
+) {
+    let current = options::get(&w.values, f).to_owned();
+    if let Some(value) = dropdown(ui, label, f.key(), &current, tip, choices) {
+        w.values.insert(f, value);
+        w.message = None;
     }
 }
 
@@ -414,25 +523,32 @@ fn radios(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, f: Field, choices: &[(&
     group.widget_info(|| egui::WidgetInfo::labeled(egui::Role::RadioGroup, true, name));
 }
 
-fn coordinate(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, f: Field, axis: Axis, id: egui::Id) {
-    text_field(ui, lang, w, f, id);
-    if let Ok(degrees) = options::parse_coordinate(options::get(&w.values, f), axis) {
-        ui.label(RichText::new(text::read_as(lang, degrees)).small());
-    }
-}
-
-/// What the header of the base file and the flight say about the typed position.
-fn position_notes(lang: Lang, found: Option<&Station>, notes: &mut Notes) {
-    let Some(base) = found.and_then(|s| s.base.as_ref()) else {
-        return;
+/// What the checks found to be wrong or doubtful about a flight's base station, the most severe
+/// first. A good or neutral result says nothing.
+fn warnings(lang: Lang, found: &Station) -> Notes {
+    let mut notes: Notes = found
+        .problems
+        .iter()
+        .map(|&(f, why)| (text::field_problem(lang, f, why), style::ERROR))
+        .collect();
+    let Some(base) = &found.base else {
+        return notes;
     };
+    // without a file to read, what is wrong is said with the problems
+    let chosen = !matches!(base.auto, Some(AutoBase::None | AutoBase::Many));
+    if base.file.is_none() && chosen {
+        notes.push((Text::NoBaseHeader.get(lang).to_owned(), style::WARN));
+    }
+    if base.covers == Some(false) {
+        notes.push((Text::SpanShort.get(lang).to_owned(), style::WARN));
+    }
+    if base.file.is_some() && base.covers.is_none() {
+        notes.push((Text::SpanUnknown.get(lang).to_owned(), style::WARN));
+    }
+    if base.file.as_ref().is_some_and(|f| f.antenna_beside) {
+        notes.push((Text::AntennaBeside.get(lang).to_owned(), style::WARN));
+    }
     let position = &base.position;
-    if base.file.is_some() && !position.checked {
-        notes.push(muted(lang, Text::HeaderNotChecked));
-    }
-    if let Some(metres) = position.far_m {
-        notes.push((text::far_from_header(lang, metres), style::WARN));
-    }
     for (field, doubt) in [
         (Field::Lat, position.lat_doubt.map(Problem::LatSign)),
         (Field::Lon, position.lon_doubt.map(Problem::LonSign)),
@@ -441,68 +557,50 @@ fn position_notes(lang: Lang, found: Option<&Station>, notes: &mut Notes) {
             notes.push((text::sign_doubt(lang, field, why), style::WARN));
         }
     }
+    if let Some(metres) = position.far_m {
+        notes.push((text::far_from_header(lang, metres), style::WARN));
+    }
     if position.same {
         notes.push((Text::HeaderSame.get(lang).to_owned(), style::WARN));
-    }
-    if let Some(metres) = base.baseline_m {
-        let long = metres > LONG_BASELINE_M;
-        let color = if long { style::ERROR } else { style::MUTED };
-        notes.push((text::baseline(lang, metres, long), color));
-    }
-}
-
-/// The marker of the base file and whether it covers the flight.
-fn base_notes(lang: Lang, base: &BaseReport) -> Notes {
-    let mut notes = Notes::new();
-    let file = base.file.as_ref();
-    if let Some(name) = file.and_then(|f| f.marker.as_ref()) {
-        notes.push((text::marker(lang, name), style::MUTED));
-    }
-    match base.covers {
-        Some(true) => notes.push(muted(lang, Text::SpanCovers)),
-        Some(false) => notes.push((Text::SpanShort.get(lang).to_owned(), style::WARN)),
-        None if file.is_some() => notes.push(muted(lang, Text::SpanUnknown)),
-        // without a file to read, what is wrong is said with the problems
-        None if matches!(base.auto, Some(AutoBase::None | AutoBase::Many)) => {}
-        None => notes.push((Text::NoBaseHeader.get(lang).to_owned(), style::WARN)),
     }
     notes
 }
 
-/// The antenna height of the header, or that there is none where one is needed.
-fn antenna_note(lang: Lang, base: &BaseReport, typed_height: bool) -> Option<(String, Color32)> {
-    match base.file.as_ref()?.antenna_height_m {
-        Some(h) => {
-            let used = if typed_height {
-                Text::AntennaNotUsed
-            } else {
-                Text::AntennaUsed
-            };
-            Some((text::antenna_header(lang, h, used), style::MUTED))
-        }
-        None if !typed_height => Some((Text::NoAntennaHeader.get(lang).to_owned(), style::WARN)),
-        None => None,
+/// The baseline to the flight area, a warning when it is long.
+fn baseline_note(lang: Lang, base: &BaseReport) -> Option<(String, Color32)> {
+    let metres = base.baseline_m?;
+    let long = metres > LONG_BASELINE_M;
+    let color = if long { style::ERROR } else { style::MUTED };
+    Some((text::baseline(lang, metres, long), color))
+}
+
+/// The typed antenna height beside the one of the base file header. A difference is a warning
+/// only: the typed height is the one used.
+fn antenna_note(lang: Lang, header: Option<f64>, typed: &str) -> (String, Color32) {
+    let Some(header) = header else {
+        return muted(lang, Text::NoAntennaHeader);
+    };
+    match typed.parse::<f64>() {
+        Ok(h) if (h - header).abs() <= ANTENNA_SAME_M => muted(lang, Text::AntennaSame),
+        Ok(_) => (text::antenna_differs(lang, header), style::WARN),
+        Err(_) => (text::antenna_header(lang, header), style::MUTED),
     }
 }
 
 /// What is wrong or doubtful for one flight, for the list on the last page.
 fn flight_notes(lang: Lang, w: &Wizard, t: &Target) -> Notes {
     let Some(found) = w.station(t) else {
-        return vec![muted(lang, Text::CheckingFiles)];
+        return vec![w.checking(lang)];
     };
-    let mut notes: Notes = found
-        .problems
-        .iter()
-        .map(|&(f, why)| (text::field_problem(lang, f, why), style::ERROR))
-        .collect();
-    let mut more = Notes::new();
-    position_notes(lang, Some(&found), &mut more);
+    let mut notes = warnings(lang, &found);
     if let Some(base) = &found.base {
-        more.extend(base_notes(lang, base));
-        let typed_height = options::relevant(&w.values, Field::AntennaH);
-        more.extend(antenna_note(lang, base, typed_height));
+        let long = baseline_note(lang, base).filter(|n| n.1 != style::MUTED);
+        notes.extend(long);
+        let typed = options::get(&w.values, Field::AntennaH);
+        let height = base.file.as_ref().map(|f| f.antenna_height_m);
+        let differs = height.map(|h| antenna_note(lang, h, typed));
+        notes.extend(differs.filter(|n| n.1 != style::MUTED));
     }
-    notes.extend(more.into_iter().filter(|n| n.1 != style::MUTED));
     notes
 }
 
@@ -516,23 +614,8 @@ fn base_page(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, pick: &mut Option<Pi
         _ => None,
     };
 
-    let mut notes = Notes::new();
-    if auto.is_some() {
-        notes.push(muted(lang, Text::FoundInFlight));
-    }
-    match base {
-        Some(base) => notes.extend(base_notes(lang, base)),
-        None if found.is_none() => notes.push(muted(lang, Text::CheckingFiles)),
-        None => {}
-    }
-    for &(f, why) in found.iter().flat_map(|s| &s.problems) {
-        if f == Field::BaseObs {
-            notes.push((text::field_problem(lang, f, why), style::WARN));
-        }
-    }
-    notes.push(muted(lang, Text::NoteBaseObs));
     let label = Text::LabelBaseObs.get(lang);
-    long_row(ui, label, &notes, |ui, id| {
+    long_row(ui, label, &Notes::new(), |ui, id| {
         let mut s = w.values.get(&Field::BaseObs).cloned().unwrap_or_default();
         let mut changed = false;
         let hint = auto.unwrap_or_default();
@@ -545,12 +628,28 @@ fn base_page(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, pick: &mut Option<Pi
         }
     });
 
-    let notes = vec![
-        muted(lang, Text::NoteSurveyed),
-        muted(lang, Text::NoteCoordinate),
-    ];
+    // the name of the file in use, until one is typed
+    let typed_base = w.base().to_owned();
+    let file = match (options::get(&w.values, Field::BaseObs), base) {
+        ("", Some(base)) => match &base.auto {
+            Some(AutoBase::One(path)) => path.clone(),
+            _ => String::new(),
+        },
+        _ => typed_base,
+    };
+    let stem = Path::new(&file).file_stem().and_then(|n| n.to_str());
+    let hint = stem.unwrap_or_else(|| Text::BaseNameExample.get(lang));
+    row(
+        ui,
+        Text::LabelBaseName.get(lang),
+        &Notes::new(),
+        |ui, id| {
+            text_field(ui, lang, w, Field::BaseName, id, hint, None);
+        },
+    );
+
     let cleared_id = ui.make_persistent_id("height_cleared");
-    row(ui, Text::LabelLat.get(lang), &notes, |ui, id| {
+    row(ui, Text::LabelLat.get(lang), &Notes::new(), |ui, id| {
         // the clipboard text is read, not the field, where it may have landed beside the old value
         let pasted = ui.input(|i| {
             i.events.iter().find_map(|e| match e {
@@ -559,7 +658,7 @@ fn base_page(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, pick: &mut Option<Pi
             })
         });
         let before = options::get(&w.values, Field::Lat).to_owned();
-        coordinate(ui, lang, w, Field::Lat, Axis::Latitude, id);
+        text_field(ui, lang, w, Field::Lat, id, "", Some(Text::TipCoordinate));
         let changed = options::get(&w.values, Field::Lat) != before;
         if let Some(pasted) = pasted.filter(|_| changed)
             && let Some(cleared) = options::paste_position(&mut w.values, &pasted)
@@ -567,74 +666,69 @@ fn base_page(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, pick: &mut Option<Pi
             ui.data_mut(|d| d.insert_temp(cleared_id, cleared));
         }
     });
-    let mut notes = Notes::new();
-    position_notes(lang, found.as_ref(), &mut notes);
+    let notes: Notes = base
+        .and_then(|b| baseline_note(lang, b))
+        .into_iter()
+        .collect();
     row(ui, Text::LabelLon.get(lang), &notes, |ui, id| {
-        coordinate(ui, lang, w, Field::Lon, Axis::Longitude, id);
+        let tip = Some(Text::TipCoordinate);
+        text_field(ui, lang, w, Field::Lon, id, "", tip);
     });
     row(ui, Text::LabelHeight.get(lang), &Notes::new(), |ui, id| {
-        text_field(ui, lang, w, Field::Height, id);
+        text_field(ui, lang, w, Field::Height, id, "", Some(Text::TipHeight));
         let cleared = ui.data(|d| d.get_temp(cleared_id)).unwrap_or(false);
         if cleared && options::get(&w.values, Field::Height).is_empty() {
             ui.label(RichText::new(Text::HeightCleared.get(lang)).color(style::WARN));
         }
     });
-    let notes = vec![muted(lang, Text::NoteHeight)];
-    row(ui, Text::LabelHeightType.get(lang), &notes, |ui, _| {
-        let choices = [
-            ("", Text::HeightEllipsoid),
-            ("orthometric", Text::HeightOrthometric),
-        ];
-        radios(ui, lang, w, Field::HeightType, &choices);
-    });
+    row(
+        ui,
+        Text::LabelHeightType.get(lang),
+        &Notes::new(),
+        |ui, id| {
+            let choices = [
+                ("", Text::HeightEllipsoid.get(lang), None),
+                ("orthometric", Text::HeightOrthometric.get(lang), None),
+            ];
+            let tip = Some(Text::TipHeight.get(lang));
+            choose(ui, w, Field::HeightType, id, tip, &choices);
+        },
+    );
     if options::relevant(&w.values, Field::Geoid) {
-        let notes = vec![muted(lang, Text::NoteGeoid)];
-        row(ui, Text::LabelGeoid.get(lang), &notes, |ui, id| {
-            let choices = [("", Text::GeoidSbg), ("typed", Text::GeoidTyped)];
-            radios(ui, lang, w, Field::Geoid, &choices);
+        row(ui, Text::LabelGeoid.get(lang), &Notes::new(), |ui, id| {
+            let choices = [
+                ("", Text::GeoidSbg.get(lang), None),
+                ("typed", Text::GeoidTyped.get(lang), None),
+            ];
+            let tip = Some(Text::TipGeoid.get(lang));
+            choose(ui, w, Field::Geoid, id, tip, &choices);
             if options::relevant(&w.values, Field::GeoidN) {
-                text_field(ui, lang, w, Field::GeoidN, id);
+                text_field(ui, lang, w, Field::GeoidN, id, "", Some(Text::TipGeoid));
             }
         });
     }
-    let datum = options::get(&w.values, Field::Datum).to_owned();
-    let notes = vec![
-        (text::datum_about(lang, &datum).to_owned(), style::MUTED),
-        muted(lang, Text::NoteDatum),
-    ];
-    row(ui, Text::LabelDatum.get(lang), &notes, |ui, id| {
-        let none = Text::DatumNone.get(lang);
-        egui::ComboBox::from_id_salt("datum")
-            .width(ui.available_width())
-            .selected_text(if datum.is_empty() { none } else { &datum })
-            .show_ui(ui, |ui| {
-                for value in std::iter::once("").chain(DATUMS) {
-                    let name = if value.is_empty() { none } else { value };
-                    if ui.selectable_label(datum == value, name).clicked() {
-                        w.values.insert(Field::Datum, value.to_owned());
-                    }
-                }
-            })
-            .response
-            .labelled_by(id);
+    row(ui, Text::LabelDatum.get(lang), &Notes::new(), |ui, id| {
+        let choices: Vec<_> = std::iter::once(("", Text::DatumNone.get(lang), None))
+            .chain(DATUMS.map(|d| (d, d, Some(text::datum_about(lang, d)))))
+            .collect();
+        let tip = Some(Text::TipDatum.get(lang));
+        choose(ui, w, Field::Datum, id, tip, &choices);
     });
-    let typed_height = options::relevant(&w.values, Field::AntennaH);
+    let typed = options::get(&w.values, Field::AntennaH);
     let mut notes = Notes::new();
-    notes.extend(base.and_then(|b| antenna_note(lang, b, typed_height)));
-    notes.push(muted(lang, Text::NoteAntenna));
+    let file = base.and_then(|b| b.file.as_ref());
+    notes.extend(file.map(|f| antenna_note(lang, f.antenna_height_m, typed)));
     row(ui, Text::LabelAntenna.get(lang), &notes, |ui, id| {
-        let choices = [("", Text::AntennaHeader), ("typed", Text::AntennaTyped)];
-        radios(ui, lang, w, Field::Antenna, &choices);
-        if options::relevant(&w.values, Field::AntennaH) {
-            text_field(ui, lang, w, Field::AntennaH, id);
-        }
+        text_field(ui, lang, w, Field::AntennaH, id, "", Some(Text::TipAntenna));
     });
     row(
         ui,
         Text::LabelAntennaRef.get(lang),
         &Notes::new(),
-        |ui, _| {
-            ui.label(Text::Arp.get(lang));
+        |ui, id| {
+            // one entry for now, nothing is stored
+            let arp = [("", Text::Arp.get(lang), None)];
+            dropdown(ui, id, "antenna_reference", "", None, &arp);
         },
     );
 }
@@ -653,7 +747,7 @@ fn payload_page(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard) {
         ];
         radios(ui, lang, w, Field::Snr, &choices);
         if options::relevant(&w.values, Field::SnrValue) {
-            text_field(ui, lang, w, Field::SnrValue, id);
+            text_field(ui, lang, w, Field::SnrValue, id, "", None);
         }
     });
 }
@@ -675,11 +769,11 @@ fn export_page(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, pick: &mut Option<
     });
     row(ui, Text::LabelRtklib.get(lang), &Notes::new(), |ui, _| {
         let (text, color) = match w.looks.rtklib {
-            Some(true) => (Text::RtklibFound, style::OK),
-            Some(false) => (Text::RtklibMissing, style::ERROR),
-            None => (Text::CheckingFiles, style::MUTED),
+            Some(true) => (Text::RtklibFound.get(lang).to_owned(), style::OK),
+            Some(false) => (Text::RtklibMissing.get(lang).to_owned(), style::ERROR),
+            None => w.checking(lang),
         };
-        ui.label(RichText::new(text.get(lang)).color(color));
+        ui.label(RichText::new(text).color(color));
     });
     if w.flights.len() > 1 {
         ui.add_space(style::PANEL_GAP);
@@ -698,6 +792,34 @@ fn export_page(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, pick: &mut Option<
                 notes_ui(ui, &notes);
             }
         }
+    }
+}
+
+/// The base page's line in the footer while the wizard has no error of its own: the most severe
+/// warning of the flight, with all of them on hover, or how far the file check is.
+fn footer_status(ui: &mut egui::Ui, lang: Lang, w: &Wizard) {
+    let (text, color, all) = match w.station(&w.flights[0]) {
+        None => {
+            let (text, color) = w.checking(lang);
+            (text, color, String::new())
+        }
+        Some(found) => {
+            let notes = warnings(lang, &found);
+            let Some((text, color)) = notes.first().cloned() else {
+                return;
+            };
+            let all: Vec<_> = notes.into_iter().map(|n| n.0).collect();
+            (text, color, all.join("\n"))
+        }
+    };
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let width = ui.available_width();
+    let mut job = egui::text::LayoutJob::simple(text, font, color, width);
+    job.wrap.max_rows = FOOTER_ROWS;
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let response = ui.label(galley);
+    if !all.is_empty() {
+        response.on_hover_text(all);
     }
 }
 
@@ -781,9 +903,18 @@ impl App {
                     if let Some(message) = &w.message {
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             let color = if w.go { style::MUTED } else { style::ERROR };
+                            let waiting =
+                                w.looking.is_some() && message == Text::CheckingFiles.get(lang);
+                            let message = match waiting {
+                                true => w.checking(lang).0,
+                                false => message.clone(),
+                            };
                             let message = RichText::new(message).color(color);
                             ui.add(egui::Label::new(message).wrap());
                         });
+                    } else if w.page == 0 {
+                        let left = egui::Layout::left_to_right(egui::Align::Center);
+                        ui.with_layout(left, |ui| footer_status(ui, lang, &w));
                     }
                 });
             });
@@ -969,6 +1100,15 @@ mod tests {
         let lat = text::field_problem(lang, Field::Lat, Problem::Required);
         assert_eq!(w.message.as_deref(), Some(lat.as_str()));
 
+        // "Next" while the files are read: its message goes away once they are
+        w.message = Some(Text::CheckingFiles.get(lang).to_owned());
+        w.values.insert(Field::BaseObs, "other.obs".into());
+        looked(&mut w);
+        assert_eq!(w.message, None);
+        w.message = Some(lat);
+        w.picked_base(String::new());
+        assert_eq!(w.message, None);
+
         // "Make SBET" from the last page jumps to the first bad page
         for (f, v) in [(Field::Snr, "value"), (Field::SnrValue, "x")] {
             w.values.insert(f, v.to_owned());
@@ -984,6 +1124,7 @@ mod tests {
             (Field::Lat, "-1"),
             (Field::Lon, "100"),
             (Field::Height, "5"),
+            (Field::AntennaH, "1.5"),
             (Field::BaseObs, base.to_str().unwrap()),
         ] {
             w.values.insert(f, v.to_owned());
@@ -1039,6 +1180,7 @@ mod tests {
             (Field::Lat, "-1"),
             (Field::Lon, "100"),
             (Field::Height, "5"),
+            (Field::AntennaH, "1.5"),
         ] {
             w.values.insert(f, v.to_owned());
         }
@@ -1059,9 +1201,10 @@ mod tests {
         assert!(w.finish(Lang::En), "{:?}", w.message);
         assert_eq!(w.base(), "");
         assert_eq!(base_arg(&w), None);
-        // the note about the found file stays after later looks
+        // the found file is still known after later looks
         looked(&mut w);
-        assert!(said(&mut w, 0).contains(Text::FoundInFlight.get(Lang::En)));
+        let found = w.station(&w.flights[0]).and_then(|s| s.base);
+        assert!(found.is_some_and(|b| matches!(b.auto, Some(AutoBase::One(_)))));
 
         let typed = p.flights[0].folder.join("base.obs");
         w.values
@@ -1090,6 +1233,89 @@ mod tests {
             "{listed}"
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_antenna_height_is_typed_and_compared_with_the_header() {
+        let (root, p) = project("antenna");
+        let mut w = two_flights(&p);
+        w.values.remove(&Field::AntennaH);
+        w.page = 2;
+        assert!(!w.finish(Lang::En));
+        let required = text::field_problem(Lang::En, Field::AntennaH, Problem::Required);
+        assert_eq!((w.page, w.message.as_deref()), (0, Some(required.as_str())));
+        std::fs::remove_dir_all(root).unwrap();
+
+        let note = |header, typed| antenna_note(Lang::En, header, typed);
+        for typed in ["1.5", "1.5004", "1.4996"] {
+            assert_eq!(note(Some(1.5), typed), muted(Lang::En, Text::AntennaSame));
+        }
+        for typed in ["1.501", "0"] {
+            let differs = (text::antenna_differs(Lang::En, 1.5), style::WARN);
+            assert_eq!(note(Some(1.5), typed), differs);
+        }
+        assert_eq!(note(Some(1.5), "").0, text::antenna_header(Lang::En, 1.5));
+        assert_eq!(note(None, "1.5"), muted(Lang::En, Text::NoAntennaHeader));
+    }
+
+    #[test]
+    fn an_older_choice_from_the_header_asks_for_the_height_only_in_the_wizard() {
+        let mut old = Values::new();
+        for (f, v) in [
+            (Field::Source, "own"),
+            (Field::Lat, "-1"),
+            (Field::Lon, "100"),
+            (Field::Height, "5"),
+            (Field::AntennaH, "9"),
+        ] {
+            old.insert(f, v.to_owned());
+        }
+        // as processing takes it: no antenna height passed
+        let args = options::sbet_args(&old).unwrap();
+        assert!(!args.iter().any(|a| a == "--base-ant-h"));
+        let wizard = typed_antenna(old.clone());
+        assert!(options::check(&wizard).contains(&(Field::AntennaH, Problem::Required)));
+        old.insert(Field::Antenna, "typed".to_owned());
+        assert_eq!(typed_antenna(old.clone()), old);
+    }
+
+    #[test]
+    fn only_problems_reach_the_footer() {
+        let report = |covers, far_m, same| Station {
+            base: Some(BaseReport {
+                auto: None,
+                file: None,
+                covers,
+                position: station::Position {
+                    checked: true,
+                    far_m,
+                    same,
+                    ..Default::default()
+                },
+                baseline_m: Some(10.0),
+            }),
+            ..Default::default()
+        };
+        let lang = Lang::En;
+        // unreadable header, then short observations, then the position
+        let texts: Vec<_> = warnings(lang, &report(Some(false), Some(2000.0), true))
+            .into_iter()
+            .map(|n| n.0)
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                Text::NoBaseHeader.get(lang).to_owned(),
+                Text::SpanShort.get(lang).to_owned(),
+                text::far_from_header(lang, 2000.0),
+                Text::HeaderSame.get(lang).to_owned(),
+            ]
+        );
+        let mut good = report(Some(true), None, false);
+        if let Some(base) = &mut good.base {
+            base.auto = Some(AutoBase::None);
+        }
+        assert!(warnings(lang, &good).is_empty());
     }
 
     #[test]
@@ -1157,7 +1383,7 @@ mod tests {
                 for (f, v) in [
                     (Field::HeightType, "orthometric"),
                     (Field::Geoid, "typed"),
-                    (Field::Antenna, "typed"),
+                    (Field::BaseName, "BM with a name that goes on and on and on"),
                     (Field::Snr, "value"),
                     (Field::Lat, "not a number"),
                 ] {

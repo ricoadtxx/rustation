@@ -17,7 +17,8 @@ use rustation_parse::ys::YsHeader;
 
 use crate::CliError;
 use crate::info::{fail, find_one, open, usage};
-use crate::ppk::{flight_pct, line_stats, parse_args, solve};
+use crate::ppk::{flight_pct, line_stats, parse_args, solve, stage};
+use crate::process::Progress;
 use crate::sbet_report::{SbetReport, write_report};
 
 /// The `.ys` header sits in the first bytes of the file (as `info` reads it).
@@ -57,14 +58,24 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let report_path = a.out.with_file_name(format!("{out_stem}_sbet_report.html"));
     let lever = ys_lever_arm(a.flight)?;
 
-    let solved = solve(&a, None)?;
+    let mut progress = a.progress.then(|| Progress::new(1));
+    let mut report = |percent| {
+        if let Some(p) = progress.as_mut() {
+            p.report(percent);
+        }
+    };
+    let solved = solve(&a, None, &mut report)?;
+    report(stage::PPK);
     let inputs = &solved.inputs;
     let imu =
         read_imu(BufReader::new(open(&solved.sbg, "sbg")?)).map_err(|e| fail(e.to_string()))?;
     let traj = solved.traj.map_err(fail)?;
+    report(stage::IMU);
     let fw = forward(&imu, &solved.epochs, lever, &traj, &InsConfig::default())
         .map_err(|e| fail(e.to_string()))?;
+    report(stage::FORWARD);
     let sm = smooth(&fw).map_err(|e| fail(e.to_string()))?;
+    report(stage::SMOOTH);
 
     let create = |p: &Path| {
         File::create(p)
@@ -85,9 +96,11 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let mut w = create(a.out)?;
     let n_sbet = write_sbet(&mut w, &sm, &imu).map_err(|e| fail(e.to_string()))?;
     flush(w)?;
+    report(stage::SBET);
     let mut w = create(&smrmsg_path)?;
     let n_smr = write_smrmsg(&mut w, &sm).map_err(|e| fail(e.to_string()))?;
     flush(w)?;
+    report(stage::SMRMSG);
 
     let deg = f64::to_degrees;
     let e = &sm.epochs;
@@ -120,7 +133,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
             ]
         })
         .collect();
-    let report = write_report(&SbetReport {
+    let html = write_report(&SbetReport {
         inputs,
         ppk_epochs: solved.epochs.len(),
         ppk_pct: flight_pct(&solved.epochs),
@@ -131,8 +144,9 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         sigma,
         series: &series,
     });
-    std::fs::write(&report_path, report)
+    std::fs::write(&report_path, html)
         .map_err(|e| fail(format!("cannot write the report: {e}")))?;
+    report(stage::REPORT);
     let [sep_h, sep_v, sep_rp, sep_heading] = separation;
     let [sig_h, sig_v, sig_roll, sig_pitch, sig_heading] = sigma;
     let out = format!(
@@ -147,5 +161,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     );
     std::io::stdout()
         .write_all(out.as_bytes())
-        .map_err(|e| fail(format!("cannot write output: {e}")))
+        .map_err(|e| fail(format!("cannot write output: {e}")))?;
+    report(100);
+    Ok(())
 }

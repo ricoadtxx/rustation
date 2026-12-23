@@ -15,6 +15,7 @@ pub mod station;
 pub mod strip_report;
 pub mod style;
 pub mod text;
+pub mod tolerance;
 pub mod track;
 pub mod viewer;
 pub mod yaml;

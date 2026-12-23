@@ -104,18 +104,19 @@ Di samping daftar, halaman **LiDAR** dan **Kamera** menampilkan isi berkas terpi
 
 Nilai yang salah di sini menggeser seluruh hasil. Periksa setiap kolom.
 
-- **Lintang** dan **Bujur** (WGS84): derajat desimal, atau derajat, menit, detik. Lintang selatan dan bujur barat bernilai negatif, atau diakhiri huruf S atau B (huruf yang diterima: N/S/E/W atau U/S/T/B). Desimal memakai titik. Aplikasi menampilkan **Dibaca sebagai** di bawah kolom: periksa tandanya.
-- **Tinggi (meter)** dan jenisnya:
+- **Lintang** dan **Bujur** (WGS84): derajat desimal, atau derajat, menit, detik. Lintang selatan dan bujur barat bernilai negatif, atau diakhiri huruf S atau B (huruf yang diterima: N/S/E/W atau U/S/T/B). Desimal memakai titik.
+- **Nama BM**: boleh dikosongkan, untuk catatan Anda; disimpan di proyek. Selama kosong, kolom menampilkan nama berkas base.
+- **Tinggi (meter)** dan jenisnya (pilih dari daftar):
   - **Tinggi elipsoid**: tinggi dari GNSS.
   - **Tinggi ortometrik**: tinggi dari muka laut rata-rata. Anda juga perlu geoid N: **Ambil geoid N dari berkas .sbg**, atau **Ketik geoid N** (tinggi elipsoid dikurangi tinggi ortometrik).
     Pakai N dari model geoid yang sama dengan yang dipakai membuat tinggi ortometrik Anda. Nilai di berkas `.sbg` adalah model bawaan sensor di area terbang: pakai hanya bila base berjarak paling jauh beberapa kilometer dari penerbangan.
 - Posisi yang dimaksud adalah **titik di tanah**.
-- **Tinggi antena**: jarak tegak dari titik di tanah ke antena. Pilih **Tinggi antena dari header RINEX**, atau **Ketik tinggi antena**. Isi 0 hanya bila koordinat Anda sudah di antena.
-- **Observasi base (RINEX)**: kosongkan untuk memakai satu-satunya berkas di folder penerbangan. Halaman menampilkan berkas mana itu (atau bahwa tidak ada, atau lebih dari satu), tinggi antena dan nama stasiunnya, dan memberi peringatan bila observasinya tidak mencakup seluruh penerbangan.
-- **Datum**: catatan untuk Anda, disimpan di proyek. Tidak ada transformasi; point cloud berada di datum koordinat yang Anda ketik.
+- **Tinggi antena**: jarak tegak dari titik di tanah ke antena. Selalu diketik. Isi 0 hanya bila koordinat Anda sudah di antena. Aplikasi membandingkannya dengan tinggi di header RINEX dan menyatakan sama atau berbeda; perbedaan hanya peringatan, dan tinggi yang Anda ketik yang dipakai. **Acuan tinggi antena** adalah ARP.
+- **Observasi base (RINEX)**: kosongkan untuk memakai satu-satunya berkas di folder penerbangan. Kolom menampilkan berkas mana itu. Baris di bawah jendela memberi peringatan bila tidak ada atau lebih dari satu, atau observasinya tidak mencakup seluruh penerbangan.
+- **Datum**: arahkan penunjuk ke pilihan untuk melihat artinya. Catatan untuk Anda, disimpan di proyek. Tidak ada transformasi; point cloud berada di datum koordinat yang Anda ketik.
 - Anda bisa menempel `lintang, bujur` atau `lintang, bujur, tinggi` di kolom lintang; bujur ikut diganti, begitu juga tinggi; bila tempelan tanpa tinggi, kolom tinggi dikosongkan supaya dua stasiun tidak tercampur.
 
-Posisi yang diketik dibandingkan dengan posisi perkiraan di header RINEX. Lintang atau bujur bertanda berlawanan menghentikan proses bila area terbang membenarkan kesalahannya; selain itu hanya peringatan. Jarak lebih dari 1 km, atau sama persis dengan posisi header, memberi peringatan. Baseline ke area terbang di atas 30 km ditandai merah.
+Posisi yang diketik dibandingkan dengan posisi perkiraan di header RINEX. Lintang atau bujur bertanda berlawanan menghentikan proses bila area terbang membenarkan kesalahannya; selain itu hanya peringatan. Jarak lebih dari 1 km, atau sama persis dengan posisi header, memberi peringatan. Peringatan tampil di kiri bawah jendela (yang terpenting dulu; arahkan penunjuk untuk melihat semua). Baseline ke area terbang tampil di samping bujur, merah bila di atas 30 km.
 
 Bila base lebih dari 100 km dari penerbangan, proses berhenti dan menyebut kesalahan yang mungkin (tanda lintang atau bujur, atau keduanya tertukar).
 
@@ -196,7 +197,7 @@ Di tampilan 3D, ikon di atas adalah **Tampak atas**, **Perspektif**, **Paskan**,
 | Alat RTKLIB tidak ditemukan | Biarkan folder `rtklib` di samping program, dan kosongkan pengaturan folder RTKLIB. |
 | "Lengkapi pengaturan dulu" | Lihat pesan yang menyertainya dan pesan di bawah kolom. |
 | Posisi base lebih dari 100 km dari penerbangan | Periksa tanda lintang dan bujur, dan apakah keduanya tertukar. |
-| Tinggi antena tidak ada di header RINEX | Pilih **Ketik tinggi antena**. |
+| Tinggi antena tidak ada di header RINEX | Buka **Generate SBET** dan ketik tinggi antena. |
 | Berkas observasi base tidak ada, atau lebih dari satu | Pilih berkasnya di **Observasi base (RINEX)**. |
 | "baris pertama harus persis: ID X Y Z" | Perbaiki berkas GCP (bagian 7). |
 | Ortomosaik ditolak karena sistem koordinatnya | Ekspor ulang di zona UTM WGS84 keluaran (pesannya menyebut kedua kode EPSG). |
@@ -221,7 +222,7 @@ Di tampilan 3D, ikon di atas adalah **Tampak atas**, **Perspektif**, **Paskan**,
 
 `sbet` juga menulis `out_sbet_report.html` di samping `out.sbet`: pengaturan proses, persentase fix PPK, angka filter, dan grafik ketidakpastian taksiran, tanpa posisi atau nama berkas (teks laporan berbahasa Inggris). Angkanya adalah perkiraan filter sendiri, bukan akurasi terukur.
 
-Opsi `process` yang berguna: `--gcp <berkas>`, `--adjust`, `--strips`, `--zone <misalnya 48S>`, `--scan-angle <derajat>`, `--lines <berkas>` (jalur terbang sendiri, satu `<awal> <akhir>` per baris dalam detik GPS sejak 1980-01-06; hanya return di dalamnya yang ditulis; tidak bisa bersama `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (dengan `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <berkas.tif>`, `--progress`. Opsi `ppk` dan `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` dengan `--geoid-n <meter>|sbg`, `--base-ant-h <meter>|header`, `--snr-mask <dB-Hz>|off`. Beri tanda kutip pada jalur yang memuat spasi.
+Opsi `process` yang berguna: `--gcp <berkas>`, `--adjust`, `--strips`, `--zone <misalnya 48S>`, `--scan-angle <derajat>`, `--lines <berkas>` (jalur terbang sendiri, satu `<awal> <akhir>` per baris dalam detik GPS sejak 1980-01-06; hanya return di dalamnya yang ditulis; tidak bisa bersama `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (dengan `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <berkas.tif>`, `--progress`. Opsi `ppk` dan `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` dengan `--geoid-n <meter>|sbg`, `--base-ant-h <meter>|header`, `--snr-mask <dB-Hz>|off`; `sbet` juga `--progress`. Beri tanda kutip pada jalur yang memuat spasi.
 
 ## 13. Batasan yang diketahui
 

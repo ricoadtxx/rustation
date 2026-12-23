@@ -297,7 +297,7 @@ impl App {
                         ui.label(Text::LinesFromPipeline.get(lang));
                         text::track_error(lang, e)
                     }
-                    _ => Text::LoadingTrack.get(lang).to_owned(),
+                    _ => text::loading_track(lang, self.tracks.percent(folder)),
                 };
                 ui.label(why);
                 return;

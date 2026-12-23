@@ -91,6 +91,7 @@ impl Job {
         if let Some(args) = options::sbet_args(&values) {
             let mut sbet = command_line("sbet", flight, file(".sbet"));
             sbet.extend(args);
+            sbet.push("--progress".into());
             steps.push(sbet);
             process.extend(["--trajectory".into(), file(".sbet")]);
         }
@@ -132,6 +133,7 @@ impl Job {
         let file = format!("{name}.sbet");
         let mut step = command_line("sbet", flight, temp.join(&file).into_os_string());
         step.extend(args);
+        step.push("--progress".into());
         Ok(Self {
             steps: vec![step],
             sbet: Some(last.join(file)),
@@ -1138,6 +1140,7 @@ mod tests {
         assert_eq!(job.steps.len(), 1);
         let mut wanted = command_line("sbet", &p.flights[0], job.temp.join("f0.sbet").into());
         wanted.extend(["--base-llh".into(), "-1.5,100.5,10".into()]);
+        wanted.push("--progress".into());
         assert_eq!(job.steps[0], wanted);
         assert_eq!(job.temp.parent(), folder.parent());
         assert_eq!(job.last, folder);
@@ -1626,6 +1629,7 @@ mod tests {
                     sbet.as_ref(),
                     "--base-llh".as_ref(),
                     "1,2,3".as_ref(),
+                    "--progress".as_ref(),
                 ]),
                 want(&[
                     "process".as_ref(),

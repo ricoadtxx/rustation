@@ -544,7 +544,9 @@ impl App {
                         }
                         (None, Some(Load::Failed(_))) => {}
                         _ => below(ui, 2, |ui| {
-                            ui.label(RichText::new(Text::LoadingTrack.get(lang)).small());
+                            let percent = self.tracks.percent(&f.folder);
+                            let loading = text::loading_track(lang, percent);
+                            ui.label(RichText::new(loading).small());
                         }),
                     }
                 }

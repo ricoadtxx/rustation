@@ -7,6 +7,8 @@
 
 use crate::options::{self, Field, Problem, Values, parse_coordinate};
 use crate::project::path_key;
+use crate::tolerance::ANTENNA_SAME_M;
+use crate::track::Wanted;
 use rustation_geo::wgs84::{Geodetic, ecef_to_geodetic};
 use rustation_geo::{Ecef, Vec3, trajectory_from_sbg};
 use rustation_gnss::{Rtklib, find_base_obs, obs_header, obs_span};
@@ -16,6 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU8;
 use std::time::SystemTime;
 
 /// An SBET file that covers less of the flight than this gets a warning. It may be right: ground
@@ -26,7 +30,7 @@ pub const LOW_COVERAGE: f64 = 0.5;
 const HEADER_FAR_M: f64 = 1000.0;
 /// PPK baselines longer than this get a warning, metres.
 pub const LONG_BASELINE_M: f64 = 30_000.0;
-/// Decimals of a coordinate as the form shows it (`text::read_as`).
+/// A typed position that matches the header to this many decimals is the header's.
 const SHOWN_DECIMALS: usize = 7;
 
 type Span = (GpsTime, GpsTime);
@@ -51,6 +55,8 @@ pub struct Area {
 #[derive(Clone)]
 pub struct BaseFile {
     pub antenna_height_m: Option<f64>,
+    /// The header also has the antenna beside the mark. Only a height can be typed.
+    pub antenna_beside: bool,
     pub marker: Option<String>,
     /// Approximate position of the header: latitude, longitude, radians.
     position: Option<(f64, f64)>,
@@ -111,9 +117,12 @@ fn sbg_of(folder: &Path) -> Option<PathBuf> {
     found.next().is_none().then_some(first)
 }
 
-fn read_area(sbg: &Path) -> Option<Area> {
-    let file = BufReader::new(File::open(sbg).ok()?);
-    let (trajectory, _) = trajectory_from_sbg(file).ok()?;
+/// `percent` shows the reading of this file, number `at` of `of`.
+fn read_area(sbg: &Path, percent: &Arc<AtomicU8>, at: usize, of: usize) -> Option<Area> {
+    let file = File::open(sbg).ok()?;
+    let size = file.metadata().map_or(0, |m| m.len());
+    let file = Wanted::new(file, Arc::downgrade(percent), size, at, of);
+    let (trajectory, _) = trajectory_from_sbg(BufReader::new(file)).ok()?;
     let samples = trajectory.samples();
     let mut sum = [0.0; 3];
     for s in samples {
@@ -137,6 +146,9 @@ fn read_base(path: &Path) -> Option<BaseFile> {
     let header = obs_header(path).ok()?;
     Some(BaseFile {
         antenna_height_m: header.antenna_enu_m.map(|enu| enu[2]),
+        antenna_beside: header
+            .antenna_enu_m
+            .is_some_and(|[e, n, _]| e.hypot(n) > ANTENNA_SAME_M),
         marker: header.marker,
         position: header.approx_ecef_m.map(|p| {
             let g = geodetic(p);
@@ -188,6 +200,18 @@ pub fn look(
     rtklib: &str,
     old: &Looks,
 ) -> Looks {
+    look_counted(flights, results, rtklib, old, &Arc::default())
+}
+
+/// [`look`] that stores in `percent` how much of the flights' `.sbg` files, the long part, is
+/// behind it.
+pub fn look_counted(
+    flights: &[(PathBuf, Values)],
+    results: &[Option<PathBuf>],
+    rtklib: &str,
+    old: &Looks,
+    percent: &Arc<AtomicU8>,
+) -> Looks {
     let mut looks = Looks {
         // the rule of the pipeline, which gets the typed folder as `RUSTATION_RTKLIB`
         rtklib: Some(if rtklib.is_empty() {
@@ -210,7 +234,7 @@ pub fn look(
         };
         looks.outputs.insert(cloud.clone(), output);
     }
-    for (folder, v) in flights {
+    for (at, (folder, v)) in flights.iter().enumerate() {
         let source = options::get(v, Field::Source);
         if source != "own" && source != "file" {
             continue;
@@ -225,7 +249,8 @@ pub fn look(
         let sbg_stamp = sbg.as_deref().map(stamp).unwrap_or_default();
         let (_, area) = *looks.areas.entry(folder.clone()).or_insert_with(|| {
             cached(old.areas.get(folder), sbg_stamp, || {
-                sbg.as_deref().and_then(read_area)
+                sbg.as_deref()
+                    .and_then(|sbg| read_area(sbg, percent, at, flights.len()))
             })
         });
         if source == "file" {
@@ -667,6 +692,7 @@ pub(crate) mod tests {
         assert!(matches!(base.auto, Some(AutoBase::One(_))));
         let file = base.file.unwrap();
         assert_eq!(file.antenna_height_m, Some(1.5));
+        assert!(!file.antenna_beside);
         assert_eq!(file.marker.as_deref(), Some("STATION 1"));
         assert_eq!(base.covers, Some(true));
         assert!(base.position.checked && base.position.same && base.position.far_m.is_none());
