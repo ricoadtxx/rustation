@@ -2,7 +2,8 @@
 //! back by `--apply-adjust`. Calibration values: kept on disk only, never printed, and parse errors
 //! carry line numbers only.
 
-use rustation_geo::{Adjustment, LineCorrection};
+use rustation_geo::tolerance::STRIP_PRECISE_MAX_INTERVALS;
+use rustation_geo::{AdjustMethod, Adjustment, LineCorrection};
 
 /// `inputs` names the trajectory, calibration and overrides the corrections were solved with.
 pub fn format(adj: &Adjustment, inputs: &str) -> String {
@@ -11,6 +12,10 @@ pub fn format(adj: &Adjustment, inputs: &str) -> String {
     );
     let [r, p, y] = adj.delta_rad.map(f64::to_degrees);
     t.push_str(&format!("inputs {inputs}\nlines {}\n", adj.lines.len()));
+    // left out for robust, so that those files stay as they were
+    if adj.method == AdjustMethod::Precise {
+        t.push_str("method precise\n");
+    }
     t.push_str(&format!(
         "delta_deg {r:.6} {p:.6} {y:.6}\noffset_m {:.4}\n",
         adj.offset_m
@@ -24,6 +29,13 @@ pub fn format(adj: &Adjustment, inputs: &str) -> String {
             "line {} a_m {:.4} b_m {:.4}\n",
             l.line, l.a_m, l.b_m
         ));
+        if !l.nodes.is_empty() {
+            t.push_str(&format!("nodes {} {}", l.line, l.nodes.len()));
+            for c in &l.nodes {
+                t.push_str(&format!(" {c:.4}"));
+            }
+            t.push('\n');
+        }
     }
     t
 }
@@ -62,7 +74,7 @@ pub fn format_joint(j: &Joint) -> String {
 pub fn parse(text: &str, inputs: &str) -> Result<(Adjustment, Option<Joint>), String> {
     let num = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
     let (mut delta, mut offset, mut lines) = (None, None, Vec::<LineCorrection>::new());
-    let mut other = None;
+    let (mut other, mut method) = (None, None);
     let (mut solved_with, mut count) = (None, None);
     let (mut group, mut solve, mut ties, mut with) = (None, None, None, Vec::<String>::new());
     for (i, l) in text.lines().enumerate() {
@@ -79,6 +91,24 @@ pub fn parse(text: &str, inputs: &str) -> Result<(Adjustment, Option<Joint>), St
             ["lines", n] if count.is_none() => count = Some(n.parse::<usize>().map_err(|_| bad())?),
             ["offset_m", x] if offset.is_none() => offset = Some(num(x).ok_or_else(bad)?),
             ["other_m", x] if other.is_none() => other = Some(num(x).ok_or_else(bad)?),
+            ["method", m] if method.is_none() => {
+                method = Some(AdjustMethod::from_key(m).ok_or_else(bad)?);
+            }
+            ["nodes", id, n, values @ ..] => {
+                let id: u16 = id.parse().map_err(|_| bad())?;
+                let at = lines
+                    .binary_search_by_key(&id, |c| c.line)
+                    .map_err(|_| bad())?;
+                let count = n.parse() == Ok(values.len())
+                    && (2..=STRIP_PRECISE_MAX_INTERVALS + 1).contains(&values.len());
+                if !count || !lines[at].nodes.is_empty() {
+                    return Err(bad());
+                }
+                lines[at].nodes = values
+                    .iter()
+                    .map(|v| num(v).ok_or_else(bad))
+                    .collect::<Result<_, _>>()?;
+            }
             ["line", id, "a_m", a, "b_m", b] => {
                 let id = id.parse::<u16>().ok().filter(|&v| v > 0).ok_or_else(bad)?;
                 // `Adjustment::height_m` searches by id: keep the list sorted and unique.
@@ -92,6 +122,7 @@ pub fn parse(text: &str, inputs: &str) -> Result<(Adjustment, Option<Joint>), St
                         line: id,
                         a_m: num(a).ok_or_else(bad)?,
                         b_m: num(b).ok_or_else(bad)?,
+                        nodes: Vec::new(),
                     },
                 );
             }
@@ -122,6 +153,15 @@ pub fn parse(text: &str, inputs: &str) -> Result<(Adjustment, Option<Joint>), St
     if count.ok_or("no lines entry")? != lines.len() {
         return Err("line entries are missing".into());
     }
+    let method = method.unwrap_or_default();
+    let precise = method == AdjustMethod::Precise;
+    if lines.iter().any(|l| l.nodes.is_empty() == precise) {
+        return Err("node entries are missing or not expected".into());
+    }
+    // a cut inside the last number would still read as a number
+    if precise && !text.ends_with('\n') {
+        return Err("the last line is cut".into());
+    }
     let joint = match (group, solve, ties) {
         (None, None, None) if with.is_empty() => None,
         (Some(group), Some((iterations, observations, robust_sigma_m, gcp_used)), Some(ties)) => {
@@ -138,6 +178,7 @@ pub fn parse(text: &str, inputs: &str) -> Result<(Adjustment, Option<Joint>), St
         _ => return Err("group, solve or ties entries are missing".into()),
     };
     let adj = Adjustment {
+        method,
         delta_rad: delta.ok_or("no delta_deg entry")?,
         offset_m: offset.ok_or("no offset_m entry")?,
         other_m: other.unwrap_or(0.0),
@@ -156,8 +197,14 @@ mod tests {
 
     #[test]
     fn round_trip_within_printed_precision() {
-        let line = |line, a_m, b_m| LineCorrection { line, a_m, b_m };
+        let line = |line, a_m, b_m| LineCorrection {
+            line,
+            a_m,
+            b_m,
+            nodes: Vec::new(),
+        };
         let adj = Adjustment {
+            method: AdjustMethod::Robust,
             delta_rad: [0.0123, -0.0045, 0.0006],
             offset_m: -0.21234,
             other_m: 0.31416,
@@ -180,6 +227,49 @@ mod tests {
             assert_eq!(a.line, b.line);
             assert!((a.a_m - b.a_m).abs() <= 1e-4 && (a.b_m - b.b_m).abs() <= 1e-4);
         }
+    }
+
+    #[test]
+    fn precise_adds_the_method_and_nodes() {
+        let head = "inputs x\nlines 1\ndelta_deg 0 0 0\noffset_m 0\n";
+        let line = "line 2 a_m 0.1000 b_m 0.0000\n";
+        let (robust, _) = parse(&format!("{head}{line}"), "x").expect("old file");
+        assert_eq!(robust.method, AdjustMethod::Robust);
+        assert!(!format(&robust, "x").contains("method"));
+        let mut adj = robust;
+        adj.method = AdjustMethod::Precise;
+        adj.lines[0].nodes = vec![0.0125, -0.03, 0.5];
+        let text = format(&adj, "x");
+        assert!(
+            text.contains("method precise\n") && text.contains("nodes 2 3 0.0125 -0.0300 0.5000\n")
+        );
+        assert!(parse(&text, "x").expect("parse").0 == adj);
+        // cut anywhere after the entries every file has
+        for n in text.find("line 2").unwrap()..text.len() {
+            assert!(parse(&text[..n], "x").is_err(), "{n}");
+        }
+        for bad in [
+            "nodes 2 3 9.875 0 0",
+            "nodes 3 2 9.875 0",
+            "method precise",
+            "method other",
+        ] {
+            let e = parse(&format!("{text}{bad}\n"), "x").expect_err(bad);
+            assert!(e.starts_with("line ") && !e.contains("9.875"), "{e}");
+        }
+        let many = format!("nodes 2 400{}", " 0".repeat(400));
+        for nodes in [
+            "nodes 2 1 9.875",
+            "nodes 2 3 0 0",
+            "nodes 2 2 0 NaN",
+            many.as_str(),
+        ] {
+            let t = format!("{head}method precise\n{line}{nodes}\n");
+            let e = parse(&t, "x").expect_err(nodes);
+            assert!(e.starts_with("line 7:") && !e.contains("9.875"), "{e}");
+        }
+        // nodes without the method
+        assert!(parse(&text.replace("method precise\n", ""), "x").is_err());
     }
 
     #[test]

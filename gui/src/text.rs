@@ -505,6 +505,13 @@ texts! {
         "The last result of this flight was made with a strip correction."
     ),
     UseAdjust => ("Pakai strip adjustment", "Use strip adjustment"),
+    Robust => ("Robust", "Robust"),
+    Precise => ("Precise", "Precise"),
+    NoteRobust => ("Untuk area dengan banyak jalur.", "For areas with many lines."),
+    NotePrecise => (
+        "Untuk koridor dengan jalur sedikit dan panjang.",
+        "For corridors with a few long lines."
+    ),
     RunSwitchesOn => (
         "Menyalakan strip adjustment lalu memproses.",
         "Switches strip adjustment on and processes."
@@ -902,6 +909,7 @@ pub fn strip_item(lang: Lang, item: Item, lines: &[String]) -> String {
         Item::LinePairs(k) => {
             return format!("{}: {}", line(k), lang.pick("pasangan", "pairs"));
         }
+        Item::Method => ("Metode", "Method"),
         Item::Pairs => ("Pasangan", "Pairs"),
         Item::StdAbs => ("Simpangan baku |dz| (m)", "Std |dz| (m)"),
         Item::Points => ("Titik ditulis", "Points written"),
@@ -1618,6 +1626,7 @@ pub fn field_label(lang: Lang, field: Field) -> &'static str {
             "GCP file (full path, optional)",
         ),
         Adjust => ("Strip adjustment", "Strip adjustment"),
+        AdjustMethod => ("Metode", "Method"),
         RemoveOutliers => (
             "Hapus titik outlier saat proses",
             "Remove outlier points when processing",

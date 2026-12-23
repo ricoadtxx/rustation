@@ -367,6 +367,46 @@ fn several_flights_are_adjusted_step_by_step() {
     assert_eq!(res.status.code(), Some(1), "without the GCP file");
     assert!(before == fs::read(cloud("Site A")).unwrap());
 
+    // The same steps with the other method.
+    let so = ok(&["adjust", arg(&work), "--method", "precise"]);
+    assert!(so.contains("adjust_method: precise\n"), "{so}");
+    let text = fs::read_to_string(adjust("Site A")).unwrap();
+    assert!(text.contains("method precise\n") && text.contains("\nnodes 1 "));
+    for (stem, f) in &flights[..2] {
+        let so = ok(&[
+            "process",
+            arg(f),
+            "-o",
+            arg(&cloud(stem)),
+            "--apply-adjust",
+            arg(&adjust(stem)),
+            "--before",
+            arg(&ties(stem)),
+            "--ties",
+            arg(&after(stem)),
+            "--gcp",
+            arg(&gcp),
+        ]);
+        assert!(so.contains("adjust_method: precise\n"), "{so}");
+    }
+    ok(&["adjust-report", arg(&work), "--name", "Project"]);
+    let report = fs::read(work.join("Project_strip_report.pdf")).unwrap();
+    assert!(String::from_utf8_lossy(&report).contains("(Precise)"));
+    // and one flight on its own
+    let single = out.join("single.las");
+    let flight = arg(&flights[0].1);
+    for (more, method) in [
+        (&[][..], "robust"),
+        (&["--method", "precise"][..], "precise"),
+    ] {
+        let mut args = vec!["process", flight, "-o", arg(&single), "--adjust"];
+        args.extend(more);
+        let so = ok(&args);
+        assert!(so.contains(&format!("adjust_method: {method}\n")), "{so}");
+        let text = fs::read_to_string(out.join("single_adjust.txt")).unwrap();
+        assert_eq!(text.contains("method precise\n"), method == "precise");
+    }
+
     // A damaged step file stops `adjust` with an error.
     fs::write(ties("Site_C"), &fs::read(ties("Site_C")).unwrap()[..100]).unwrap();
     let res = run(&["adjust", arg(&work)]);

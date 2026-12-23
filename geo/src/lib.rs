@@ -17,8 +17,8 @@ mod utm;
 pub mod wgs84;
 
 pub use adjust::{
-    AdjustError, Adjustment, FlightTies, LineCorrection, TieCollector, TieMean, TiePoint, Ties,
-    connected_flights, solve_flights,
+    AdjustError, AdjustMethod, Adjustment, FlightTies, LineCorrection, TieCollector, TieMean,
+    TiePoint, Ties, connected_flights, solve_flights, solve_flights_as,
 };
 pub use axis_map::{AxisMap, GeoError};
 pub use frame::{Body, Ecef, Ned, Rot, Sensor, Vec3};

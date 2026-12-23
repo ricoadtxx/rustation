@@ -7,6 +7,9 @@
 //! Model (all small, linear): the height of a point of line `L` at normalised time `tau` becomes
 //! `z + J . delta + a_L + b_L * tau`, with `J` from `Georeferencer::height_jacobian` (computed at
 //! `delta = 0`).
+//!
+//! `AdjustMethod::Precise` adds a height correction `c_L(tau)` per line, piecewise linear on equally
+//! spaced nodes, so an error that changes along a line can be followed.
 //! shortcut: vertical-only, horizontal effect of delta on sloped cells ignored; upgrade to a plane
 //! fit per cell if yaw stays unobservable (in level flight `J_yaw` is 0 and the prior holds it).
 //!
@@ -21,9 +24,44 @@ use crate::gcp::Gcp;
 use crate::tolerance::{
     GCP_MIN_POINTS, GCP_RADIUS_M, STRIP_ADJUST_ITERATIONS, STRIP_CELL_M, STRIP_GAUGE_WEIGHT,
     STRIP_HUBER_K, STRIP_MAX_CELL_STD_M, STRIP_MIN_FLIGHT_CELLS, STRIP_MIN_POINTS,
-    STRIP_OBS_SIGMA_M, STRIP_PRIOR_A_M, STRIP_PRIOR_B_M, STRIP_PRIOR_DELTA_RAD,
-    STRIP_TIE_MAX_POINTS, STRIP_TIE_STRIDE,
+    STRIP_OBS_SIGMA_M, STRIP_PRECISE_MAX_INTERVALS, STRIP_PRECISE_NODE_SIGMA_M,
+    STRIP_PRECISE_STEP_SIGMA_M, STRIP_PRECISE_WINDOW_S, STRIP_PRIOR_A_M, STRIP_PRIOR_B_M,
+    STRIP_PRIOR_DELTA_RAD, STRIP_TIE_MAX_POINTS, STRIP_TIE_STRIDE,
 };
+
+/// Which unknowns the adjustment solves for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AdjustMethod {
+    /// Boresight, and an offset and drift per line.
+    #[default]
+    Robust,
+    /// `Robust` plus height nodes about every `STRIP_PRECISE_WINDOW_S` along each line.
+    Precise,
+}
+
+impl AdjustMethod {
+    /// The word in command lines and files.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Robust => "robust",
+            Self::Precise => "precise",
+        }
+    }
+
+    /// The word shown to people.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Robust => "Robust",
+            Self::Precise => "Precise",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        [Self::Robust, Self::Precise]
+            .into_iter()
+            .find(|m| m.key() == key)
+    }
+}
 
 /// One kept point: normalised time in its line, ellipsoid height (or `z - gcp.h` near a GCP), and
 /// the height derivative with respect to the boresight correction.
@@ -110,6 +148,7 @@ impl TieCollector {
         Ties {
             means: self.means(),
             gcp: self.gcp_pts,
+            durations: Vec::new(),
         }
     }
 
@@ -158,6 +197,9 @@ pub struct Ties {
     pub means: Vec<TieMean>,
     /// Per GCP: (line, point with `z_m = z - gcp.h`).
     pub gcp: Vec<Vec<(u16, TiePoint)>>,
+    /// (line, duration in seconds), filled by the caller that knows the survey lines. Only
+    /// `AdjustMethod::Precise` uses it; a line without one gets a single interval.
+    pub durations: Vec<(u16, f64)>,
 }
 
 /// The tie points of one flight for `solve_flights`.
@@ -219,9 +261,17 @@ fn connected(flights: &[&[TieMean]]) -> Vec<Vec<usize>> {
     groups
 }
 
+/// [`solve_flights_as`] with `AdjustMethod::Robust`.
+pub fn solve_flights(flights: Vec<FlightTies>) -> Result<Vec<Adjustment>, AdjustError> {
+    solve_flights_as(flights, AdjustMethod::Robust)
+}
+
 /// Fit the corrections of all flights together; the results are in the order of `flights`. Every
 /// collector must have been made with the same GCP list, and the same UTM zone (not checkable here).
-pub fn solve_flights(flights: Vec<FlightTies>) -> Result<Vec<Adjustment>, AdjustError> {
+pub fn solve_flights_as(
+    flights: Vec<FlightTies>,
+    method: AdjustMethod,
+) -> Result<Vec<Adjustment>, AdjustError> {
     let gcps = flights.first().map_or(0, |f| f.ties.gcp.len());
     if let Some(flight) = flights.iter().position(|f| f.ties.gcp.len() != gcps) {
         return Err(AdjustError::GcpMismatch { flight });
@@ -251,7 +301,21 @@ pub fn solve_flights(flights: Vec<FlightTies>) -> Result<Vec<Adjustment>, Adjust
         .map(|f| 3 * groups.binary_search(&f.boresight).unwrap_or(0))
         .collect();
     let (nd, nl) = (3 * groups.len(), ids.len());
-    let dim = nd + 2 * nl;
+    // Per line: the column of its first node and its intervals (0: no nodes).
+    let mut dim = nd + 2 * nl;
+    let nodes: Vec<(usize, usize)> = ids
+        .iter()
+        .map(|&(f, line)| {
+            if method == AdjustMethod::Robust {
+                return (dim, 0);
+            }
+            let duration = flights[f].ties.durations.iter().find(|d| d.0 == line);
+            let m = intervals(duration.map_or(0.0, |d| d.1));
+            let first = dim;
+            dim += m + 1;
+            (first, m)
+        })
+        .collect();
     // Sparse rows: (column, value) pairs, and the right side y with `row . x = y`.
     let rows: Vec<(Vec<(usize, f64)>, f64)> = obs
         .iter()
@@ -271,6 +335,13 @@ pub fn solve_flights(flights: Vec<FlightTies>) -> Result<Vec<Adjustment>, Adjust
                 (nd + nl + ia, o.a.2),
                 (nd + nl + ib, -o.b.2),
             ]);
+            for (i, tau, sign) in [(ia, o.a.2, 1.0), (ib, o.b.2, -1.0)] {
+                let (first, m) = nodes[i];
+                if m > 0 {
+                    let (k, t) = segment(m, tau);
+                    r.extend([(first + k, sign * (1.0 - t)), (first + k + 1, sign * t)]);
+                }
+            }
             (r, -o.dz)
         })
         .collect();
@@ -303,8 +374,21 @@ pub fn solve_flights(flights: Vec<FlightTies>) -> Result<Vec<Adjustment>, Adjust
                 }
             }
         }
-        for k in 0..dim {
+        for k in 0..nd + 2 * nl {
             n[(k, k)] += prior(k);
+        }
+        let node_w = 1.0 / (STRIP_PRECISE_NODE_SIGMA_M * STRIP_PRECISE_NODE_SIGMA_M);
+        let step_w = 1.0 / (STRIP_PRECISE_STEP_SIGMA_M * STRIP_PRECISE_STEP_SIGMA_M);
+        for &(first, m) in nodes.iter().filter(|n| n.1 > 0) {
+            for k in first..=first + m {
+                n[(k, k)] += node_w;
+            }
+            for k in first..first + m {
+                n[(k, k)] += step_w;
+                n[(k + 1, k + 1)] += step_w;
+                n[(k, k + 1)] -= step_w;
+                n[(k + 1, k)] -= step_w;
+            }
         }
         for i in 0..nl {
             for j in 0..nl {
@@ -340,6 +424,7 @@ pub fn solve_flights(flights: Vec<FlightTies>) -> Result<Vec<Adjustment>, Adjust
         .iter()
         .enumerate()
         .map(|(f, &c)| Adjustment {
+            method,
             delta_rad: [x[c], x[c + 1], x[c + 2]],
             offset_m: 0.0,
             other_m: 0.0,
@@ -352,6 +437,10 @@ pub fn solve_flights(flights: Vec<FlightTies>) -> Result<Vec<Adjustment>, Adjust
                     line,
                     a_m: x[nd + i],
                     b_m: x[nd + nl + i],
+                    nodes: match nodes[i] {
+                        (_, 0) => Vec::new(),
+                        (first, m) => (first..=first + m).map(|k| x[k]).collect(),
+                    },
                 })
                 .collect(),
             observations: rows.len(),
@@ -425,6 +514,19 @@ struct Obs {
     dz: f64,
 }
 
+/// Node intervals of a line that lasts `duration_s`.
+fn intervals(duration_s: f64) -> usize {
+    // `as` maps NaN and negatives to 0
+    ((duration_s / STRIP_PRECISE_WINDOW_S).round() as usize).clamp(1, STRIP_PRECISE_MAX_INTERVALS)
+}
+
+/// The interval of `m` that holds `tau` and the weight of its upper node; the ends hold outside.
+fn segment(m: usize, tau: f64) -> (usize, f64) {
+    let s = (tau.clamp(-0.5, 0.5) + 0.5) * m as f64;
+    let k = (s.floor() as usize).min(m - 1);
+    (k, s - k as f64)
+}
+
 fn median(v: &mut [f64]) -> f64 {
     v.sort_by(f64::total_cmp);
     let n = v.len();
@@ -443,16 +545,34 @@ fn robust_sigma(r: &[f64]) -> f64 {
 }
 
 /// Height offset and drift of one line, metres.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct LineCorrection {
     pub line: u16,
     pub a_m: f64,
     pub b_m: f64,
+    /// `c` at equally spaced tau from -0.5 to 0.5; empty for `AdjustMethod::Robust`.
+    pub nodes: Vec<f64>,
+}
+
+impl LineCorrection {
+    /// `a + b * tau + c(tau)`, metres.
+    pub fn height_m(&self, tau: f64) -> f64 {
+        let straight = self.a_m + self.b_m * tau;
+        match self.nodes.len() {
+            0 => straight,
+            1 => straight + self.nodes[0],
+            n => {
+                let (k, t) = segment(n - 1, tau);
+                straight + self.nodes[k] * (1.0 - t) + self.nodes[k + 1] * t
+            }
+        }
+    }
 }
 
 /// Result of the strip adjustment: calibration values, never printed by `Debug`.
 #[derive(Clone, PartialEq)]
 pub struct Adjustment {
+    pub method: AdjustMethod,
     /// Boresight correction (roll, pitch, yaw), radians, body frame.
     pub delta_rad: [f64; 3],
     /// Common height offset from the GCP tie, metres; 0 without GCP.
@@ -488,7 +608,7 @@ impl Adjustment {
             .binary_search_by_key(&line, |c| c.line)
             .ok()
             .and_then(|i| self.lines.get(i));
-        self.offset_m + l.map_or(self.other_m, |c| c.a_m + c.b_m * tau)
+        self.offset_m + l.map_or(self.other_m, |c| c.height_m(tau))
     }
 }
 
@@ -597,6 +717,197 @@ mod tests {
         c
     }
 
+    /// Cells crossed by 3 lines of 120 s with the height error `error(line, tau)`, no boresight
+    /// error. `tau_of` places each (cell, line); blunders of 1 m every `blunder_every` cells.
+    fn varying(
+        cells: std::ops::Range<usize>,
+        error: impl Fn(u16, f64) -> f64,
+        tau_of: impl Fn(u16, f64) -> f64,
+        blunder_every: usize,
+    ) -> Vec<(f64, f64, u16, TiePoint)> {
+        let mut s = 5u64;
+        let mut out = Vec::new();
+        for k in cells {
+            let e = 4.0 * (k % 40) as f64 + 0.5;
+            let n = 4.0 * (k / 40) as f64 + 0.5;
+            for line in 1..=3u16 {
+                let sign = if line == 2 { -1.0 } else { 1.0 };
+                let j = [sign * 20.0 * rnd(&mut s), 6.0 * rnd(&mut s), 0.0];
+                let tau = tau_of(line, rnd(&mut s));
+                let mut z_m = 50.0 - error(line, tau);
+                if blunder_every > 0 && line == 3 && k % blunder_every == 0 {
+                    z_m += 1.0;
+                }
+                for _ in 0..STRIP_MIN_POINTS {
+                    out.push((e, n, line, TiePoint { tau, z_m, j }));
+                }
+            }
+        }
+        out
+    }
+
+    /// 8 cm, period 60 s, on line 1 only.
+    fn wave(line: u16, tau: f64) -> f64 {
+        if line == 1 {
+            0.08 * (std::f64::consts::TAU * (tau + 0.5) * 120.0 / 60.0).sin()
+        } else {
+            0.0
+        }
+    }
+
+    fn timed(points: &[(f64, f64, u16, TiePoint)]) -> FlightTies {
+        let mut f = ties(points, &[], 0);
+        f.ties.durations = (1..=3).map(|l| (l, 120.0)).collect();
+        f
+    }
+
+    fn solve_one(points: &[(f64, f64, u16, TiePoint)], method: AdjustMethod) -> Adjustment {
+        solve_flights_as(vec![timed(points)], method)
+            .unwrap()
+            .remove(0)
+    }
+
+    /// RMSE of dz between lines and flights of the corrected clouds.
+    fn rmse(points: &[Vec<(f64, f64, u16, TiePoint)>], adjs: &[Adjustment]) -> f64 {
+        let (mut sum, mut n) = (0.0, 0);
+        let mut cells: BTreeMap<(i64, i64), Vec<f64>> = BTreeMap::new();
+        for (points, adj) in points.iter().zip(adjs) {
+            for &(e, north, line, p) in points.iter().step_by(STRIP_MIN_POINTS) {
+                let jd: f64 = p.j.iter().zip(adj.delta_rad).map(|(a, b)| a * b).sum();
+                let z = p.z_m + jd + adj.height_m(line, p.tau);
+                cells.entry((e as i64, north as i64)).or_default().push(z);
+            }
+        }
+        for v in cells.values() {
+            for (i, a) in v.iter().enumerate() {
+                for b in &v[i + 1..] {
+                    sum += (a - b) * (a - b);
+                    n += 1;
+                }
+            }
+        }
+        (sum / f64::from(n)).sqrt()
+    }
+
+    #[test]
+    fn precise_follows_a_height_error_that_changes_along_a_line() {
+        let points = varying(0..800, wave, |_, t| t, 0);
+        let robust = solve_one(&points, AdjustMethod::Robust);
+        let precise = solve_one(&points, AdjustMethod::Precise);
+        assert_eq!(precise.method, AdjustMethod::Precise);
+        assert!(robust.lines.iter().all(|l| l.nodes.is_empty()));
+        assert!(precise.lines.iter().all(|l| l.nodes.len() == 13));
+        let all = [points];
+        let (r, p) = (
+            rmse(&all, &[robust]),
+            rmse(&all, std::slice::from_ref(&precise)),
+        );
+        assert!(p < 0.3 * r, "precise {p} robust {r}");
+        assert_eq!(precise, solve_one(&all[0], AdjustMethod::Precise));
+        let mut reversed = all[0].clone();
+        reversed.reverse();
+        assert_eq!(precise, solve_one(&reversed, AdjustMethod::Precise));
+    }
+
+    #[test]
+    fn precise_leaves_clean_data_alone_and_resists_blunders() {
+        for blunder_every in [0, 20] {
+            let points = varying(0..800, |_, _| 0.0, |_, t| t, blunder_every);
+            let a = solve_one(&points, AdjustMethod::Precise);
+            let limit = if blunder_every == 0 { 1e-9 } else { 0.01 };
+            assert!(a.delta_rad.iter().all(|d| d.abs() <= limit / 10.0));
+            for l in &a.lines {
+                assert!(l.a_m.abs() <= limit && l.b_m.abs() <= limit);
+                assert!(l.nodes.iter().all(|c| c.abs() <= limit), "{blunder_every}");
+            }
+        }
+    }
+
+    #[test]
+    fn nodes_without_overlap_stay_near_their_neighbours() {
+        // line 1 is crossed only in its first half
+        let half = |line, t: f64| if line == 1 { t / 2.0 - 0.25 } else { t };
+        let a = solve_one(&varying(0..800, wave, half, 0), AdjustMethod::Precise);
+        let nodes = &a.lines[0].nodes;
+        assert!(nodes.iter().all(|c| c.abs() < 0.1));
+        assert!(nodes[7..].windows(2).all(|w| (w[0] - w[1]).abs() < 0.02));
+        assert!(nodes[12].abs() < 0.02);
+    }
+
+    #[test]
+    fn precise_solves_two_flights_together_and_needs_no_duration() {
+        let points = [
+            varying(0..400, |_, _| 0.0, |_, t| t, 0),
+            varying(0..400, |l, t| 0.3 + wave(l, t), |_, t| t, 0),
+        ];
+        let flights = || points.iter().map(|p| timed(p)).collect();
+        let robust = solve_flights(flights()).unwrap();
+        let precise = solve_flights_as(flights(), AdjustMethod::Precise).unwrap();
+        let (r, p) = (rmse(&points, &robust), rmse(&points, &precise));
+        assert!(p < 0.3 * r, "precise {p} robust {r}");
+        let untimed = vec![ties(&points[0], &[], 0)];
+        let a = solve_flights_as(untimed, AdjustMethod::Precise).unwrap();
+        assert!(a[0].lines.iter().all(|l| l.nodes.len() == 2));
+    }
+
+    #[test]
+    fn node_intervals_and_the_ends() {
+        for (s, m) in [(f64::NAN, 1), (-5.0, 1), (4.0, 1), (15.0, 2), (120.0, 12)] {
+            assert_eq!(intervals(s), m, "{s}");
+        }
+        assert_eq!(intervals(1e300), STRIP_PRECISE_MAX_INTERVALS);
+        let l = LineCorrection {
+            line: 1,
+            a_m: 1.0,
+            b_m: 0.5,
+            nodes: vec![0.25, 0.75, -0.25],
+        };
+        for (tau, c) in [
+            (-2.0, 0.25),
+            (-0.5, 0.25),
+            (-0.25, 0.5),
+            (0.0, 0.75),
+            (2.0, -0.25),
+        ] {
+            assert!(
+                (l.height_m(tau) - (1.0 + 0.5 * tau + c)).abs() < 1e-12,
+                "{tau}"
+            );
+        }
+    }
+
+    /// Bits taken from the solver as it was before `AdjustMethod` came.
+    #[test]
+    fn robust_is_unchanged() {
+        let flights = [0..200, 100..300]
+            .into_iter()
+            .enumerate()
+            .map(|(f, r)| {
+                let p = flight_points(r, &FLIGHT_AB[f], DELTA, 71 + f as u64);
+                let mut t = ties(&p, &[], 0);
+                t.ties.durations = vec![(1, 90.0), (2, 90.0)];
+                t
+            })
+            .collect();
+        let got: Vec<Vec<u64>> = solve_flights(flights)
+            .unwrap()
+            .iter()
+            .map(|a| {
+                let lines = a.lines.iter().flat_map(|l| [l.a_m, l.b_m]);
+                let all = a.delta_rad.into_iter().chain([a.other_m, a.robust_sigma_m]);
+                all.chain(lines).map(f64::to_bits).collect()
+            })
+            .collect();
+        #[rustfmt::skip]
+        let want: [[u64; 9]; 2] = [
+            [0x3f4c3094ca11c6d2, 0xbf42930b08d3466d, 0x0, 0x3fcadea6cf2a0382, 0x3f7141735f053cf8,
+             0x3fcd697ff411aac5, 0x3fa8f9882986d75b, 0x3fc853cdaa425c3f, 0xbf9ea200aba0b1ab],
+            [0x3f4c3094ca11c6d2, 0xbf42930b08d3466d, 0x0, 0xbfcadea6cf2a0382, 0x3f7141735f053cf8,
+             0xbfc8502b3a08314c, 0x3f9502352af5dff6, 0xbfcd6d22644bd5b9, 0x3fa4b9a36fa26011],
+        ];
+        assert_eq!(got, want);
+    }
+
     #[test]
     fn recovers_boresight_and_line_terms() {
         let a = collector(800, 0, false).solve().unwrap();
@@ -690,6 +1001,29 @@ mod tests {
         assert!((a.offset_m - want).abs() < 1e-9);
         assert!((a.height_m(1, 0.0) - (a.lines[0].a_m + want)).abs() < 1e-9);
         assert!((a.height_m(99, 0.3) - want).abs() < 1e-9);
+
+        // the tie sees the nodes too: the GCP dz after all corrections is zero
+        let mut c = collector(200, 0, false);
+        c.gcps = vec![g];
+        c.gcp_pts = vec![Vec::new()];
+        for _ in 0..GCP_MIN_POINTS {
+            let p = TiePoint {
+                tau: 0.2,
+                z_m: 50.3,
+                j: [0.0; 3],
+            };
+            c.add(2.25, 2.25, 1, true, p);
+        }
+        let mut t = c.reduce();
+        t.durations = vec![(1, 60.0), (2, 60.0), (3, 60.0)];
+        let one = FlightTies {
+            ties: t,
+            boresight: 0,
+        };
+        let a = solve_flights_as(vec![one], AdjustMethod::Precise)
+            .unwrap()
+            .remove(0);
+        assert!((0.3 + a.height_m(1, 0.2)).abs() < 1e-9);
     }
 
     /// One flight over the tie cells `cells`: `ab.len()` lines, each with its true (a, b); `delta`

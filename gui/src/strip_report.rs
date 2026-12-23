@@ -1,6 +1,7 @@
 //! What a result made with strip adjustment says about it, read from the stored report lines.
 //! Counts and dz statistics only: never corrections, positions or GCP names.
 
+use rustation_geo::AdjustMethod;
 use std::path::Path;
 
 /// The value of the last report line `<key>: <value>`.
@@ -88,6 +89,7 @@ pub enum Item {
     RobustSigma,
     GcpUsed,
     GcpTie,
+    Method,
     /// The k-th processed line, from 1.
     LineRmse(u16),
     LinePairs(u16),
@@ -156,6 +158,8 @@ pub fn rows(report: &[String]) -> Vec<Row> {
     ] {
         rows.push(row(item, None, get(key)));
     }
+    let method = value(report, "adjust_method").and_then(AdjustMethod::from_key);
+    rows.push(row(Item::Method, None, method.map(|m| m.name().to_owned())));
     rows.retain(|r| r.before.is_some() || r.after.is_some());
     rows
 }
@@ -217,6 +221,25 @@ mod tests {
         assert_eq!(line.after.as_deref(), Some("0.030"));
         assert!(rows.iter().all(|r| r.item != Item::Iterations));
         assert!(summary(&[]).gcp.is_none() && !has_result(&[]));
+    }
+
+    #[test]
+    fn the_method_is_a_row_only_when_the_report_names_it() {
+        let method = |lines: &[&str]| {
+            let row = rows(&report(lines))
+                .into_iter()
+                .find(|r| r.item == Item::Method);
+            row.and_then(|r| r.after)
+        };
+        assert_eq!(
+            method(&["adjust_method: precise"]).as_deref(),
+            Some("Precise")
+        );
+        assert_eq!(
+            method(&["adjust_method: robust"]).as_deref(),
+            Some("Robust")
+        );
+        assert_eq!(method(&["adjust: solved"]), None);
     }
 
     #[test]

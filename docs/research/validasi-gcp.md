@@ -62,3 +62,17 @@ Dibandingkan lewat skrip yang hanya mencetak norma, kecocokan, dan sisa bias:
 - Bias awal vendor pada GCP yang sama 0,174 m (tanda tidak tertulis), jadi sebagian bias mungkin berasal dari base atau GCP, bukan dari rantai kita.
 
 Keputusan: frame dan lever arm tidak diubah berdasarkan satu angka bias. Bukti yang bisa memutuskan: SBET per epoch dari CloudStation, atau pergeseran horizontal antar-jalur berlawanan arah. Sampai itu ada, penerbangan tanpa GCP (sample2) bisa menyimpan bias tinggi sekitar 0,2 m; pengguna perlu GCP untuk tinggi absolut.
+
+## Metode Robust dan Precise (2026-12-24)
+
+`process --adjust --method <metode> --strips --gcp --trajectory`, sample1, SBET sendiri, 14 jalur, 94 649 pengamatan. `Precise` adalah rancangan sendiri (koreksi tinggi linear per potongan tiap sekitar 10 s di dalam jalur), bukan metode vendor.
+
+| | Strip mean abs dz (m) | Strip RMSE (m) | GCP mean dz (m) | GCP RMSE (m) |
+|---|---|---|---|---|
+| Sebelum | 0,049 | 0,145 | tidak dicatat | 0,221 |
+| Robust | 0,040 | 0,112 | -0,016 | 0,045 |
+| Precise | 0,039 | 0,106 | -0,003 | 0,018 |
+
+- Kelima GCP dipakai untuk ikatan tinggi, jadi RMSE GCP mengukur sebaran antar-GCP, bukan akurasi independen.
+- Baru satu penerbangan dengan 5 GCP. Precise belum diuji pada koridor dengan jalur sedikit, yaitu kegunaan utamanya. Jarak simpul 10 s dan kedua prior masih asumsi.
+- Waktu tiap jalan sekitar 8,5 menit, dengan dua jalan dan gerbang tes bersamaan.

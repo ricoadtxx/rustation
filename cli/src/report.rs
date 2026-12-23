@@ -93,11 +93,11 @@ fn wide(rows: Vec<(&str, String)>) -> Table {
     }
 }
 
-fn method(pdf: &mut Pdf, adj: &Adjustment, lines: usize, text: &str) {
+fn method(pdf: &mut Pdf, adj: &Adjustment, lines: usize) {
     pdf.subtitle("Method", 90.0, false);
     pdf.table(&wide(vec![
         ("Iterations", adj.iterations.to_string()),
-        ("Adjustment method", text.to_string()),
+        ("Adjustment method", adj.method.name().to_string()),
         ("Observations", adj.observations.to_string()),
         ("Robust sigma (m)", m(Some(adj.robust_sigma_m))),
         ("Lines adjusted", lines.to_string()),
@@ -293,14 +293,7 @@ pub fn write_report(
         false,
         150.0,
     );
-    method(
-        &mut pdf,
-        adj,
-        adj.lines.len(),
-        "Robust weighted least squares (Huber weights) on the height differences of strips \
-         in shared cells: one boresight correction for the sensor, and a height offset and \
-         drift per strip. GCPs, when usable, then add one common height shift.",
-    );
+    method(&mut pdf, adj, adj.lines.len());
     if !with.is_empty() {
         pdf.paragraph(&format!(
             "The corrections were solved together with the flights {}. The pairs in this report \
@@ -481,15 +474,7 @@ pub fn write_joint_report(name: &str, flights: &[JointFlight], adj: &Adjustment)
         false,
         150.0,
     );
-    method(
-        &mut pdf,
-        adj,
-        flights.iter().map(|f| f.lines).sum(),
-        "Robust weighted least squares (Huber weights) on the height differences of strips \
-         in shared cells, all flights solved together: one boresight correction per sensor \
-         calibration, and a height offset and drift per strip. GCPs, when usable, then add one \
-         common height shift.",
-    );
+    method(&mut pdf, adj, flights.iter().map(|f| f.lines).sum());
 
     let groups: Vec<&str> = GROUPS.into_iter().chain(["Pairs"]).collect();
     let stats_row = |label: String, b: &PairStats, a: &PairStats| {
@@ -573,7 +558,7 @@ pub fn write_joint_report(name: &str, flights: &[JointFlight], adj: &Adjustment)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustation_geo::LineCorrection;
+    use rustation_geo::{AdjustMethod, LineCorrection};
 
     /// The strings of the pages in drawing order, joined with `|`.
     fn text(pdf: &[u8]) -> String {
@@ -587,6 +572,7 @@ mod tests {
 
     fn adjustment(gcp_used: usize) -> Adjustment {
         Adjustment {
+            method: AdjustMethod::Robust,
             delta_rad: [0.777, 0.777, 0.777],
             offset_m: 0.666,
             other_m: 0.0,
@@ -595,6 +581,7 @@ mod tests {
                 line: 1,
                 a_m: 0.999,
                 b_m: 0.999,
+                nodes: vec![0.555, 0.555],
             }],
             observations: 42,
             robust_sigma_m: 0.031,
@@ -882,7 +869,7 @@ mod tests {
             "F3 strip 1|1|",
             "F1 YS-20260101-000000_a_very_long_flight_name_xxx",
             "Lines adjusted|9",
-            "flights solved together: one boresight correction per sensor",
+            "Adjustment method|Robust|",
             "0.081 m -> 0.013 m",
             "are not printed in this report",
         ] {
@@ -890,6 +877,22 @@ mod tests {
         }
         // signed dz per strip appears only after the adjustment
         assert!(!text.contains("F1 strip 1|1|-0.0"));
+        let mut adj = adjustment(1);
+        adj.method = AdjustMethod::Precise;
+        let precise = write_joint_report("project", &[flight(0, 3, true)], &adj);
+        assert!(self::text(&precise).contains("Adjustment method|Precise|"));
+        let single = write_report(
+            "p",
+            &[],
+            &[1],
+            &strip_report(1, 1, 0.1),
+            &strip_report(1, 1, 0.1),
+            None,
+            &adj,
+            &[],
+        );
+        assert!(self::text(&single).contains("Adjustment method|Precise|"));
+        assert_no_secrets(&self::text(&single));
         assert_no_secrets(&text);
         let without = self::text(&joint(2, 3, false));
         assert!(without.contains(NO_GCP_JOINT) && without.contains("not used"));

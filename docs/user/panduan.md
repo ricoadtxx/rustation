@@ -149,6 +149,7 @@ Pilih penerbangan, lalu buka **Strip adjustment**.
 - **Jalur**: centang jalur yang diikutkan (**Semua**, **Tidak ada**). Kotak centang ini hanya berlaku untuk proses dengan strip adjustment; jalur yang tidak dicentang tidak masuk point cloud. Perlu paling sedikit 2 jalur.
 - **Pakai GCP** (opsional): pilih berkasnya; jumlah titik yang terbaca ditampilkan. Baris pertama berkas harus persis `ID X Y Z`.
 - **Pakai strip adjustment** (paling atas) menyalakan atau mematikannya. **Jalankan** selalu menyalakannya, menyimpan, dan langsung memproses penerbangan itu. **Simpan** hanya menyimpan yang tampil. Adjustment menyamakan tinggi antar jalur yang bertumpang dan mengoreksi boresight sensor, sehingga waktu proses sekitar dua kali lipat. Hanya efek tinggi yang dimodelkan.
+- **Metode** (di bawah kotak itu): **Robust** (bawaan) untuk area dengan banyak jalur. **Precise** juga mengoreksi galat tinggi yang berubah sepanjang jalur, kira-kira tiap 10 detik, untuk koridor dengan jalur sedikit dan panjang. Bila tampalan sedikit, Precise bisa mengikuti medan asli atau derau dengan kurang aman, jadi periksa hasilnya lewat angka-angkanya.
 - **Batas sudut pindai** (di dialog yang sama): hanya titik sampai sudut ini yang ditulis. Kosongkan untuk semua.
 - Strip adjustment, GCP, dan batas sudut pindai berlaku untuk seluruh proyek. **Hapus koreksi** menghilangkan centang adjustment (tekan **Simpan** untuk menyimpannya); tidak ada berkas yang dihapus.
 - Tanpa strip adjustment, GCP hanya memeriksa point cloud. Dengan adjustment, GCP juga menggeser tingginya, sehingga RMSE GCP **bukan** uji akurasi yang independen. Sisihkan beberapa titik cek di luar berkas dan periksa sendiri di perangkat lunak GIS atau CAD.
@@ -248,7 +249,7 @@ Opsi `process` yang berguna: `--gcp <berkas>`, `--adjust`, `--strips`, `--zone <
 Strip adjustment atas beberapa penerbangan yang bertampalan memakai empat langkah dengan satu folder kerja. Pakai berkas `--gcp` dan opsi yang sama untuk semua penerbangan, dan beri berkas satu penerbangan `<nama>` yang sama.
 
 1. Untuk tiap penerbangan: `rustation process <penerbangan> --ties <kerja>\<nama>.ties`.
-2. `rustation adjust <kerja>` menulis `<kerja>\<nama>_adjust.txt` untuk tiap penerbangan yang dapat disesuaikan.
+2. `rustation adjust <kerja>` (`--method robust|precise`) menulis `<kerja>\<nama>_adjust.txt` untuk tiap penerbangan yang dapat disesuaikan.
 3. Untuk tiap penerbangan itu: `rustation process <penerbangan> -o <keluaran.laz> --apply-adjust <kerja>\<nama>_adjust.txt --before <kerja>\<nama>.ties --ties <kerja>\<nama>.after.ties`.
 4. `rustation adjust-report <kerja> --name <proyek>` menulis laporan gabungan di folder kerja.
 
