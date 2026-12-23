@@ -74,7 +74,7 @@ fn flight(sample: &str, sbg: &str, vendor: bool) {
     if orthometric {
         cmd.args(["--base-height", "orthometric", "--geoid-n", "sbg"]);
     }
-    cmd.arg("--progress");
+    cmd.args(["--base-name", "BM_TEST", "--progress"]);
     let res = cmd.output().expect("run rustation");
     assert!(res.status.success(), "sbet exited with {:?}", res.status);
     let so = String::from_utf8(res.stdout).expect("utf-8 output");
@@ -90,15 +90,42 @@ fn flight(sample: &str, sbg: &str, vendor: bool) {
     assert!(percents.len() > 30, "progress steps: {}", percents.len());
     println!("{sample}: progress steps={}", percents.len());
 
-    let report = fs::read_to_string(tmp.join("traj_sbet_report.html")).expect("report");
-    assert!(report.contains("</html>") && report.contains("<polyline"));
-    // no digits of the base: latitude and longitude to 4 decimals (about 11 m), height to 2
+    let pdf = fs::read(tmp.join("traj_sbet_report.pdf")).expect("report");
+    assert!(pdf.starts_with(b"%PDF-") && pdf.ends_with(b"%%EOF"));
+    assert!(pdf.len() < 5_000_000, "report size");
+    println!("{sample}: report_bytes={}", pdf.len());
+    let report = String::from_utf8_lossy(&pdf);
+    assert!(report.contains("(This report contains the base station coordinates.) Tj"));
+    assert!(report.contains("(BM_TEST) Tj"));
+    // the report holds the base (booleans only: nothing of it may reach the output)
+    let part: Vec<f64> = llh
+        .split(',')
+        .map(|v| v.trim().parse().expect("llh"))
+        .collect();
+    for (v, plus, minus) in [(part[0], 'N', 'S'), (part[1], 'E', 'W')] {
+        let side = if v < 0.0 { minus } else { plus };
+        let want = format!("({:.9}\\260 {side}) Tj", v.abs());
+        assert!(report.matches(&want).count() == 1, "base coordinate once");
+    }
+    // the separation table (RMS) agrees with the summary
+    for key in [
+        "sep_h_rms_m",
+        "sep_v_rms_m",
+        "sep_roll_pitch_rms_deg",
+        "sep_heading_rms_deg",
+    ] {
+        let want = format!("({:.4}) Tj", value(&so, key));
+        assert!(report.contains(&want), "report lacks {key}");
+    }
+    // and nothing else does: latitude and longitude to 4 decimals (about 11 m), height to 2
+    let err = String::from_utf8_lossy(&res.stderr);
     for (k, (v, decimals)) in llh.split(',').zip([4, 4, 2]).enumerate() {
         let v = v.trim().trim_start_matches('-');
         let end = v
             .find('.')
             .map_or(v.len(), |dot| (dot + 1 + decimals).min(v.len()));
-        assert!(!report.contains(&v[..end]), "report holds base field {k}");
+        assert!(!so.contains(&v[..end]), "stdout holds base field {k}");
+        assert!(!err.contains(&v[..end]), "stderr holds base field {k}");
     }
 
     let n = value(&so, "sbet_records") as usize;

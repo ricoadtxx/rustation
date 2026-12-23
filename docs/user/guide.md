@@ -105,7 +105,7 @@ Beside the list, the pages **LiDAR** and **Camera** show what the chosen file ho
 A wrong value here shifts the whole result. Check each field.
 
 - **Latitude** and **Longitude** (WGS84): decimal degrees, or degrees, minutes and seconds. South latitude and west longitude are negative, or end with the letter S or W (Indonesian letters: U north, S south, T east, B west). Use a decimal point.
-- **Benchmark name**: optional, for your own records; saved in the project. While it is empty the field shows the name of the base file.
+- **Benchmark name**: optional, for your own records; saved in the project and shown in the SBET report. While it is empty the field shows the name of the base file.
 - **Height (metres)** and its type (choose from the list):
   - **Ellipsoid height**: the height GNSS gives.
   - **Orthometric height**: height from mean sea level. You then also need the geoid N: **Take the geoid N from the .sbg file**, or **Type the geoid N** (ellipsoid height minus orthometric height).
@@ -162,7 +162,7 @@ Limits:
 
 ## 10. Reading the result
 
-Each run makes a new folder `<output>\<flight name>\` (then `<name>_2`, and so on); earlier results are never overwritten. It holds `<name>.laz`. With an own trajectory also `<name>.sbet`, its report `<name>_sbet_report.html`, the accuracy file `<name>_smrmsg.out` and the working folder `<name>_ppk` (it holds the base position). With typed calibration values also `<name>_overrides.yaml` (calibration values). With strip adjustment also `<name>_adjust.txt` (the corrections, which are calibration values) and `<name>_report.html` (open it in a browser; print to PDF if needed). Do not share `<name>_ppk`, `<name>_overrides.yaml` or `<name>_adjust.txt`.
+Each run makes a new folder `<output>\<flight name>\` (then `<name>_2`, and so on); earlier results are never overwritten. It holds `<name>.laz`. With an own trajectory also `<name>.sbet`, its report `<name>_sbet_report.pdf` (it contains the base station coordinates), the accuracy file `<name>_smrmsg.out` and the working folder `<name>_ppk` (it holds the base position). With typed calibration values also `<name>_overrides.yaml` (calibration values). With strip adjustment also `<name>_adjust.txt` (the corrections, which are calibration values) and `<name>_report.html` (open it in a browser; print to PDF if needed). Do not share `<name>_ppk`, `<name>_overrides.yaml` or `<name>_adjust.txt`.
 
 Coordinate system of the point cloud: **UTM WGS84**, zone chosen from the flight, heights are **ellipsoid** heights. If your project uses orthometric heights or another datum, convert in your GIS or CAD software.
 
@@ -220,7 +220,7 @@ In the 3D view the icons at the top are **Top view**, **Perspective**, **Fit** a
 
 `convert` rewrites a point cloud made by RUSTATION as LAS or LAZ (chosen by the extension of `-o`) without changing its points or coordinate system. It refuses to replace an existing file unless you add `--overwrite`; `--progress` shows percentages. A LAS file is several times larger than the LAZ file, so check the free disk space.
 
-`sbet` also writes `out_sbet_report.html` next to `out.sbet`: the run settings, PPK fix percentages, filter figures and a plot of the estimated uncertainty, without positions or file names. Its figures are the filter's own estimate, not measured accuracy.
+`sbet` also writes `out_sbet_report.pdf` next to `out.sbet`: imported data, processing settings, datum, base station, IMU status, solution statistics, graphs and the exported files. **The report contains the base station coordinates**, so check before you share it. It holds no flight positions (track and height are relative to the start), lever arm or input file names. Its accuracy figures are the filter's own estimate, not measured accuracy. `--base-name <text>` puts a benchmark name in the report.
 
 Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <for example 48S>`, `--scan-angle <deg>`, `--lines <file>` (own survey lines, one `<start> <end>` per row in GPS seconds since 1980-01-06; only returns inside them are written; not with `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (with `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <file.tif>`, `--progress`. Options of `ppk` and `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` with `--geoid-n <metres>|sbg`, `--base-ant-h <metres>|header`, `--snr-mask <dB-Hz>|off`; `sbet` also `--progress`. Put quotes around paths that contain spaces.
 

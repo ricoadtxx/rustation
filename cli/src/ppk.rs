@@ -107,6 +107,10 @@ pub(crate) struct Args<'a> {
     geoid_n: Option<GeoidN>,
     /// `--progress`, of `sbet` only.
     pub(crate) progress: bool,
+    /// `--base-name`, of `sbet` only: shown in the report.
+    pub(crate) base_name: Option<&'a str>,
+    /// The typed base height when it is orthometric.
+    typed_h_m: Option<f64>,
 }
 
 #[derive(Clone, Copy)]
@@ -116,6 +120,8 @@ enum GeoidN {
     Sbg,
 }
 
+/// Longest `--base-name`, characters.
+const BASE_NAME_MAX: usize = 64;
 /// Base antenna height limit, metres.
 const ANT_H_MAX_M: f64 = 100.0;
 /// Geoid undulation limit, metres (the real range is about -107..+86).
@@ -231,6 +237,7 @@ pub(crate) fn parse_args<'a>(
     let mut ant_h: Option<Option<f64>> = None;
     let (mut height_type, mut geoid_n) = (None, None);
     let mut progress = false;
+    let mut base_name = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if !a.starts_with('-') {
@@ -251,6 +258,14 @@ pub(crate) fn parse_args<'a>(
             .ok_or_else(|| usage(format!("{} needs a value", shown(a))))?;
         let taken = match a.as_str() {
             "-o" => out.replace(Path::new(v)).is_some(),
+            "--base-name" if cmd == "sbet" => {
+                if v.chars().count() > BASE_NAME_MAX || v.chars().any(char::is_control) {
+                    return Err(usage(
+                        "--base-name must be at most 64 characters without control characters",
+                    ));
+                }
+                base_name.replace(v.as_str()).is_some()
+            }
             "--base-llh" => base.replace(parse_base_llh(v)?).is_some(),
             "--base-obs" => base_obs.replace(Path::new(v)).is_some(),
             "--snr-mask" => snr.replace(parse_snr(v)?).is_some(),
@@ -292,6 +307,10 @@ pub(crate) fn parse_args<'a>(
             "--geoid-n only applies with --base-height orthometric"
         }));
     }
+    let typed_h_m = match base {
+        BasePosition::Llh { h_ellipsoid_m, .. } if orthometric => Some(h_ellipsoid_m),
+        _ => None,
+    };
     // `sbg` is added in `run`, once the file is read
     if let (BasePosition::Llh { h_ellipsoid_m, .. }, Some(GeoidN::Manual(n))) = (&mut base, geoid_n)
     {
@@ -313,6 +332,8 @@ pub(crate) fn parse_args<'a>(
         ant_h: ant_h.flatten(),
         geoid_n,
         progress,
+        base_name: base_name.filter(|n| !n.is_empty()),
+        typed_h_m,
     })
 }
 
@@ -357,6 +378,16 @@ pub(crate) struct Solved {
     pub(crate) inputs: String,
     /// The `.sbg` EKF trajectory, or why there is none.
     pub(crate) traj: Result<Trajectory, String>,
+    /// GPST - UTC of the trajectory's clock ties, seconds; 0 without a trajectory.
+    pub(crate) leap_s: i64,
+    /// The settings handed to RTKLIB (its `Debug` hides the base).
+    pub(crate) config: PpkConfig,
+    /// Typed orthometric height, geoid undulation and its source.
+    pub(crate) orthometric: Option<(f64, f64, &'static str)>,
+    /// `header` or `manual`.
+    pub(crate) antenna_source: &'static str,
+    /// Rover and base observation files.
+    pub(crate) obs: [PathBuf; 2],
 }
 
 /// Flight folder to a `.pos` solution in `<out_stem>_ppk/`. `copy_to` gets a copy of `solution.pos`.
@@ -404,8 +435,12 @@ pub(crate) fn solve(
             "header",
         ),
     };
+    let mut leap_s = 0;
     let traj = trajectory_from_sbg(BufReader::new(open(&sbg, "sbg")?))
-        .map(|(t, _)| t)
+        .map(|(t, report)| {
+            leap_s = report.clock.leap_seconds;
+            t
+        })
         .map_err(|e| format!("sbg: {e}"));
     // shortcut: without any EKF trajectory there is nothing to compare with; both commands then
     // fail on that trajectory after PPK.
@@ -501,6 +536,11 @@ pub(crate) fn solve(
         epochs,
         inputs,
         traj,
+        leap_s,
+        config,
+        orthometric: a.typed_h_m.zip(geoid_n).map(|(h, n)| (h, n, geoid_source)),
+        antenna_source: ant_source,
+        obs: [rinex.obs, base_obs],
     })
 }
 
@@ -629,6 +669,32 @@ mod tests {
             Err(CliError::Usage(m)) if m == "--progress given twice"
         ));
         assert!(parse("ppk", "o.pos", &["--progress"]).is_err());
+    }
+
+    #[test]
+    fn base_name_is_checked_and_of_sbet_only() {
+        let parse = |cmd, extra: &[&str]| {
+            let args: Vec<String> = ["f", "-o", "o.sbet", "--base-llh", "1,2,3"]
+                .iter()
+                .chain(extra)
+                .map(|s| (*s).to_owned())
+                .collect();
+            parse_args(&args, cmd, "sbet").map(|a| a.base_name.map(str::to_owned))
+        };
+        let long = "x".repeat(65);
+        assert!(matches!(parse("sbet", &[]), Ok(None)));
+        assert!(
+            matches!(parse("sbet", &["--base-name", &long[1..]]), Ok(Some(n)) if n.len() == 64)
+        );
+        for bad in [
+            &["--base-name", long.as_str()][..],
+            &["--base-name", "a\nb"],
+            &["--base-name", "a", "--base-name", "b"],
+            &["--base-name"],
+        ] {
+            assert!(matches!(parse("sbet", bad), Err(CliError::Usage(_))));
+        }
+        assert!(parse("ppk", &["--base-name", "a"]).is_err());
     }
 
     #[test]
