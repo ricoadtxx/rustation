@@ -151,7 +151,7 @@ fn sample1_gcp_residuals() {
         &sbet,
         &["--adjust"],
     );
-    let pdf = fs::read(tmp.join("a_report.pdf")).expect("report");
+    let pdf = fs::read(tmp.join("a_strip_report.pdf")).expect("report");
     assert!(pdf.starts_with(b"%PDF-"));
     let report = String::from_utf8_lossy(&pdf);
     assert!(report.contains("RMSE"));

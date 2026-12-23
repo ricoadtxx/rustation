@@ -1,4 +1,4 @@
-//! `<stem>_report.pdf` of `process --adjust`: main measures, project summary, strip and GCP
+//! `<stem>_strip_report.pdf` of `process --adjust`: main measures, project summary, strip and GCP
 //! misadjustment, terms. The same sections with and without GCP. Counts, strip and GCP numbers and
 //! dz statistics only: no corrections, positions, GCP ids, file names or clock time (the bytes are
 //! deterministic).
@@ -14,6 +14,8 @@ type Figures = [Option<f64>; 3];
 
 const GROUPS: [&str; 3] = ["Mean (m)", "Std. dev. (m)", "RMSE (m)"];
 const NO_GCP: &str = "No GCP file was given, so heights are only relative between strips.";
+const NO_USABLE_GCP: &str =
+    "No GCP was usable for the height tie, so heights are only relative between strips.";
 
 fn m(v: Option<f64>) -> String {
     v.filter(|v| v.is_finite())
@@ -57,18 +59,6 @@ fn strip_figures(l: Option<&LineDz>) -> Figures {
     })
 }
 
-/// The median dz of every GCP that has one.
-fn medians(res: &[GcpResidual]) -> Vec<f64> {
-    res.iter().filter_map(|r| r.dz_median_m).collect()
-}
-
-fn of_strip(r: &GcpResidual, id: u16) -> Option<(usize, f64)> {
-    r.per_line
-        .iter()
-        .find(|p| p.0 == id)
-        .map(|&(_, points, dz)| (points, dz))
-}
-
 /// The two cells of "Main measures".
 fn main_measures(pdf: &mut Pdf, cells: [(&str, String); 2]) {
     const HEIGHT: f64 = 40.0;
@@ -100,25 +90,31 @@ fn wide(rows: Vec<(&str, String)>) -> Table {
     }
 }
 
-/// `run` lists the inputs used, in words; `strips` is the number of survey lines; `gcp` holds the
+/// `run` lists the inputs used, in words; `strips` are the survey lines of the processed window; `gcp` holds the
 /// residuals (before, after), from the same GCP file.
 pub fn write_report(
     name: &str,
     run: &[(&str, &str)],
-    strips: usize,
+    strips: &[u16],
     before: &StripReport,
     after: &StripReport,
     gcp: Option<(&[GcpResidual], &[GcpResidual])>,
     adj: &Adjustment,
 ) -> Vec<u8> {
     let (gcp_before, gcp_after) = gcp.unwrap_or((&[], &[]));
-    let ids: BTreeSet<u16> = (1..=u16::try_from(strips).unwrap_or(u16::MAX))
+    let ids: BTreeSet<u16> = strips
+        .iter()
+        .copied()
         .chain(before.per_line.iter().map(|l| l.line))
         .chain(after.per_line.iter().map(|l| l.line))
         .collect();
-    let (global_before, global_after) =
-        (figures(&medians(gcp_before)), figures(&medians(gcp_after)));
-    let used = medians(gcp_after).len();
+    // only the GCPs measured in both clouds, so that initial and final compare the same points
+    let (dz_before, dz_after): (Vec<f64>, Vec<f64>) = gcp_before
+        .iter()
+        .zip(gcp_after)
+        .filter_map(|(b, a)| b.dz_median_m.zip(a.dz_median_m))
+        .unzip();
+    let (global_before, global_after) = (figures(&dz_before), figures(&dz_after));
 
     let mut pdf = Pdf::new("RUSTATION strip adjustment report");
     pdf.header("Strip adjustment report", name, None);
@@ -140,9 +136,9 @@ pub fn write_report(
         ],
     );
     pdf.subtitle("Project summary", 60.0, false);
-    let mut summary = vec![("Flight", name.to_string())];
+    let mut summary = vec![("Output name", name.to_string())];
     summary.extend(run.iter().map(|&(k, v)| (k, v.to_string())));
-    summary.push(("number of strips", strips.to_string()));
+    summary.push(("number of strips", ids.len().to_string()));
     pdf.table(&wide(summary));
 
     pdf.section(
@@ -184,7 +180,7 @@ pub fn write_report(
             [before.pairs, after.pairs],
         )],
     );
-    pdf.subtitle("Strip-to-strip measurements", 90.0, false);
+    pdf.subtitle("Strip-to-strip measurements", 105.0, false);
     pdf.paragraph("Distance unit: m. Mean and std. dev. are of |dz|, RMSE is of dz.");
     let rows: Vec<Vec<String>> = ids
         .iter()
@@ -208,6 +204,8 @@ pub fn write_report(
     );
     if gcp.is_none() {
         pdf.paragraph(NO_GCP);
+    } else if adj.gcp_used == 0 {
+        pdf.paragraph(NO_USABLE_GCP);
     }
     pdf.subtitle("Usage", 50.0, false);
     pdf.table(&Table::pairs(
@@ -220,36 +218,44 @@ pub fn write_report(
             ),
         ],
     ));
-    if gcp.is_some() {
+    if adj.gcp_used > 0 {
         pdf.paragraph(&format!(
             "GCPs used for the height tie: {}. The GCP check after the tie is not independent.",
             adj.gcp_used
         ));
     }
     pdf.subtitle("GCP misadjustment", 50.0, false);
-    let mut row = vec!["Global".to_string(), used.to_string()];
+    let mut row = vec!["Global".to_string(), dz_after.len().to_string()];
     row.extend(cells(global_before, global_after));
-    pdf.grouped_table(&["", "GCPs used"], &GROUPS, &[row]);
+    pdf.grouped_table(&["", "GCPs measured"], &GROUPS, &[row]);
 
-    pdf.subtitle("Strip-to-GCP misadjustment", 60.0, false);
-    let rows: Vec<Vec<String>> = ids
+    pdf.subtitle("Strip-to-GCP misadjustment", 90.0, false);
+    // final only: with the initial figures the height correction of a strip could be derived
+    pdf.paragraph("After the adjustment only.");
+    let rows = ids
         .iter()
         .map(|&id| {
-            let dz = |res: &[GcpResidual]| -> Vec<f64> {
-                res.iter()
-                    .filter_map(|r| of_strip(r, id).map(|x| x.1))
-                    .collect()
-            };
-            let (b, a) = (dz(gcp_before), dz(gcp_after));
-            let mut row = vec![format!("Strip {id}"), a.len().to_string()];
-            row.extend(cells(figures(&b), figures(&a)));
+            let dz: Vec<f64> = gcp_after
+                .iter()
+                .filter_map(|r| r.per_line.iter().find(|p| p.0 == id).map(|p| p.2))
+                .collect();
+            let mut row = vec![format!("Strip {id}"), dz.len().to_string()];
+            row.extend(figures(&dz).map(m));
             row
         })
         .collect();
-    pdf.grouped_table(&["Strip", "GCPs"], &GROUPS, &rows);
+    pdf.table(&Table {
+        caption: "",
+        head: ["Strip", "GCPs measured"]
+            .into_iter()
+            .chain(GROUPS)
+            .collect(),
+        rows,
+        widths: vec![1.0; 5],
+    });
 
     // not per strip: signed dz before and after would give each strip's height correction
-    pdf.subtitle("Distribution per GCP", 60.0, false);
+    pdf.subtitle("Distribution per GCP", 105.0, false);
     pdf.paragraph(
         "GCP number is the position in the GCP file. The points of every strip are taken together.",
     );
@@ -394,7 +400,7 @@ mod tests {
         let pdf = write_report(
             "flight_a",
             &[("overrides", "applied")],
-            1,
+            &[1],
             &strip_report(1, 10, 0.143),
             &strip_report(1, 11, 0.109),
             Some((&before, &after)),
@@ -407,6 +413,9 @@ mod tests {
             "Global|0.050|0.050|-|-|0.143|0.109|10|11",
             "Strip 1|0.143|0.109|0.000|0.000|0.143|0.109|10|11",
             "1|0|-0.221|-",
+            // not measured in both clouds: no figure, not even the initial one
+            "- -> -",
+            "Global|0|-|-|-|-|-|-",
             "GCPs used for the height tie: 1.",
             "not independent",
             "Observations|42",
@@ -431,7 +440,7 @@ mod tests {
                 ("color", "photos"),
                 ("camera calibration", "flight"),
             ],
-            14,
+            &(1..=14).collect::<Vec<_>>(),
             &StripReport {
                 mean_abs_m: Some(0.066),
                 std_abs_m: Some(0.052),
@@ -464,8 +473,8 @@ mod tests {
             "Strip 14|-|-|-|-|-|-|0|0",
             "0.068 m -> 0.020 m",
             "Global|2|0.068|0.020|0.016|0.002|0.070|0.020",
-            "Strip 1|2|0.068|0.020",
-            "Strip 3|0|-|-|-|-|-|-",
+            "Strip 1|2|0.020|0.002|0.020",
+            "Strip 3|0|-|-|-",
             "1|12|-0.084|-0.022",
             "2|0|-|-",
         ] {
@@ -475,7 +484,7 @@ mod tests {
             "0.066 m -> 0.024 m|GCP misadjustment|not used",
             "Total GCPs provided|0",
             "Global|0|-|-|-|-|-|-",
-            "Strip 14|0|-|-|-|-|-|-",
+            "Strip 14|0|-|-|-",
             "-|-|-|-|-",
             NO_GCP,
         ] {
@@ -488,16 +497,39 @@ mod tests {
     }
 
     #[test]
+    fn a_part_of_the_flight_keeps_its_strip_numbers_and_an_unusable_gcp_is_said() {
+        let none = StripReport {
+            per_line: Vec::new(),
+            ..strip_report(1, 0, 0.1)
+        };
+        let res = gcp(&[None]);
+        let gcps = Some((res.as_slice(), res.as_slice()));
+        let pdf = write_report("f", &[], &[2, 5], &none, &none, gcps, &adjustment(0));
+        let text = text(&pdf);
+        assert!(text.contains("number of strips|2") && text.contains(NO_USABLE_GCP));
+        assert!(text.contains("Strip 5|") && !text.contains("Strip 1|"));
+        assert!(!text.contains("not independent"));
+    }
+
+    #[test]
     fn long_strip_lists_break_over_pages_and_keep_the_header() {
         let report = strip_report(150, 10, 0.1);
-        let pdf = write_report("f", &[], 150, &report, &report, None, &adjustment(0));
+        let pdf = write_report(
+            "f",
+            &[],
+            &(1..=150).collect::<Vec<_>>(),
+            &report,
+            &report,
+            None,
+            &adjustment(0),
+        );
         let raw = String::from_utf8_lossy(&pdf);
         let pages = raw.matches("/Type /Page /Parent").count();
         let text = text(&pdf);
         assert!(pages >= 6, "{pages}");
         assert!(text.contains("Strip 150|0.100|0.100"));
-        // every page of the two long tables has its own header
-        assert!(raw.matches("(Initial) Tj").count() >= pages * 3);
+        // every page of the two long tables has its own header; the last page may hold neither
+        assert!(raw.matches("(Strip) Tj").count() >= pages - 1);
         assert!(!text.contains("NaN"));
     }
 }

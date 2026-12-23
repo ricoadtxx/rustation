@@ -177,8 +177,7 @@ fn cached<T: Clone, S: PartialEq>(
 }
 
 /// The PDF report, or the HTML of an earlier version when only that one is there.
-pub fn pdf_or_html(pdf: PathBuf) -> PathBuf {
-    let html = pdf.with_extension("html");
+pub fn pdf_or_html(pdf: PathBuf, html: PathBuf) -> PathBuf {
     if !pdf.is_file() && html.is_file() {
         html
     } else {
@@ -188,9 +187,12 @@ pub fn pdf_or_html(pdf: PathBuf) -> PathBuf {
 
 /// The report `sbet` writes beside its file.
 pub fn report_of(sbet: &Path) -> PathBuf {
-    let mut name = sbet.file_stem().unwrap_or_default().to_os_string();
-    name.push("_sbet_report.pdf");
-    pdf_or_html(sbet.with_file_name(name))
+    let beside = |end: &str| {
+        let mut name = sbet.file_stem().unwrap_or_default().to_os_string();
+        name.push(end);
+        sbet.with_file_name(name)
+    };
+    pdf_or_html(beside("_sbet_report.pdf"), beside("_sbet_report.html"))
 }
 
 /// How much of the flight its SBET file in use covers, when that is below [`LOW_COVERAGE`].

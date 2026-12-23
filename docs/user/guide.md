@@ -162,7 +162,7 @@ Limits:
 
 ## 10. Reading the result
 
-Each run makes a new folder `<output>\<flight name>\` (then `<name>_2`, and so on); earlier results are never overwritten. It holds `<name>.laz`. With an own trajectory also `<name>.sbet`, its report `<name>_sbet_report.pdf` (it contains the base station coordinates), the accuracy file `<name>_smrmsg.out` and the working folder `<name>_ppk` (it holds the base position). With typed calibration values also `<name>_overrides.yaml` (calibration values). With strip adjustment also `<name>_adjust.txt` (the corrections, which are calibration values) and the strip adjustment report `<name>_report.pdf`. Do not share `<name>_ppk`, `<name>_overrides.yaml` or `<name>_adjust.txt`.
+Each run makes a new folder `<output>\<flight name>\` (then `<name>_2`, and so on); earlier results are never overwritten. It holds `<name>.laz`. With an own trajectory also `<name>.sbet`, its report `<name>_sbet_report.pdf` (it contains the base station coordinates), the accuracy file `<name>_smrmsg.out` and the working folder `<name>_ppk` (it holds the base position). With typed calibration values also `<name>_overrides.yaml` (calibration values). With strip adjustment also `<name>_adjust.txt` (the corrections, which are calibration values) and the strip adjustment report `<name>_strip_report.pdf`. Do not share `<name>_ppk`, `<name>_overrides.yaml` or `<name>_adjust.txt`.
 
 Coordinate system of the point cloud: **UTM WGS84**, zone chosen from the flight, heights are **ellipsoid** heights. If your project uses orthometric heights or another datum, convert in your GIS or CAD software.
 

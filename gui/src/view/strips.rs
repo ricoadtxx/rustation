@@ -94,7 +94,8 @@ impl App {
         let name = &project.flights.get(i)?.name;
         let result = project.result_file(i)?;
         Some(pdf_or_html(
-            result.with_file_name(format!("{name}_report.pdf")),
+            result.with_file_name(format!("{name}_strip_report.pdf")),
+            result.with_file_name(format!("{name}_report.html")),
         ))
     }
 

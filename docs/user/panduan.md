@@ -162,7 +162,7 @@ Batasan:
 
 ## 10. Membaca hasil
 
-Tiap proses membuat folder baru `<keluaran>\<nama penerbangan>\` (lalu `<nama>_2`, dan seterusnya); hasil lama tidak pernah ditimpa. Isinya `<nama>.laz`. Dengan trajektori sendiri juga `<nama>.sbet`, laporannya `<nama>_sbet_report.pdf` (memuat koordinat base station), berkas akurasi `<nama>_smrmsg.out`, dan folder kerja `<nama>_ppk` (memuat posisi base). Dengan nilai kalibrasi yang diketik juga `<nama>_overrides.yaml` (nilai kalibrasi). Dengan strip adjustment juga `<nama>_adjust.txt` (koreksi, yang merupakan nilai kalibrasi) dan laporan strip adjustment `<nama>_report.pdf`. Jangan bagikan `<nama>_ppk`, `<nama>_overrides.yaml`, atau `<nama>_adjust.txt`.
+Tiap proses membuat folder baru `<keluaran>\<nama penerbangan>\` (lalu `<nama>_2`, dan seterusnya); hasil lama tidak pernah ditimpa. Isinya `<nama>.laz`. Dengan trajektori sendiri juga `<nama>.sbet`, laporannya `<nama>_sbet_report.pdf` (memuat koordinat base station), berkas akurasi `<nama>_smrmsg.out`, dan folder kerja `<nama>_ppk` (memuat posisi base). Dengan nilai kalibrasi yang diketik juga `<nama>_overrides.yaml` (nilai kalibrasi). Dengan strip adjustment juga `<nama>_adjust.txt` (koreksi, yang merupakan nilai kalibrasi) dan laporan strip adjustment `<nama>_strip_report.pdf`. Jangan bagikan `<nama>_ppk`, `<nama>_overrides.yaml`, atau `<nama>_adjust.txt`.
 
 Sistem koordinat point cloud: **UTM WGS84**, zona dipilih dari penerbangan, tinggi adalah tinggi **elipsoid**. Bila proyek Anda memakai tinggi ortometrik atau datum lain, konversikan di perangkat lunak GIS atau CAD.
 

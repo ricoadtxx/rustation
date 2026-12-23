@@ -303,7 +303,10 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         })
         .transpose()?;
     // Before the long work: the old reports are removed later, and a viewer may hold one open.
-    let old_reports = [beside(a.out, "report.pdf"), beside(a.out, "report.html")];
+    let old_reports = [
+        beside(a.out, "strip_report.pdf"),
+        beside(a.out, "report.html"),
+    ];
     for old in &old_reports {
         check_replaceable(old)?;
     }
@@ -566,16 +569,25 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
             if a.color {
                 run.push(("camera calibration", camera_calibration));
             }
+            // the strips of the processed window, under their numbers in the whole flight
+            let strips: Vec<u16> = (1..=u16::MAX)
+                .zip(&lines)
+                .filter(|(_, l)| {
+                    let (t0, t1) = (l.t0.as_ns(), l.t1.as_ns());
+                    windows.iter().any(|w| t0 <= w.1 && w.0 <= t1)
+                })
+                .map(|(id, _)| id)
+                .collect();
             let pdf = write_report(
                 &a.out.file_stem().unwrap_or_default().to_string_lossy(),
                 &run,
-                lines.len(),
+                &strips,
                 b,
                 after,
                 gcp_before.as_deref().zip(gcp.as_deref()),
                 adj,
             );
-            report = write_beside(a.out, "report.pdf", pdf);
+            report = write_beside(a.out, "strip_report.pdf", pdf);
         }
     }
     if let Some(r) = &gcp {
