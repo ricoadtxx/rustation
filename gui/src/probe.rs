@@ -90,7 +90,11 @@ pub fn spawn(project: &Project, rtklib: &str, previous: &Looks, wake: Wake) -> R
             .into_iter()
             .filter_map(|(flight, dir)| {
                 let entries = std::fs::read_dir(dir).ok()?;
-                let files = entries.flatten().filter(|e| e.path().is_file());
+                // the view copy is not a result of its own
+                let files = entries.flatten().filter(|e| {
+                    let name = e.file_name();
+                    e.path().is_file() && !name.to_string_lossy().ends_with("_view.las")
+                });
                 Some((flight, files.count()))
             })
             .collect();
@@ -212,6 +216,13 @@ mod tests {
         assert_eq!(p.result_file(1), None);
         p.flights[0].report = vec!["output: flight".into(), "output: flight_2".into()];
         let laz = p.output.join("flight_2").join("flight.laz");
+        // no point count in the report: the view copy cannot be shown with the right total
+        assert_eq!(p.view_file(0), None);
+        p.flights[0].report.insert(0, "points_written: 12".into());
+        assert_eq!(
+            p.view_file(0),
+            Some((laz.with_file_name("flight_view.las"), 12))
+        );
         assert_eq!(p.result_file(0), Some(laz));
         for bad in ["_unfinished_flight_1-0", "..", r"..\x", "a/b", ""] {
             p.flights[0].report = vec![format!("output: {bad}")];

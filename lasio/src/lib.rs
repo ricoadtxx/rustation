@@ -1,5 +1,5 @@
-//! LAS 1.4 (PDRF 6/7) and LAZ streaming writer, LAS/LAZ recompression, and a decimating reader for
-//! display.
+//! LAS 1.4 (PDRF 6/7) and LAZ streaming writer, LAS/LAZ recompression, and a decimating reader and
+//! a thinned copy for display.
 //! See `SPEC.md`.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
@@ -12,8 +12,10 @@ use rustation_time::GpsTime;
 
 mod convert;
 mod read;
+mod view;
 pub use convert::convert;
 pub use read::{Cloud, CloudPoint, read_cloud};
+pub use view::ViewSample;
 
 /// Coordinate scale of all three axes, in metres.
 pub const SCALE_M: f64 = 0.001;

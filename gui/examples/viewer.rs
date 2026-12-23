@@ -86,7 +86,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .as_ref()
                 .ok_or("wgpu backend required")?;
             let mut viewer = Viewer::new(rs);
-            viewer.load(&cc.egui_ctx, path);
+            viewer.load(&cc.egui_ctx, path, None);
             Ok(Box::new(App(viewer)))
         }),
     )?;

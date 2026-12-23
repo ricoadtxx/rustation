@@ -38,6 +38,7 @@ impl<T: Send + 'static> Load<T> {
     /// `wake` asks the UI for a new frame.
     pub fn start(
         path: PathBuf,
+        view: Option<(PathBuf, u64)>,
         max_points: usize,
         wake: impl Fn() + Send + 'static,
         upload: impl FnOnce(&[Vertex]) -> T + Send + 'static,
@@ -54,11 +55,22 @@ impl<T: Send + 'static> Load<T> {
             let loaded = if matches!(path.try_exists(), Ok(false)) {
                 Err(Failure::Missing)
             } else {
-                load_points(&path, max_points, &stop, &mut |p| {
+                let mut progress = |p| {
                     shared.store(p, Ordering::Relaxed);
                     (wake.0)();
-                })
-                .map_err(|e| Failure::Read(e.to_string()))
+                };
+                // the thinned copy first; the whole cloud when there is none or it is unreadable
+                let thinned = view.and_then(|(view, total)| {
+                    let (mut info, points) =
+                        load_points(&view, max_points, &stop, &mut progress).ok()?;
+                    info.total = total;
+                    Some((info, points))
+                });
+                match thinned {
+                    Some(loaded) => Ok(loaded),
+                    None => load_points(&path, max_points, &stop, &mut progress)
+                        .map_err(|e| Failure::Read(e.to_string())),
+                }
             };
             if !stop.load(Ordering::Relaxed) {
                 let _ = sender.send(loaded.map(|(info, vertices)| (info, upload(&vertices))));
@@ -99,6 +111,8 @@ mod tests {
 
     use rustation_lasio::{Options, Point, Writer};
     use rustation_time::GpsTime;
+
+    use std::path::Path;
 
     use super::*;
 
@@ -147,16 +161,16 @@ mod tests {
     #[test]
     fn loads_in_the_background_and_reports_errors() {
         let path = file("ok");
-        let load = Load::start(path.clone(), 10, || (), |v| v.len());
+        let load = Load::start(path.clone(), None, 10, || (), |v| v.len());
         let (info, uploaded) = wait(&load).unwrap();
         assert_eq!((uploaded, info.shown, info.total), (10, 10, 100));
         assert_eq!(load.progress(), 1.0);
         std::fs::remove_file(&path).unwrap();
-        let missing = Load::start(path, 10, || (), |v| v.len());
+        let missing = Load::start(path, None, 10, || (), |v| v.len());
         assert_eq!(wait(&missing).unwrap_err(), Failure::Missing);
         let path = file("corrupt");
         std::fs::write(&path, "not a point cloud").unwrap();
-        let corrupt = Load::start(path.clone(), 10, || (), |v| v.len());
+        let corrupt = Load::start(path.clone(), None, 10, || (), |v| v.len());
         let error = wait(&corrupt).unwrap_err();
         assert!(
             matches!(&error, Failure::Read(m) if !m.is_empty()),
@@ -166,11 +180,38 @@ mod tests {
     }
 
     #[test]
+    fn the_view_copy_is_shown_with_the_total_of_the_whole_cloud() {
+        let (full, view) = (file("full"), file("view"));
+        let shown = |view: &Path| {
+            let load = Load::start(
+                full.clone(),
+                Some((view.to_path_buf(), 12_345)),
+                50,
+                || (),
+                |v| v.len(),
+            );
+            wait(&load).map(|(info, n)| (info.shown, info.total, n))
+        };
+        // both hold 100 points, so the total tells which file was read
+        assert_eq!(shown(&view), Ok((50, 12_345, 50)));
+        std::fs::write(&view, "not a point cloud").unwrap();
+        assert_eq!(shown(&view), Ok((50, 100, 50)));
+        std::fs::remove_file(&view).unwrap();
+        assert_eq!(shown(&view), Ok((50, 100, 50)));
+        // a view copy does not stand in for a result that is gone
+        let view = file("left");
+        std::fs::remove_file(&full).unwrap();
+        assert_eq!(shown(&view), Err(Failure::Missing));
+        std::fs::remove_file(view).unwrap();
+    }
+
+    #[test]
     fn a_panicking_upload_still_wakes_the_ui() {
         let path = file("panic");
         let (woke, wakes) = channel();
         let load: Load<()> = Load::start(
             path.clone(),
+            None,
             10,
             move || {
                 let _ = woke.send(());
@@ -198,6 +239,7 @@ mod tests {
         let (done, finished) = channel::<()>();
         let load = Load::start(
             path.clone(),
+            None,
             10,
             move || {
                 let _keep = &done;

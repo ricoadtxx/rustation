@@ -42,6 +42,13 @@ pub enum LasioError {
     Cancelled,                                    // dari read_cloud dan convert
 }
 
+pub struct ViewSample { .. }                      // salinan tipis untuk tampilan
+impl ViewSample {
+    pub fn new(max_points: usize, offset_m: [f64; 3]) -> ViewSample;
+    pub fn push(&mut self, p: &Point);             // titik yang sudah diterima Writer
+    pub fn write(self, path: impl AsRef<Path>, options: Options) -> Result<u64, LasioError>;
+}
+
 pub fn convert(
     input: impl AsRef<Path>,
     output: impl AsRef<Path>,                     // ekstensi memilih LAS atau LAZ
@@ -85,6 +92,9 @@ pub struct CloudPoint {
 - Berkas tanpa titik memberi `Cloud` kosong dengan `origin`, `min`, `max` nol.
 - Sebelum `las` membaca apa pun, header mentah diperiksa, karena `las` 0.11 mempercayai ukuran yang tertulis: tanda `LASF` versi 1.x; `header_size` minimal sesuai versi (227, 235, atau 375); offset data titik di dalam berkas dan paling banyak 16 MiB; semua VLR muat sebelum offset itu; untuk LAS 1.4 dengan EVLR, EVLR pertama (satu-satunya yang dibaca `las`) berada di dalam berkas dengan panjang paling banyak 64 MiB; untuk berkas tidak terkompresi, EVLR itu mulai paling jauh 16 MiB sesudah akhir titik (`las` menyimpan sela itu di memori; pada LAZ tidak). Akibatnya EVLR pertama di atas 64 MiB (misalnya waveform internal) ditolak.
 - Galat lain: koordinat tidak hingga, jumlah titik kurang dari header (berkas terpotong), dan berkas rusak lain. `las` dan `laz` bisa panic pada masukan rusak, jadi pembacaan dibungkus `catch_unwind` dan panic menjadi galat `Backend` (pesan panic tetap tercetak di stderr).
+
+## Salinan untuk tampilan
+`ViewSample` mengumpulkan paling banyak `max_points` titik yang tersebar merata dari awan yang sedang ditulis, dalam urutan berkas, tanpa mengetahui jumlah totalnya lebih dulu: setiap titik ke-k disimpan, k digandakan (dan separuh titik tersimpan dibuang) saat penyangga mencapai `2 * max_points`, dan di akhir dipilih rata sampai `max_points` (indeks `i * M / max`). Awan yang lebih kecil disalin seluruhnya. Satu titik tersimpan 40 byte (koordinat sudah dibulatkan ke skala berkas), jadi memori puncak sekitar 400 MB pada 5 juta. Titiknya sama dengan titik di awan penuh; hanya batas di header bisa berbeda paling banyak 1 mm karena dihitung dari koordinat yang sudah dibulatkan. `write` menulis dengan `Options` yang sama (offset harus sama dengan `new`) dan menghapus berkasnya bila gagal. Hasilnya deterministik.
 
 ## Konversi LAS dan LAZ
 - Hanya LAS 1.4 PDRF 6 atau 7; lainnya galat `Backend`. Juga ditolak, karena isinya akan hilang atau menjadi salah: lebih dari satu EVLR (`las` hanya membaca yang pertama), hitungan titik legacy yang bukan nol dan berbeda dari hitungan 64-bit, dan COPC (VLR `copc` menunjuk letak byte lama). Header mentah diperiksa seperti pada `read_cloud`, dan panic `las`/`laz` pada masukan rusak menjadi galat.

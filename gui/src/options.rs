@@ -98,6 +98,7 @@ fields! {
         Gcp => "gcp_file",
         Adjust => "adjust",
         ScanAngle => "scan_angle_deg",
+        RemoveOutliers => "remove_outliers",
     }
     Color {
         ColorSource => "color_source",
@@ -211,7 +212,8 @@ pub fn relevant(v: &Values, f: Field) -> bool {
     use Field::*;
     let own = get(v, Source) == "own";
     match f {
-        Source | CalibFolder | Override | Gcp | Adjust | ScanAngle | ColorSource => true,
+        Source | CalibFolder | Override | Gcp | Adjust | ScanAngle | RemoveOutliers
+        | ColorSource => true,
         PhotoFolder | CameraFolder | PhotoLatency => get(v, ColorSource) == "photos",
         OrthoFile => get(v, ColorSource) == "ortho",
         // no effect: the pipeline takes one camera, number 0; the key stays so old projects open
@@ -536,8 +538,8 @@ pub fn check(v: &Values) -> Vec<(Field, Problem)> {
                 // makes fy = f * (1 + a) for |a| < 0.5 and f * a otherwise
                 CameraF => number(s).and_then(|n| above(n, 0.0)),
                 CameraA => number(s).and_then(|n| above(n, -0.5)),
-                Source | HeightType | Geoid | Antenna | Snr | Override | Adjust | ColorSource
-                | Datum | BaseName => Ok(()),
+                Source | HeightType | Geoid | Antenna | Snr | Override | Adjust
+                | RemoveOutliers | ColorSource | Datum | BaseName => Ok(()),
                 _ => match vector {
                     Some((_, max)) => range(s, -max, *max, false),
                     None => number(s).map(|_| ()),
@@ -659,6 +661,19 @@ pub fn set_adjust(v: &mut Values, on: bool) {
     }
 }
 
+/// Outlier removal is on unless the project says "no".
+pub fn removes_outliers(v: &Values) -> bool {
+    get(v, Field::RemoveOutliers) != "no"
+}
+
+pub fn set_remove_outliers(v: &mut Values, on: bool) {
+    if on {
+        v.remove(&Field::RemoveOutliers);
+    } else {
+        v.insert(Field::RemoveOutliers, "no".into());
+    }
+}
+
 /// Arguments of `rustation process` after the flight and `-o`, without the trajectory and the
 /// typed override file (the job owns those paths).
 pub fn process_args(v: &Values) -> Vec<OsString> {
@@ -683,8 +698,11 @@ pub fn process_args(v: &Values) -> Vec<OsString> {
             args.extend([name.into(), get(v, f).into()]);
         }
     }
-    if get(v, Adjust) == "yes" {
-        args.push("--adjust".into());
+    // `Project::effective` writes out the outlier default, so "yes" is all that counts here
+    for (f, name) in [(Adjust, "--adjust"), (RemoveOutliers, "--remove-outliers")] {
+        if get(v, f) == "yes" {
+            args.push(name.into());
+        }
     }
     args
 }
@@ -706,6 +724,21 @@ mod tests {
         assert_eq!(get(&v, Adjust), "yes");
         set_adjust(&mut v, false);
         assert_eq!(v, values(&[(Gcp, "g")]));
+    }
+
+    #[test]
+    fn outlier_removal_is_on_unless_refused() {
+        let mut v = Values::new();
+        assert!(removes_outliers(&v));
+        set_remove_outliers(&mut v, false);
+        assert!(!removes_outliers(&v) && get(&v, RemoveOutliers) == "no");
+        assert!(process_args(&v).is_empty());
+        assert_eq!(canonical(&v), v);
+        assert!(check(&v).is_empty());
+        set_remove_outliers(&mut v, true);
+        assert!(v.is_empty());
+        let on = values(&[(RemoveOutliers, "yes")]);
+        assert_eq!(process_args(&on), ["--remove-outliers"]);
     }
 
     #[test]

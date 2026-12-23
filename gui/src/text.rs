@@ -71,6 +71,11 @@ texts! {
     Indonesian => ("Bahasa Indonesia", "Bahasa Indonesia"),
     English => ("English", "English"),
     Settings => ("Pengaturan", "Settings"),
+    RemoveOutliersHint => (
+        "Hanya titik yang terpencil yang dibuang. Data mentah tetap utuh. Berlaku saat diproses.",
+        "Only isolated points are removed. The raw data stays. Takes effect at processing."
+    ),
+    OpenProjectFirst => ("Buka proyek dulu.", "Open a project first."),
     RtklibFolder => ("Folder alat RTKLIB (opsional)", "RTKLIB tools folder (optional)"),
     NewProject => ("Proyek baru", "New project"),
     ProjectName => ("Nama proyek", "Project name"),
@@ -853,6 +858,7 @@ pub fn strip_item(lang: Lang, item: Item, lines: &[String]) -> String {
         Item::Pairs => ("Pasangan", "Pairs"),
         Item::StdAbs => ("Simpangan baku |dz| (m)", "Std |dz| (m)"),
         Item::Points => ("Titik ditulis", "Points written"),
+        Item::Outliers => ("Titik outlier dibuang", "Outlier points removed"),
         Item::Iterations => ("Iterasi", "Iterations"),
         Item::Lines => ("Jalur yang disesuaikan", "Lines adjusted"),
         Item::Observations => ("Observasi", "Observations"),
@@ -1157,6 +1163,12 @@ pub fn info_rows(
             .parse()
             .map_or_else(|_| n.to_owned(), |n| grouped(lang, n));
         row("Titik diproses", "Points processed", n);
+    }
+    if let Some(n) = value("outliers_removed") {
+        let n = n
+            .parse()
+            .map_or_else(|_| n.to_owned(), |n| grouped(lang, n));
+        row("Titik outlier dibuang", "Outlier points removed", n);
     }
     if let Some(n) = shown {
         row("Titik tampil", "Points shown", grouped(lang, n as u64));
@@ -1510,6 +1522,10 @@ pub fn field_label(lang: Lang, field: Field) -> &'static str {
             "GCP file (full path, optional)",
         ),
         Adjust => ("Strip adjustment", "Strip adjustment"),
+        RemoveOutliers => (
+            "Hapus titik outlier saat proses",
+            "Remove outlier points when processing",
+        ),
         ScanAngle => (
             "Batas sudut pindai (derajat, opsional)",
             "Scan angle limit (degrees, optional)",
