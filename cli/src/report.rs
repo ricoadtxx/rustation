@@ -1,8 +1,7 @@
 //! `<stem>_strip_report.pdf` of `process --adjust`, and the combined one of `adjust-report`: main
-//! measures, project summary, strip and GCP
-//! misadjustment, terms. The same sections with and without GCP. Counts, strip and GCP numbers and
-//! dz statistics only: no corrections, positions, GCP ids, file names or clock time (the bytes are
-//! deterministic).
+//! measures, project summary, strip and GCP misadjustment, terms. The same sections with and
+//! without GCP. Counts, strip and GCP numbers and dz statistics only: no corrections, positions,
+//! GCP ids, file names or clock time (the bytes are deterministic).
 
 use std::collections::BTreeSet;
 
