@@ -230,6 +230,7 @@ impl App {
         let room = ctx.content_rect().size() - egui::Vec2::splat(2.0 * style::DIALOG_GAP);
         let size = dialog.kind.size(room);
         let mut close = false;
+        let mut run = None;
         let modal = egui::Modal::new(egui::Id::unique("dialog"))
             .backdrop_color(style::BACKDROP)
             .frame(style::dialog_frame(style::RADIUS_CARD, egui::Margin::ZERO))
@@ -290,6 +291,9 @@ impl App {
                     if !listed {
                         self.export_button(ui);
                     }
+                    if dialog.kind == Kind::Colour {
+                        run = self.colour_button(ui, dialog.scope.or(dialog.flight));
+                    }
                 });
             });
         // Escape first closes an open list, then the dialog.
@@ -298,10 +302,61 @@ impl App {
             && !self.busy()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         self.dialog = Some(dialog);
-        if close {
+        if close || run.is_some() {
             self.close_dialog();
             ctx.request_repaint();
         }
+        if let Some(i) = run {
+            self.run_colour(i);
+        }
+    }
+
+    /// Processes flight `i` again with the colour just chosen, and shows it.
+    fn run_colour(&mut self, i: usize) {
+        self.selected = Some(i);
+        if let Some(viewer) = &mut self.viewer {
+            viewer.show_rgb();
+        }
+        // runs when the look is back
+        self.pending = Some(Some(i));
+    }
+
+    /// Why "Run" on the colour page is not possible for `flight`.
+    fn colour_blocked(&self, flight: Option<usize>) -> Option<Text> {
+        let project = self.project.as_ref();
+        let Some((p, i)) = project.zip(flight).filter(|(p, i)| *i < p.flights.len()) else {
+            return Some(Text::NoFlights);
+        };
+        if self.batch.is_some() {
+            Some(Text::Processing)
+        } else if self.tracks.loading() {
+            Some(Text::WaitTracks)
+        } else if self.pending.is_some() {
+            Some(Text::CheckingFiles)
+        } else if options::get(&p.effective(i), Field::ColorSource).is_empty() {
+            Some(Text::ChooseColour)
+        } else {
+            None
+        }
+    }
+
+    /// "Run" of the colour page. Returns the flight to process when clicked.
+    fn colour_button(&self, ui: &mut egui::Ui, flight: Option<usize>) -> Option<usize> {
+        let lang = self.settings.lang;
+        let blocked = self.colour_blocked(flight);
+        let name = (self.project.as_ref().zip(flight))
+            .and_then(|(p, i)| p.flights.get(i))
+            .map_or("", |f| f.name.as_str());
+        let mut clicked = false;
+        ui.add_enabled_ui(blocked.is_none(), |ui| {
+            clicked = style::primary_button(ui, Text::Run.get(lang))
+                .on_hover_text(text::runs_colour(lang, name))
+                .clicked();
+        });
+        if let Some(why) = blocked {
+            ui.small(why.get(lang));
+        }
+        flight.filter(|_| clicked)
     }
 
     fn page(&mut self, ui: &mut egui::Ui, page: Page, dialog: &mut Dialog) {
@@ -455,6 +510,46 @@ fn choose_scope(ui: &mut egui::Ui, lang: Lang, flights: &[Flight], scope: &mut O
 mod tests {
     use super::*;
     use rustation_gui::project::Project;
+
+    #[test]
+    fn colour_runs_the_chosen_flight_once_a_source_is_chosen() {
+        let dir = std::env::temp_dir().join(format!("rustation-colour-{}", std::process::id()));
+        let mut project = Project::create(&dir.join("p"), "p").unwrap();
+        for name in ["a", "b"] {
+            let flight = dir.join(name);
+            std::fs::create_dir_all(&flight).unwrap();
+            project.add_flight(&flight).unwrap();
+        }
+        let mut app = App {
+            project: Some(project),
+            selected: Some(0),
+            ..Default::default()
+        };
+        let set = |app: &mut App, source: &str| {
+            let project = app.project.as_mut().unwrap();
+            project.options.insert(Field::ColorSource, source.into());
+        };
+        assert_eq!(app.colour_blocked(None), Some(Text::NoFlights));
+        assert_eq!(app.colour_blocked(Some(2)), Some(Text::NoFlights));
+        assert_eq!(app.colour_blocked(Some(1)), Some(Text::ChooseColour));
+        set(&mut app, "photos");
+        assert_eq!(app.colour_blocked(Some(1)), None);
+        // the flight's own settings count, not the project's
+        app.project.as_mut().unwrap().flights[1].color = Some(Own {
+            on: true,
+            values: Default::default(),
+        });
+        assert_eq!(app.colour_blocked(Some(1)), Some(Text::ChooseColour));
+        assert_eq!(app.colour_blocked(Some(0)), None);
+
+        app.open_dialog(Kind::Colour, egui::Id::unique("from"));
+        app.close_dialog();
+        app.run_colour(1);
+        assert_eq!((app.selected, app.pending), (Some(1), Some(Some(1))));
+        assert!(app.stale, "the files are looked at before the run");
+        assert_eq!(app.colour_blocked(Some(0)), Some(Text::CheckingFiles));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn settings_take_effect_only_with_save() {

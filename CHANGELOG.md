@@ -7,9 +7,11 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ### Added
 - Isolated LiDAR points are removed from the cloud. In the desktop application this is on by default (**Settings** > **General** > "Remove outlier points when processing", per project), so the 3D view and the export are clean; flights processed earlier are marked "Process again". On the command line it is opt-in: `rustation process --remove-outliers`. Dense false clusters stay, and processing reads the raw file once more. A project processed with this version cannot be opened by an earlier one.
 
+- Desktop application, **Colouring**: a **Run** button processes the shown (or chosen) flight again with the chosen colour source, and the 3D view then shows its RGB colours.
 - `rustation process --view <file>`: also writes a copy of the cloud with at most 5 million points for display.
 
 ### Changed
+- Desktop application: the height colours of the 3D view follow a relief map, from blue through green, yellow and brown to white.
 - `rustation process` georeferences on several processor cores and is several times faster on a multi-core machine (about three times on a test window, four times with `--remove-outliers`); the output is unchanged.
 - Desktop application: the 3D view shows a result as soon as processing ends. It loads the copy `<flight>_view.las` written next to the result instead of reading the whole cloud; results of earlier versions load as before.
 - PPK now rejects a carrier phase observation only when its residual exceeds 5 m instead of 2 m (`pos2-rejionno`). Fixed epochs of the sample flights rise from 99.5% and 97.2% to 100%, and the trajectory agrees better with the IMU. SBET files made again differ slightly from earlier ones.

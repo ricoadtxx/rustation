@@ -150,7 +150,7 @@ When it has finished, the icon **Strip adjustment result: <name>** appears under
 
 ## 9. Colouring
 
-Open **Colouring** and choose the **Source of the point colour**.
+Open **Colouring**, choose the **Source of the point colour**, then click **Run**. The flight on screen (or the one chosen in **Settings for**) is processed again with colour and then shown in colour in 3D. Other flights use this choice the next time they are processed.
 
 - **No colour** (default).
 - **Aerial photos of the flight**: needs the photos and one camera calibration file (`.camera`). Leave the fields empty to use `EmbeddedCameraPhotos` and the file in `calibration\Camera` of the flight. **Photo latency** is 0.25 seconds when empty. The photos must have the image size of the calibration. Use the complete original `.jpg` set, none deleted. If the photos are kept outside the flight folder, set their folder in each flight's own colouring settings.
