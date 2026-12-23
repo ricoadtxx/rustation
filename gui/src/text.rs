@@ -609,6 +609,16 @@ texts! {
     TargetFolder => ("Folder tujuan (jalur lengkap)", "Target folder (full path)"),
     Overwrite => ("Timpa berkas yang sudah ada", "Overwrite existing files"),
     ExportStart => ("Ekspor", "Export"),
+    MergeIntoOne => ("Gabungkan jadi satu berkas", "Merge into one file"),
+    MergedName => ("Nama berkas (tanpa ekstensi)", "File name (without extension)"),
+    MergedNameInvalid => (
+        "Isi nama berkas yang sah.",
+        "Enter a valid file name."
+    ),
+    NoteMerge => (
+        "Beda tinggi antar penerbangan tidak dikoreksi.",
+        "Differences in height between flights are not corrected."
+    ),
     Exporting => ("Mengekspor", "Exporting"),
     ConfirmCloseExport => (
         "Ekspor masih berjalan. Hentikan dan tutup aplikasi?",

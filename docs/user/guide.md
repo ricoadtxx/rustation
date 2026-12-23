@@ -192,6 +192,8 @@ In the 3D view the icons at the top are **Top view**, **Perspective**, **Fit** a
 
 **Export LAS/LAZ** (icon at the bottom left, above Settings) writes the results of finished flights into a folder you choose, as LAS or LAZ. Tick the flights, pick the format and the target folder, then **Export**. Existing files are kept unless you tick **Overwrite existing files**. The original results are not changed. A LAS file is several times larger than the LAZ file.
 
+With two or more flights ticked, **Merge into one file** writes them as a single LAS or LAZ file, named `<project>_merged` unless you change the name. Merging only puts the points together: differences in height between flights are not corrected. Flight line numbers of the second and later flights are shifted so that lines stay distinct. Coloured and uncoloured results, or different UTM zones, cannot be merged.
+
 ## 11. Common problems
 
 | What you see | What to do |
@@ -223,6 +225,8 @@ In the 3D view the icons at the top are **Top view**, **Perspective**, **Fit** a
 ```
 
 `convert` rewrites a point cloud made by RUSTATION as LAS or LAZ (chosen by the extension of `-o`) without changing its points or coordinate system. It refuses to replace an existing file unless you add `--overwrite`; `--progress` shows percentages. A LAS file is several times larger than the LAZ file, so check the free disk space.
+
+`rustation merge a.laz b.laz -o both.laz` writes several results into one file. It does not correct differences between flights, and it shifts the flight line numbers (`point_source_id`) of the second and later inputs; the report lists each shift. `--overwrite` and `--progress` work as for `convert`.
 
 `sbet` also writes `out_sbet_report.pdf` next to `out.sbet`: an overview page, imported data, processing settings, datum, base station, IMU status, a pie chart of the solution types, accuracy and separation tables, graphs of attitude, velocity, position and INS quality, pictures of the track, and the exported files. A green **Valid** or **Good** label means only that the IMU data has no gap over 50 ms and that the GNSS observation files cover the trajectory; an amber **Check** means one of these is not so, and `-` that it could not be checked (for example a RINEX 2 base file). It does not judge accuracy. **The report contains the base station coordinates**, so check before you share it. The track and height are drawn relative to the start, but together with the base coordinates the graphs can reveal where the flight took place. It holds no lever arm or input file names. Its accuracy figures are the filter's own estimate, not measured accuracy. `--base-name <text>` puts a benchmark name in the report.
 

@@ -5,6 +5,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ## Unreleased
 
 ### Added
+- Several results can be written as one LAS or LAZ file: **Merge into one file** in the export dialog, or `rustation merge`. Differences between flights are not corrected, and the flight line numbers of later flights are shifted so that they stay distinct.
 - Desktop application, Generate SBET: a flight whose folder has no base observation file takes the one of another flight of the project when exactly one covers the whole flight within 30 km. The wizard names the file and its flight folder.
 - Isolated LiDAR points are removed from the cloud. In the desktop application this is on by default (**Settings** > **General** > "Remove outlier points when processing", per project), so the 3D view and the export are clean; flights processed earlier are marked "Process again". On the command line it is opt-in: `rustation process --remove-outliers`. Dense false clusters stay, and processing reads the raw file once more. A project processed with this version cannot be opened by an earlier one.
 

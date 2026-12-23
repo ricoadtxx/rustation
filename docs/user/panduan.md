@@ -192,6 +192,8 @@ Di tampilan 3D, ikon di atas adalah **Tampak atas**, **Perspektif**, **Paskan**,
 
 **Ekspor LAS/LAZ** (ikon di kiri bawah, di atas Pengaturan) menulis hasil penerbangan yang selesai ke folder pilihan Anda, sebagai LAS atau LAZ. Centang penerbangan, pilih format dan folder tujuan, lalu **Ekspor**. Berkas yang sudah ada dibiarkan kecuali Anda mencentang **Timpa berkas yang sudah ada**. Hasil asli tidak diubah. Berkas LAS beberapa kali lebih besar daripada LAZ.
 
+Bila dua penerbangan atau lebih dicentang, **Gabungkan jadi satu berkas** menulisnya sebagai satu berkas LAS atau LAZ bernama `<proyek>_merged` (nama bisa diubah). Penggabungan hanya menyatukan titik: beda tinggi antar penerbangan tidak dikoreksi. Nomor jalur terbang penerbangan kedua dan seterusnya digeser supaya jalurnya tetap berbeda. Hasil berwarna dan tanpa warna, atau zona UTM yang berbeda, tidak bisa digabung.
+
 ## 11. Masalah yang sering terjadi
 
 | Yang terlihat | Tindakan |
@@ -223,6 +225,8 @@ Di tampilan 3D, ikon di atas adalah **Tampak atas**, **Perspektif**, **Paskan**,
 ```
 
 `convert` menulis ulang point cloud buatan RUSTATION sebagai LAS atau LAZ (dipilih ekstensi `-o`) tanpa mengubah titik atau sistem koordinatnya. Berkas yang sudah ada tidak ditimpa kecuali dengan `--overwrite`; `--progress` menampilkan persentase. Berkas LAS beberapa kali lebih besar daripada LAZ, jadi periksa ruang disk.
+
+`rustation merge a.laz b.laz -o gabung.laz` menulis beberapa hasil menjadi satu berkas. Beda antar penerbangan tidak dikoreksi, dan nomor jalur terbang (`point_source_id`) masukan kedua dan seterusnya digeser; laporannya menyebut tiap geseran. `--overwrite` dan `--progress` sama seperti `convert`.
 
 `sbet` juga menulis `out_sbet_report.pdf` di samping `out.sbet`: halaman ringkasan, data yang diimpor, pengaturan proses, datum, base station, status IMU, diagram lingkaran jenis solusi, tabel akurasi dan separasi, grafik sikap, kecepatan, posisi, dan mutu INS, gambar lintasan, dan berkas yang diekspor (teks laporan berbahasa Inggris). Label hijau **Valid** atau **Good** hanya berarti data IMU tidak bercelah lebih dari 50 ms dan berkas observasi GNSS mencakup lintasan; label kuning **Check** berarti salah satunya tidak terpenuhi, dan `-` berarti tidak bisa diperiksa (misalnya berkas base RINEX 2). Label itu bukan penilaian akurasi. **Laporan memuat koordinat base station**, jadi periksa sebelum dibagikan. Lintasan dan tinggi digambar relatif terhadap awal, tetapi bersama koordinat base grafiknya bisa mengungkap lokasi penerbangan. Laporan tidak memuat lever arm atau nama berkas masukan. Angka akurasinya adalah perkiraan filter sendiri, bukan akurasi terukur. `--base-name <teks>` menulis nama BM di laporan.
 

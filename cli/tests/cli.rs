@@ -805,3 +805,66 @@ fn convert_usage_progress_and_errors() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn merge_usage_report_and_errors() {
+    let dir = scratch("merge");
+    let [a, b, out] = ["a.las", "b.las", "m.laz"].map(|n| dir.join(n));
+    for path in [&a, &b] {
+        let mut w = rustation_lasio::Writer::create(
+            path,
+            rustation_lasio::Options {
+                color: false,
+                offset_m: [0.0; 3],
+                wkt: "LOCAL_CS[\"synthetic\"]".into(),
+                creation_date: (2026, 1),
+            },
+        )
+        .expect("create");
+        w.write(&rustation_lasio::Point {
+            x: 1.0,
+            y: 2.0,
+            z: 3.0,
+            gps_time: rustation_time::GpsTime::from_ns(1_400_000_000_000_000_000),
+            intensity: 1,
+            return_number: 1,
+            number_of_returns: 1,
+            scan_angle_rad: 0.0,
+            point_source_id: 2,
+            rgb: None,
+        })
+        .expect("write");
+        w.finish().expect("finish");
+    }
+    let (a, b, out) = (path_arg(&a), path_arg(&b), path_arg(&out));
+    for args in [
+        &["merge"][..],
+        &["merge", a, "-o", out],
+        &["merge", a, b],
+        &["merge", a, b, "-o", "x.txt"],
+        &["merge", a, b, "-o", out, "--nope"],
+    ] {
+        assert_eq!(run(args).status.code(), Some(2), "{args:?}");
+    }
+    let done = run(&["merge", a, b, "-o", out, "--progress"]);
+    let (so, se) = text(&done);
+    assert!(done.status.success(), "{se}");
+    assert!(
+        so.starts_with("points: 2\nid_shift: a.las 0\nid_shift: b.las 2\nseconds: "),
+        "{so}"
+    );
+    assert!(
+        se.starts_with("progress: 0\n") && se.ends_with("progress: 100\n"),
+        "{se}"
+    );
+    assert_eq!(run(&["merge", a, b, "-o", out]).status.code(), Some(1));
+    assert_eq!(
+        run(&["merge", a, b, "-o", out, "--overwrite"])
+            .status
+            .code(),
+        Some(0)
+    );
+    let twice = run(&["merge", a, a, "-o", out, "--overwrite"]);
+    assert_eq!(twice.status.code(), Some(1));
+    assert!(text(&twice).1.contains("twice"));
+}
