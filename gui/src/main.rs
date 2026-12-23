@@ -6,7 +6,7 @@ mod view;
 use eframe::egui;
 use rustation_gui::edits;
 use rustation_gui::file_type;
-use rustation_gui::job::{self, Batch, Spawner, Wake};
+use rustation_gui::job::{self, Batch, Wake};
 use rustation_gui::options::{self, Field, Problem};
 use rustation_gui::probe::{self, Card, Files, Found};
 use rustation_gui::project::{
@@ -113,6 +113,10 @@ struct App {
     search: String,
     /// The "new project" card of the home screen, while it is open.
     new_form: Option<NewProject>,
+    /// The check of an SBET file the user chose.
+    loading_sbet: Option<Receiver<view::sbet::Loaded>>,
+    /// How each flight of the last SBET run ended.
+    sbet_done: Vec<job::SbetOutcome>,
     /// The past flights tab of the home screen.
     past: Past,
     /// The file or folder dialog to open next.
@@ -275,6 +279,8 @@ impl App {
         self.looking = None;
         self.pending = None;
         self.card = None;
+        self.loading_sbet = None;
+        self.sbet_done.clear();
         self.said = None;
         self.dragged = None;
         self.selected = None;
@@ -503,22 +509,12 @@ impl App {
             self.notice = Some((Text::SettingsIncomplete, incomplete.join("\n")));
             return;
         }
-        let cli = match job::cli_beside_exe() {
-            Ok(p) if p.is_file() => p,
-            Ok(p) => {
-                self.notice = Some((Text::NoPipeline, p.display().to_string()));
-                return;
-            }
-            Err(e) => {
-                self.notice = Some((Text::NoPipeline, e.to_string()));
-                return;
-            }
+        let Some((spawn, wake)) = self.pipeline(ctx) else {
+            return;
         };
-        let rtklib = typed(&self.settings.rtklib).to_owned();
-        let ctx = ctx.clone();
-        let spawn: Spawner = Box::new(move |args| job::command(&cli, &rtklib, args));
-        let repaint = ctx.clone();
-        let wake: Wake = Arc::new(move || repaint.request_repaint());
+        let Some(project) = &mut self.project else {
+            return;
+        };
         let batch = match again {
             Some(i) => Batch::again(project, i, spawn, wake),
             None => Batch::new(project, spawn, wake),
@@ -548,7 +544,7 @@ impl eframe::App for App {
     // Also runs while the window is minimized, so the queue keeps moving.
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(pick) = self.pick.take() {
-            self.run_pick(frame, pick);
+            self.run_pick(ctx, frame, pick);
             ctx.request_repaint();
         }
         if let Some(saving) = &self.saving {
@@ -575,11 +571,16 @@ impl eframe::App for App {
                 self.shown = None;
             }
             if batch.is_finished() {
+                let outcomes = batch.take_outcomes();
                 self.batch = None;
                 self.stale = true;
                 self.confirm_close = false;
                 if self.closing {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                } else if !outcomes.is_empty() {
+                    self.sbet_done = outcomes;
+                    let from = self.return_focus.unwrap_or(egui::Id::NULL);
+                    self.open_card(view::cards::Sheet::SbetDone, from);
                 }
             } else {
                 // For the elapsed time.
@@ -588,6 +589,7 @@ impl eframe::App for App {
         }
         self.say_moved();
         self.tick_export(ctx);
+        self.tick_load_sbet();
         while let Some((dir, card)) = self.reading.as_ref().and_then(|r| r.try_recv().ok()) {
             self.cards.insert(dir, card);
             self.past.cards_changed();
@@ -631,6 +633,7 @@ impl eframe::App for App {
         }
         // after the look, and with every track there to take the chosen lines from
         if self.looking.is_none()
+            && self.loading_sbet.is_none()
             && !self.tracks.loading()
             && let Some(again) = self.pending.take()
         {

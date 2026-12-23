@@ -8,7 +8,7 @@ use rustation_gui::job::{KEPT, NOT_DELETED};
 use rustation_gui::project::{CUT, Flight};
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sheet {
@@ -16,12 +16,21 @@ pub enum Sheet {
     Output,
     Paste,
     Result(usize),
+    /// What the last SBET run made, from `App::sbet_done`.
+    SbetDone,
 }
 
 pub struct Card {
     pub sheet: Sheet,
     /// The first control still has to take the focus.
     fresh: bool,
+}
+
+/// The report `sbet` writes beside its file.
+pub fn report_of(sbet: &Path) -> PathBuf {
+    let mut name = sbet.file_stem().unwrap_or_default().to_os_string();
+    name.push("_sbet_report.html");
+    sbet.with_file_name(name)
 }
 
 /// The error and report of a flight.
@@ -78,17 +87,20 @@ impl App {
                 Some(f) => Some(f),
                 None => return,
             },
-            Sheet::Output | Sheet::Paste => None,
+            Sheet::Output | Sheet::Paste | Sheet::SbetDone => None,
         };
         let room = ctx.content_rect().size() - egui::Vec2::splat(2.0 * style::DIALOG_GAP);
         let size = match card.sheet {
             Sheet::Remove(_) => egui::vec2(style::CONFIRM_WIDTH, 0.0),
-            Sheet::Output | Sheet::Paste => egui::vec2(style::NEW_PROJECT_WIDTH, 0.0),
+            Sheet::Output | Sheet::Paste | Sheet::SbetDone => {
+                egui::vec2(style::NEW_PROJECT_WIDTH, 0.0)
+            }
             Sheet::Result(_) => style::RESULT_SIZE.min(room),
         };
         let margin = style::PROGRESS_CARD_MARGIN;
         let fresh = std::mem::take(&mut card.fresh);
         let (mut done, mut cancel, mut browse) = (false, false, false);
+        let mut report = None;
         let modal = egui::Modal::new(egui::Id::unique(("project card", &project.dir)))
             .backdrop_color(style::BACKDROP)
             .frame(style::dialog_frame(style::RADIUS_CARD, margin))
@@ -147,6 +159,57 @@ impl App {
                             cancel = ui.button(Text::Discard.get(lang)).clicked();
                         });
                     }
+                    Sheet::SbetDone => {
+                        let failed = self.sbet_done.iter().filter(|o| o.1.is_err()).count();
+                        let made = self.sbet_done.len() - failed;
+                        let heading = if made > 0 {
+                            Text::SbetDone
+                        } else {
+                            Text::SbetFailed
+                        };
+                        title(ui, heading.get(lang));
+                        if self.sbet_done.len() > 1 {
+                            ui.label(text::sbet_count(lang, made, failed));
+                        }
+                        egui::ScrollArea::vertical()
+                            .max_height(style::RESULT_SIZE.y.min(room.y) / 2.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                let several = self.sbet_done.len() > 1;
+                                for (name, outcome) in &self.sbet_done {
+                                    match outcome {
+                                        Ok(path) if !several => {
+                                            let file = path.file_name().unwrap_or_default();
+                                            ui.strong(file.to_string_lossy());
+                                        }
+                                        Ok(_) => {}
+                                        Err(error) => {
+                                            let name = RichText::new(name).color(style::ERROR);
+                                            ui.strong(name);
+                                            for line in error {
+                                                ui.monospace(line);
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+                        if made > 0 {
+                            ui.label(Text::UsedAtProcess.get(lang));
+                        }
+                        ui.with_layout(buttons, |ui| {
+                            let close = ui.button(Text::Close.get(lang));
+                            if fresh {
+                                close.request_focus();
+                            }
+                            cancel = close.clicked();
+                            // one report: of a single SBET
+                            if let [(_, Ok(path))] = &self.sbet_done[..]
+                                && ui.button(Text::OpenReport.get(lang)).clicked()
+                            {
+                                report = Some(report_of(path));
+                            }
+                        });
+                    }
                     Sheet::Result(_) => {
                         if let Some(f) = flight {
                             title(ui, &text::result_of(lang, &f.name));
@@ -167,6 +230,9 @@ impl App {
             });
         cancel |= !modal.any_popup_open
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if let Some(report) = report {
+            self.open_report(&report);
+        }
         if browse {
             self.pick = Some(if card.sheet == Sheet::Output {
                 Pick::Output
@@ -196,7 +262,7 @@ impl App {
                     self.fields.import.clear();
                     self.import(folders);
                 }
-                Sheet::Result(_) => {}
+                Sheet::Result(_) | Sheet::SbetDone => {}
             }
         } else {
             self.card = Some(card);
@@ -211,7 +277,6 @@ impl App {
 mod tests {
     use super::*;
     use rustation_gui::project::Project;
-    use std::path::Path;
 
     #[test]
     fn escape_drops_the_typed_output_folder() {

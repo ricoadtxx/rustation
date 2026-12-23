@@ -162,6 +162,12 @@ pub const SEARCH_WIDTH: f32 = 220.0;
 pub const EMPTY_ICON: f32 = 48.0;
 pub const EMPTY_TOP: f32 = 80.0;
 pub const BROWSE_WIDTH: f32 = 66.0;
+/// Columns of the SBET wizard: label, field, and the least width of the note beside them.
+pub const WIZARD_LABEL_WIDTH: f32 = 160.0;
+pub const WIZARD_FIELD_WIDTH: f32 = 260.0;
+pub const WIZARD_NOTE_MIN: f32 = 200.0;
+/// Room kept for a "Browse..." button in the field column, padding included.
+pub const WIZARD_BROWSE_SPACE: f32 = 92.0;
 /// Columns of the past flights table; name and projects share what is left.
 pub const PAST_CHECK_WIDTH: f32 = 24.0;
 pub const PAST_DATE_WIDTH: f32 = 130.0;
@@ -366,6 +372,7 @@ pub enum Icon {
     Interrupted,
     Line,
     Snap,
+    Satellite,
 }
 
 /// Draws `icon` to fill the square `area`.
@@ -612,6 +619,26 @@ fn icon_shapes(icon: Icon, area: egui::Rect, color: Color32) -> Vec<Shape> {
             line(&[(3.0, 13.0), (3.0, 19.0), (19.0, 19.0), (19.0, 13.0)]),
             line(&[(11.0, 14.0), (11.0, 3.0)]),
             line(&[(7.0, 7.0), (11.0, 3.0), (15.0, 7.0)]),
+        ],
+        // a satellite: its body and two panels, and the signal below
+        Icon::Satellite => vec![
+            line(&[
+                (8.5, 8.0),
+                (11.0, 5.5),
+                (15.5, 10.0),
+                (13.0, 12.5),
+                (8.5, 8.0),
+            ]),
+            line(&[(9.0, 7.5), (5.5, 4.0), (2.5, 7.0), (6.0, 10.5), (8.5, 8.0)]),
+            line(&[
+                (15.0, 10.5),
+                (19.5, 15.0),
+                (16.5, 18.0),
+                (13.0, 14.5),
+                (13.0, 12.5),
+            ]),
+            line(&[(3.0, 14.5), (4.5, 17.5), (7.5, 19.0)]),
+            line(&[(6.0, 13.5), (6.8, 15.2), (8.5, 16.0)]),
         ],
         Icon::Trajectory => vec![
             line(&[(5.0, 17.0), (9.0, 8.0), (13.0, 14.0), (17.0, 5.0)]),

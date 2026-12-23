@@ -1,19 +1,19 @@
-//! The dialogs: trajectory wizard, strip adjustment, colouring and settings, with a page list on
-//! the left.
+//! The dialogs: strip adjustment, colouring, export and settings, with a page list on the left.
+//! The SBET wizard is in `sbet`.
 
 use crate::App;
 use crate::view::pick::{Pick, path_field};
-use crate::view::{Form, processing, strips, trajectory};
+use crate::view::{Form, processing, sbet, strips};
 use eframe::egui::{self, RichText};
 use rustation_gui::calib_view;
 use rustation_gui::options::{Group, Values};
-use rustation_gui::project::{Flight, Own, Project};
+use rustation_gui::project::{Flight, Own};
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
-    Trajectory,
+    Sbet,
     Strips,
     StripResult,
     Colour,
@@ -23,10 +23,6 @@ pub enum Kind {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Page {
-    Source,
-    Base,
-    Options,
-    Summary,
     Colour,
     General,
     Lidar,
@@ -37,11 +33,7 @@ enum Page {
 impl Page {
     fn title(self) -> Text {
         match self {
-            Self::Source => Text::PagePayload,
-            Self::Options => Text::PageOptions,
             Self::Export => Text::Export,
-            Self::Base => Text::PageBase,
-            Self::Summary => Text::PageSummary,
             Self::Colour => Text::PageColour,
             Self::General => Text::PageGeneral,
             Self::Lidar => Text::PageLidar,
@@ -52,7 +44,6 @@ impl Page {
     /// The group a flight can have its own settings of.
     fn own_group(self) -> Option<Group> {
         match self {
-            Self::Source | Self::Base | Self::Options | Self::Summary => Some(Group::Trajectory),
             Self::Colour => Some(Group::Color),
             Self::General | Self::Export | Self::Lidar | Self::Camera => None,
         }
@@ -62,10 +53,9 @@ impl Page {
 impl Kind {
     fn pages(self) -> &'static [Page] {
         match self {
-            Self::Trajectory => &[Page::Source, Page::Base, Page::Options, Page::Summary],
             Self::Export => &[Page::Export],
-            // drawn by `strips`, without a page list
-            Self::Strips | Self::StripResult => &[],
+            // drawn by `strips` and `sbet`, without these pages
+            Self::Sbet | Self::Strips | Self::StripResult => &[],
             Self::Colour => &[Page::Colour],
             Self::Settings => &[Page::Lidar, Page::Camera, Page::General],
         }
@@ -73,7 +63,7 @@ impl Kind {
 
     fn title(self) -> Text {
         match self {
-            Self::Trajectory => Text::Trajectory,
+            Self::Sbet => Text::SbetTitle,
             Self::Strips => Text::Strips,
             Self::StripResult => Text::StripResult,
             Self::Colour => Text::Colour,
@@ -85,7 +75,7 @@ impl Kind {
     /// The size in a window that leaves `room`.
     pub fn size(self, room: egui::Vec2) -> egui::Vec2 {
         let size = match self {
-            Self::Trajectory => style::WIZARD_SIZE,
+            Self::Sbet => style::WIZARD_SIZE,
             Self::Strips => style::STRIP_SIZE,
             Self::StripResult => style::RESULT_SIZE,
             Self::Colour | Self::Export => style::SETTINGS_SIZE,
@@ -96,6 +86,37 @@ impl Kind {
         };
         size.min(room)
     }
+}
+
+/// Draws the bars of a dialog of `size` and gives its page list, body and footer.
+pub(crate) fn parts(ui: &mut egui::Ui, size: egui::Vec2, listed: bool) -> [egui::Ui; 3] {
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let nav_width = if listed { style::DIALOG_NAV_WIDTH } else { 0.0 };
+    let (nav, rest) = rect.split_left_right_at_x(rect.left() + nav_width);
+    let (body, footer) = rest.split_top_bottom_at_y(rest.bottom() - style::DIALOG_FOOTER_HEIGHT);
+    let radius = style::RADIUS_CARD;
+    let left = egui::CornerRadius {
+        nw: radius,
+        sw: radius,
+        ..Default::default()
+    };
+    ui.painter().rect_filled(nav, left, style::SIDEBAR);
+    let below = egui::CornerRadius {
+        sw: if listed { 0 } else { radius },
+        se: radius,
+        ..Default::default()
+    };
+    ui.painter().rect_filled(footer, below, style::SIDEBAR);
+    let mut part = |id: &str, rect: egui::Rect| {
+        let mut child = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
+        child.set_clip_rect(rect.intersect(ui.clip_rect()));
+        child
+    };
+    [
+        part("nav", nav - style::DIALOG_BAR_MARGIN),
+        part("body", body - style::DIALOG_MARGIN),
+        part("footer", footer - style::DIALOG_BAR_MARGIN),
+    ]
 }
 
 /// What the settings dialog can change, as it was when it opened: put back unless saved.
@@ -116,6 +137,7 @@ pub struct Dialog {
     /// The flight of the strip dialogs.
     pub flight: Option<usize>,
     pub strips: strips::State,
+    pub wizard: Option<sbet::Wizard>,
     lidar: calib_view::Page,
     camera: calib_view::Page,
 }
@@ -140,6 +162,9 @@ impl App {
             fresh: true,
             flight: self.selected,
             strips: Default::default(),
+            wizard: (self.project.as_ref().zip(self.selected))
+                .filter(|_| kind == Kind::Sbet)
+                .and_then(|(p, i)| sbet::Wizard::new(p, i)),
             lidar: Default::default(),
             camera: Default::default(),
         });
@@ -195,6 +220,10 @@ impl App {
             self.strips(ctx, dialog);
             return;
         }
+        if dialog.kind == Kind::Sbet {
+            self.sbet_wizard(ctx, dialog);
+            return;
+        }
         let lang = self.settings.lang;
         let pages = dialog.kind.pages();
         dialog.page = dialog.page.min(pages.len() - 1);
@@ -205,39 +234,9 @@ impl App {
             .backdrop_color(style::BACKDROP)
             .frame(style::dialog_frame(style::RADIUS_CARD, egui::Margin::ZERO))
             .show(ctx, |ui| {
-                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                 // a dialog of one page named like itself needs no list
                 let listed = dialog.kind != Kind::Export;
-                let nav_width = if listed { style::DIALOG_NAV_WIDTH } else { 0.0 };
-                let (nav, rest) = rect.split_left_right_at_x(rect.left() + nav_width);
-                let (body, footer) =
-                    rest.split_top_bottom_at_y(rest.bottom() - style::DIALOG_FOOTER_HEIGHT);
-                let radius = style::RADIUS_CARD;
-                ui.painter().rect_filled(
-                    nav,
-                    egui::CornerRadius {
-                        nw: radius,
-                        sw: radius,
-                        ..Default::default()
-                    },
-                    style::SIDEBAR,
-                );
-                ui.painter().rect_filled(
-                    footer,
-                    egui::CornerRadius {
-                        sw: if listed { 0 } else { radius },
-                        se: radius,
-                        ..Default::default()
-                    },
-                    style::SIDEBAR,
-                );
-                let part = |ui: &mut egui::Ui, id: &str, rect: egui::Rect| {
-                    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
-                    child.set_clip_rect(rect.intersect(ui.clip_rect()));
-                    child
-                };
-
-                let mut ui_nav = part(ui, "nav", nav - style::DIALOG_BAR_MARGIN);
+                let [mut ui_nav, mut ui_body, mut ui_footer] = parts(ui, size, listed);
                 if listed {
                     let title = RichText::new(dialog.kind.title().get(lang));
                     ui_nav.label(title.size(style::FONT_DIALOG));
@@ -260,7 +259,6 @@ impl App {
                     }
                 }
 
-                let mut ui_body = part(ui, "body", body - style::DIALOG_MARGIN);
                 // these two fill the dialog and scroll their own columns
                 if matches!(pages[dialog.page], Page::Lidar | Page::Camera) {
                     self.page(&mut ui_body, pages[dialog.page], &mut dialog);
@@ -274,7 +272,6 @@ impl App {
                         });
                 }
 
-                let mut ui_footer = part(ui, "footer", footer - style::DIALOG_BAR_MARGIN);
                 ui_footer.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let settings = dialog.kind == Kind::Settings;
                     // drawn from the right: Save, then Cancel
@@ -292,21 +289,6 @@ impl App {
                     close |= response.clicked();
                     if !listed {
                         self.export_button(ui);
-                    }
-                    if dialog.kind == Kind::Trajectory {
-                        // drawn from the right: Back, Next, Close
-                        let last = pages.len() - 1;
-                        let next = ui.add_enabled_ui(dialog.page < last, |ui| {
-                            ui.button(Text::Next.get(lang))
-                        });
-                        let back = ui
-                            .add_enabled_ui(dialog.page > 0, |ui| ui.button(Text::Back.get(lang)));
-                        if next.inner.clicked() {
-                            dialog.page += 1;
-                        }
-                        if back.inner.clicked() {
-                            dialog.page -= 1;
-                        }
                     }
                 });
             });
@@ -340,8 +322,6 @@ impl App {
             self.export_page(ui);
             return;
         }
-        let selected = self.selected;
-        let mut open_report = None;
         let Some(project) = &mut self.project else {
             return;
         };
@@ -351,21 +331,14 @@ impl App {
         }
         // egui keeps the undo history per id: it must not carry over to another set of values
         let owner = scope.and_then(|i| project.flights.get(i));
-        let trajectory = Targets::of(project, *scope);
-        let report = scope
-            .or(selected)
-            .and_then(|i| self.looks.outputs.get(&project.result_file(i)?))
-            .and_then(|o| o.report.clone());
         let id = (project.dir.clone(), owner.map(|f| f.name.clone()));
         let mut save = false;
         let mut pick = None;
         let values = match (group, scope.and_then(|i| project.flights.get_mut(i))) {
             (Some(group), Some(flight)) => {
                 let name = &flight.name;
-                let (own, label) = match group {
-                    Group::Trajectory => (&mut flight.trajectory, text::own_trajectory(lang, name)),
-                    _ => (&mut flight.color, text::own_colour(lang, name)),
-                };
+                // colour is the one group these pages set per flight
+                let (own, label) = (&mut flight.color, text::own_colour(lang, name));
                 let mut on = own.as_ref().is_some_and(|o| o.on);
                 if ui.checkbox(&mut on, label).changed() {
                     // starts as a copy of the project's settings; unticking keeps what was typed
@@ -385,19 +358,7 @@ impl App {
         };
         if let Some(values) = values {
             let mut form = Form::new(lang, values, &self.files);
-            let checks = trajectory::Checks {
-                looks: &self.looks,
-                flights: &trajectory.flights,
-            };
             ui.push_id(id, |ui| match page {
-                Page::Source => trajectory::source(ui, &mut form, &checks),
-                Page::Base => trajectory::base(ui, &mut form, &checks),
-                Page::Options => trajectory::options(ui, &mut form),
-                Page::Summary => {
-                    if trajectory::summary(ui, &form, &checks, report.as_deref()) {
-                        open_report = report.clone();
-                    }
-                }
                 Page::Colour => processing::colour(ui, &mut form),
                 Page::General | Page::Export | Page::Lidar | Page::Camera => {}
             });
@@ -407,11 +368,6 @@ impl App {
                 .map(|f| Pick::Option(f, scope.filter(|_| group.is_some())));
         } else {
             ui.label(Text::UsesProject.get(lang));
-        }
-        if let Some(path) = open_report
-            && let Err(e) = rustation_gui::open::path(&path)
-        {
-            self.notice = Some((Text::OpenError, e.to_string()));
         }
         if save {
             self.stale = true;
@@ -450,31 +406,6 @@ impl App {
     }
 }
 
-/// The flights the trajectory settings of the chosen scope apply to.
-struct Targets {
-    /// Each with its name and folder.
-    flights: Vec<trajectory::Target>,
-}
-
-impl Targets {
-    fn of(project: &Project, scope: Option<usize>) -> Self {
-        let flights = project
-            .flights
-            .iter()
-            .enumerate()
-            .filter(|(i, f)| match scope {
-                Some(s) => s == *i,
-                None => !f.trajectory.as_ref().is_some_and(|o| o.on),
-            })
-            .map(|(_, f)| trajectory::Target {
-                name: f.name.clone(),
-                folder: f.folder.clone(),
-            })
-            .collect();
-        Self { flights }
-    }
-}
-
 /// Whether the page edits the project's settings or one flight's own.
 fn choose_scope(ui: &mut egui::Ui, lang: Lang, flights: &[Flight], scope: &mut Option<usize>) {
     let whole = Text::WholeProject.get(lang);
@@ -501,6 +432,7 @@ fn choose_scope(ui: &mut egui::Ui, lang: Lang, flights: &[Flight], scope: &mut O
 mod tests {
     use super::*;
     use rustation_gui::options::Field;
+    use rustation_gui::project::Project;
 
     #[test]
     fn settings_take_effect_only_with_save() {

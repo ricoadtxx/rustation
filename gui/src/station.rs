@@ -449,6 +449,34 @@ pub fn station(v: &Values, folder: &Path, looks: &Looks) -> Option<Station> {
     Some(found)
 }
 
+/// Why a chosen SBET file is not used.
+#[derive(Debug, PartialEq)]
+pub enum SbetRefusal {
+    Unreadable,
+    /// The flight's `.sbg` cannot be read, so there is nothing to compare with.
+    NoFlight,
+    /// The share of the flight it covers, below [`LOW_COVERAGE`].
+    Coverage(f64),
+}
+
+/// Checks the SBET file a user wants the flight in `folder` to use. It reads both: not for the UI
+/// thread.
+pub fn check_sbet_file(folder: &Path, sbet: &str) -> Result<(), SbetRefusal> {
+    let v = Values::from([
+        (Field::Source, "file".to_owned()),
+        (Field::SbetFile, sbet.to_owned()),
+    ]);
+    let flights = [(folder.to_owned(), v.clone())];
+    let looks = look(&flights, &[], "", &Looks::default());
+    let found = station(&v, folder, &looks).unwrap_or_default();
+    match found.coverage {
+        Some(share) if share >= LOW_COVERAGE => Ok(()),
+        Some(share) => Err(SbetRefusal::Coverage(share)),
+        None if !found.problems.is_empty() => Err(SbetRefusal::Unreadable),
+        None => Err(SbetRefusal::NoFlight),
+    }
+}
+
 /// Whether two paths name the same file, also through links.
 pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     path_key(a) == path_key(b)
@@ -559,6 +587,27 @@ pub(crate) mod tests {
         let looks = look(&[(root.clone(), v.clone())], &[], "", &again);
         let got = station(&v, &root, &looks).unwrap();
         assert!(got.problems == [(Field::SbetFile, Problem::SbetUnreadable)]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn loading_refuses_a_file_that_covers_little_of_the_flight() {
+        let root = temp("station-load");
+        std::fs::write(root.join("a.sbg"), sbg()).unwrap();
+        let file = root.join("t.sbet");
+        let path = file.to_str().unwrap();
+        // the flight is four seconds long
+        std::fs::write(&file, sbet(SOW - 10.0, 30)).unwrap();
+        assert_eq!(check_sbet_file(&root, path), Ok(()));
+        std::fs::write(&file, sbet(SOW + 3.0, 30)).unwrap();
+        assert!(matches!(
+            check_sbet_file(&root, path),
+            Err(SbetRefusal::Coverage(s)) if s < LOW_COVERAGE
+        ));
+        std::fs::write(&file, [1, 2, 3]).unwrap();
+        assert_eq!(check_sbet_file(&root, path), Err(SbetRefusal::Unreadable));
+        std::fs::remove_file(root.join("a.sbg")).unwrap();
+        assert_eq!(check_sbet_file(&root, path), Err(SbetRefusal::NoFlight));
         std::fs::remove_dir_all(root).unwrap();
     }
 

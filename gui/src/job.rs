@@ -4,7 +4,7 @@ use crate::options::{self, Values};
 use crate::project::{CUT, Flight, OUTPUT, Project, State, UNFINISHED, check_flight, cut};
 use crate::station::same_file;
 use crate::yaml::FileError;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -45,35 +45,51 @@ pub struct Job {
     overrides: Option<(PathBuf, String)>,
     /// `temp` was created by this job, so it may be removed by it.
     created: bool,
+    /// Set for a run that only makes an SBET: the file it gives. The flight's state, report and
+    /// result are then left alone.
+    sbet: Option<PathBuf>,
+}
+
+/// `<folder>/_unfinished_<name>_<pid>-<n>` and the first free `<folder>/<stem>[_k]`.
+fn run_folders(folder: &Path, stem: &str, name: &str) -> (PathBuf, PathBuf) {
+    static RUNS: AtomicU32 = AtomicU32::new(0);
+    let temp = folder.join(format!(
+        "{UNFINISHED}{name}_{}-{}",
+        std::process::id(),
+        RUNS.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut last = folder.join(stem);
+    let mut k = 1;
+    while last.exists() {
+        k += 1;
+        last = folder.join(format!("{stem}_{k}"));
+    }
+    (temp, last)
+}
+
+fn refuse(values: &Values) -> Result<(), String> {
+    match options::check(values).first() {
+        Some((field, problem)) => Err(format!("settings: {}: {problem:?}", field.key())),
+        None => Ok(()),
+    }
+}
+
+/// The arguments of one pipeline command up to its output.
+fn command_line(verb: &str, flight: &Flight, out: OsString) -> Vec<OsString> {
+    vec![verb.into(), flight.folder.clone().into(), "-o".into(), out]
 }
 
 impl Job {
     /// `values` are the flight's effective options; an error if they do not pass the check.
     pub fn new(flight: &Flight, output: &Path, values: Values) -> Result<Self, String> {
-        static RUNS: AtomicU32 = AtomicU32::new(0);
-        if let Some((field, problem)) = options::check(&values).first() {
-            return Err(format!("settings: {}: {problem:?}", field.key()));
-        }
+        refuse(&values)?;
         let name = &flight.name;
-        let temp = output.join(format!(
-            "{UNFINISHED}{name}_{}-{}",
-            std::process::id(),
-            RUNS.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut last = output.join(name);
-        let mut k = 1;
-        while last.exists() {
-            k += 1;
-            last = output.join(format!("{name}_{k}"));
-        }
+        let (temp, last) = run_folders(output, name, name);
         let file = |ext: &str| temp.join(format!("{name}{ext}")).into_os_string();
-        let command = |verb: &str, out: OsString| {
-            vec![verb.into(), flight.folder.clone().into(), "-o".into(), out]
-        };
         let mut steps = Vec::new();
-        let mut process = command("process", file(".laz"));
+        let mut process = command_line("process", flight, file(".laz"));
         if let Some(args) = options::sbet_args(&values) {
-            let mut sbet = command("sbet", file(".sbet"));
+            let mut sbet = command_line("sbet", flight, file(".sbet"));
             sbet.extend(args);
             steps.push(sbet);
             process.extend(["--trajectory".into(), file(".sbet")]);
@@ -98,6 +114,32 @@ impl Job {
             values,
             lines,
             overrides,
+            created: false,
+            sbet: None,
+        })
+    }
+
+    /// `rustation sbet` alone, into `folder` or, when that exists, `folder_2` and so on. `values`
+    /// are the base station as an own trajectory.
+    pub fn sbet(flight: &Flight, folder: &Path, values: Values) -> Result<Self, String> {
+        refuse(&values)?;
+        let args = options::sbet_args(&values).ok_or("settings: not an own trajectory")?;
+        let (Some(parent), Some(stem)) = (folder.parent(), folder.file_name()) else {
+            return Err(format!("{}: not an output folder", folder.display()));
+        };
+        let name = &flight.name;
+        let (temp, last) = run_folders(parent, &stem.to_string_lossy(), name);
+        let file = format!("{name}.sbet");
+        let mut step = command_line("sbet", flight, temp.join(&file).into_os_string());
+        step.extend(args);
+        Ok(Self {
+            steps: vec![step],
+            sbet: Some(last.join(file)),
+            temp,
+            last,
+            values,
+            lines: None,
+            overrides: None,
             created: false,
         })
     }
@@ -448,6 +490,15 @@ struct Current {
     ending: Option<(State, Vec<String>)>,
 }
 
+/// How the SBET run of one flight ended: the file, or the error lines.
+pub type SbetOutcome = (String, Result<PathBuf, Vec<String>>);
+
+/// What an SBET run makes: one base station for every queued flight, each into its own folder.
+struct SbetPlan {
+    values: Values,
+    folders: BTreeMap<usize, PathBuf>,
+}
+
 /// Builds the command for one step of a job.
 pub type Spawner = Box<dyn Fn(&[OsString]) -> Command>;
 
@@ -463,6 +514,8 @@ pub struct Batch {
     current: usize,
     progress: Option<f32>,
     cancelling: bool,
+    sbet: Option<SbetPlan>,
+    outcomes: Vec<SbetOutcome>,
 }
 
 impl Batch {
@@ -495,6 +548,33 @@ impl Batch {
         Self::of(queue, spawn, wake)
     }
 
+    /// An SBET for each of `flights`, made from the base station `values` into its folder. On
+    /// success the flight uses the file.
+    pub fn sbet(
+        flights: Vec<(usize, PathBuf)>,
+        values: Values,
+        spawn: Spawner,
+        wake: Wake,
+    ) -> Self {
+        let queue = flights.iter().map(|f| f.0).collect();
+        let mut batch = Self::of(queue, spawn, wake);
+        batch.sbet = Some(SbetPlan {
+            values,
+            folders: flights.into_iter().collect(),
+        });
+        batch
+    }
+
+    /// Whether this run makes SBETs and nothing else.
+    pub fn is_sbet(&self) -> bool {
+        self.sbet.is_some()
+    }
+
+    /// The flights of an SBET run that have ended; a cancelled one is not among them.
+    pub fn take_outcomes(&mut self) -> Vec<SbetOutcome> {
+        std::mem::take(&mut self.outcomes)
+    }
+
     /// Leaves `flights` out of the run, before it starts.
     pub fn without(mut self, flights: &[usize]) -> Self {
         self.queue.retain(|i| !flights.contains(i));
@@ -513,6 +593,8 @@ impl Batch {
             current: 0,
             progress: None,
             cancelling: false,
+            sbet: None,
+            outcomes: Vec::new(),
         }
     }
 
@@ -578,7 +660,7 @@ impl Batch {
         {
             saved = if let Some((state, error)) = c.ending.take() {
                 let left = (!e.success).then(|| format!("{NOT_DELETED}{}", c.job.temp.display()));
-                end(project, &c, state, error, left)
+                self.end(project, &c, state, error, left)
             } else {
                 c.report.extend(e.report);
                 c.step += 1;
@@ -593,16 +675,18 @@ impl Batch {
                 } else {
                     match c.job.publish() {
                         Ok(name) => {
-                            c.report.push(name);
-                            let f = &mut project.flights[c.flight];
-                            f.used = c.job.values.clone();
-                            f.used_lines = c.job.lines.as_ref().map(|l| l.1.clone());
-                            end(project, &c, State::Done, Vec::new(), None)
+                            if c.job.sbet.is_none() {
+                                c.report.push(name);
+                                let f = &mut project.flights[c.flight];
+                                f.used = c.job.values.clone();
+                                f.used_lines = c.job.lines.as_ref().map(|l| l.1.clone());
+                            }
+                            self.end(project, &c, State::Done, Vec::new(), None)
                         }
                         // The result is complete: it stays under its temporary name.
                         Err(e) => {
                             let kept = format!("{KEPT}{}", c.job.temp.display());
-                            end(project, &c, State::Failed, vec![e], Some(kept))
+                            self.end(project, &c, State::Failed, vec![e], Some(kept))
                         }
                     }
                 }
@@ -617,7 +701,72 @@ impl Batch {
         saved
     }
 
+    /// Records how a flight ended.
+    fn end(
+        &mut self,
+        project: &mut Project,
+        c: &Current,
+        state: State,
+        error: Vec<String>,
+        note: Option<String>,
+    ) -> Result<(), FileError> {
+        let Some(sbet) = &c.job.sbet else {
+            return end(project, c, state, error, note);
+        };
+        let name = project.flights[c.flight].name.clone();
+        if state == State::Done {
+            project.use_sbet(c.flight, Some(&c.job.values), sbet);
+            self.outcomes.push((name, Ok(sbet.clone())));
+            return project.save();
+        }
+        let mut error = error;
+        error.extend(note);
+        if !error.is_empty() {
+            self.outcomes.push((name, Err(error)));
+        }
+        Ok(())
+    }
+
+    /// Runs the job, or records why there is none.
+    fn start_sbet(&mut self, project: &mut Project, i: usize) -> Result<(), FileError> {
+        let flight = &project.flights[i];
+        let job = self.sbet.as_ref().and_then(|p| {
+            let folder = p.folders.get(&i)?;
+            Some(Job::sbet(flight, folder, p.values.clone()))
+        });
+        match job {
+            Some(Ok(job)) => self.run(project, i, job),
+            Some(Err(e)) => {
+                self.outcomes.push((flight.name.clone(), Err(vec![e])));
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Makes the run folder and starts the first step.
+    fn run(&mut self, project: &mut Project, i: usize, mut job: Job) -> Result<(), FileError> {
+        let prepared = job.prepare();
+        let failed = prepared
+            .err()
+            .map(|e| format!("{}: {e}", job.temp.display()));
+        let c = Current {
+            flight: i,
+            job,
+            step: 0,
+            report: Vec::new(),
+            ending: None,
+        };
+        match failed {
+            None => self.start_step(project, c),
+            Some(e) => self.abandon(project, c, State::Failed, vec![e]),
+        }
+    }
+
     fn start_flight(&mut self, project: &mut Project, i: usize) -> Result<(), FileError> {
+        if self.sbet.is_some() {
+            return self.start_sbet(project, i);
+        }
         let job = Job::new(&project.flights[i], &project.output, project.effective(i));
         let flight = &mut project.flights[i];
         flight.state = State::Running;
@@ -625,23 +774,7 @@ impl Batch {
         flight.error.clear();
         let saved = project.save();
         let started = match job {
-            Ok(mut job) => {
-                let prepared = job.prepare();
-                let failed = prepared
-                    .err()
-                    .map(|e| format!("{}: {e}", job.temp.display()));
-                let c = Current {
-                    flight: i,
-                    job,
-                    step: 0,
-                    report: Vec::new(),
-                    ending: None,
-                };
-                match failed {
-                    None => self.start_step(project, c),
-                    Some(e) => self.abandon(project, c, State::Failed, vec![e]),
-                }
-            }
+            Ok(job) => self.run(project, i, job),
             Err(e) => {
                 let f = &mut project.flights[i];
                 f.state = State::Failed;
@@ -661,7 +794,7 @@ impl Batch {
         error: Vec<String>,
     ) -> Result<(), FileError> {
         if !c.job.created {
-            return end(project, &c, state, error, None);
+            return self.end(project, &c, state, error, None);
         }
         c.ending = Some((state, error));
         let runner = Runner::remove(c.job.temp.clone(), self.wake.clone());
@@ -978,6 +1111,85 @@ mod tests {
             .collect();
         v.sort();
         v
+    }
+
+    fn base() -> Values {
+        Values::from([
+            (Field::Source, "own".to_owned()),
+            (Field::Lat, "-1.5".to_owned()),
+            (Field::Lon, "100.5".to_owned()),
+            (Field::Height, "10".to_owned()),
+        ])
+    }
+
+    fn sbet_batch(p: &Project, flights: &[usize], mode: &'static str) -> Batch {
+        let targets = flights
+            .iter()
+            .map(|&i| (i, p.dir.join("sbet").join(&p.flights[i].name)))
+            .collect();
+        Batch::sbet(targets, base(), spawner(mode), Arc::new(|| {}))
+    }
+
+    #[test]
+    fn an_sbet_run_is_one_sbet_command() {
+        let p = setup("sbet-args", 1);
+        let folder = p.dir.join("sbet").join("f0");
+        let job = Job::sbet(&p.flights[0], &folder, base()).unwrap();
+        assert_eq!(job.steps.len(), 1);
+        let mut wanted = command_line("sbet", &p.flights[0], job.temp.join("f0.sbet").into());
+        wanted.extend(["--base-llh".into(), "-1.5,100.5,10".into()]);
+        assert_eq!(job.steps[0], wanted);
+        assert_eq!(job.temp.parent(), folder.parent());
+        assert_eq!(job.last, folder);
+        assert!(Job::sbet(&p.flights[0], &folder, Values::new()).is_err());
+    }
+
+    #[test]
+    fn a_finished_sbet_is_used_and_never_overwrites() {
+        let mut p = setup("sbet-ok", 2);
+        p.flights[0].state = State::Done;
+        p.flights[0].report = vec!["output: f0".to_owned()];
+        for expected in ["f0", "f0_2"] {
+            let mut batch = sbet_batch(&p, &[0], "ok");
+            until(&mut batch, &mut p, Batch::is_finished);
+            let sbet = p.dir.join("sbet").join(expected).join("f0.sbet");
+            assert!(sbet.is_file());
+            assert_eq!(batch.take_outcomes(), [("f0".to_owned(), Ok(sbet.clone()))]);
+            let used = p.effective(0);
+            assert_eq!(options::get(&used, Field::Source), "file");
+            assert_eq!(options::get(&used, Field::SbetFile), sbet.to_str().unwrap());
+            assert_eq!(options::get(&p.sbet_prefill(0), Field::Lat), "-1.5");
+            assert_eq!(p.flights[0].state, State::Done);
+            assert_eq!(p.flights[0].report, ["output: f0"]);
+            assert!(p.outdated(0));
+        }
+        // only the flights asked for
+        assert!(p.flights[1].trajectory.is_none());
+        assert_eq!(Project::open(&p.dir).unwrap().flights, p.flights);
+    }
+
+    #[test]
+    fn a_failed_or_cancelled_sbet_changes_nothing() {
+        let mut p = setup("sbet-fail", 2);
+        p.flights[0].state = State::Done;
+        p.flights[0].error = vec!["old".to_owned()];
+        p.save().unwrap();
+        let before = Project::open(&p.dir).unwrap().flights;
+        let mut batch = sbet_batch(&p, &[0, 1], "fail");
+        until(&mut batch, &mut p, Batch::is_finished);
+        let outcomes = batch.take_outcomes();
+        assert_eq!(outcomes.len(), 2);
+        assert_eq!(outcomes[0].1, Err(vec!["error: broken input".to_owned()]));
+        assert_eq!(p.flights, before);
+        assert!(files(&p.dir.join("sbet")).is_empty());
+
+        let mut batch = sbet_batch(&p, &[0, 1], "sleep");
+        until(&mut batch, &mut p, |b| b.progress().is_some());
+        batch.cancel();
+        until(&mut batch, &mut p, Batch::is_finished);
+        assert!(batch.take_outcomes().is_empty());
+        assert_eq!(p.flights, before);
+        assert!(files(&p.dir.join("sbet")).is_empty());
     }
 
     #[test]

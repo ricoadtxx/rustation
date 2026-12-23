@@ -769,6 +769,65 @@ impl Project {
         })
     }
 
+    /// The trajectory values kept for flight `i`: its own, else the project's.
+    fn trajectory_values(&self, i: usize) -> Values {
+        let own = self.flights.get(i).and_then(|f| f.trajectory.as_ref());
+        let values = own.map_or(&self.options, |o| &o.values);
+        let same = values
+            .iter()
+            .filter(|(f, _)| f.group() == Group::Trajectory);
+        same.map(|(f, v)| (*f, v.clone())).collect()
+    }
+
+    /// What the SBET wizard of flight `i` starts with: the flight's own base station if it has
+    /// one, else the project's; always as an own trajectory.
+    pub fn sbet_prefill(&self, i: usize) -> Values {
+        let mut values = self.trajectory_values(i);
+        if !values.contains_key(&Field::Lat) {
+            values = self.options.clone();
+            values.retain(|f, _| f.group() == Group::Trajectory);
+        }
+        values.remove(&Field::SbetFile);
+        values.insert(Field::Source, "own".to_owned());
+        values
+    }
+
+    /// Keeps the base station typed for flight `i` without changing which trajectory it uses.
+    pub fn keep_base(&mut self, i: usize, base: &Values) {
+        let Some(f) = self.flights.get_mut(i) else {
+            return;
+        };
+        let own = f.trajectory.get_or_insert_with(Own::default);
+        let mut values = base.clone();
+        for field in [Field::Source, Field::SbetFile] {
+            match own.values.get(&field) {
+                Some(v) => values.insert(field, v.clone()),
+                None => values.remove(&field),
+            };
+        }
+        own.values = values;
+    }
+
+    /// Flight `i` uses the SBET file from now on, as its own setting; `base` stays with it.
+    pub fn use_sbet(&mut self, i: usize, base: Option<&Values>, sbet: &Path) {
+        let mut values = base.cloned().unwrap_or_else(|| self.trajectory_values(i));
+        values.insert(Field::Source, "file".to_owned());
+        values.insert(Field::SbetFile, sbet.to_string_lossy().into_owned());
+        if let Some(f) = self.flights.get_mut(i) {
+            f.trajectory = Some(Own { on: true, values });
+        }
+    }
+
+    /// Flight `i` uses the `.sbg` trajectory, also when the project's setting says otherwise.
+    pub fn use_sbg(&mut self, i: usize) {
+        let mut values = self.trajectory_values(i);
+        values.remove(&Field::Source);
+        values.remove(&Field::SbetFile);
+        if let Some(f) = self.flights.get_mut(i) {
+            f.trajectory = Some(Own { on: true, values });
+        }
+    }
+
     /// Adds a flight folder, also one with [`Issue`]s. Does not save.
     pub fn add_flight(&mut self, folder: &Path) -> Result<(), AddError> {
         if !folder.is_absolute() {
@@ -1139,6 +1198,35 @@ pub(crate) mod tests {
             assert_ne!(changed, text);
             std::fs::write(&p.file, changed).unwrap();
             assert!(Project::open(&root).is_err(), "{bad}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn back_to_the_sbg_trajectory_over_a_project_wide_setting() {
+        let root = temp("back-to-sbg");
+        let mut p = Project::create(&root, "p").unwrap();
+        p.add_flight(&flight(&root, "a")).unwrap();
+        p.add_flight(&flight(&root, "b")).unwrap();
+        for source in ["own", "file"] {
+            p.options = Values::from([
+                (Field::Source, source.into()),
+                (Field::Lat, "1".into()),
+                (Field::SbetFile, "s".into()),
+            ]);
+            p.flights[0].trajectory = None;
+            p.use_sbg(0);
+            assert_eq!(options::get(&p.effective(0), Field::Source), "", "{source}");
+            assert_eq!(options::get(&p.effective(1), Field::Source), source);
+            assert_eq!(options::get(&p.sbet_prefill(0), Field::Lat), "1");
+        }
+        // keeping a base station does not change the choice
+        let base = Values::from([(Field::Source, "own".into()), (Field::Lat, "2".into())]);
+        for i in [0, 1] {
+            let before = p.effective(i);
+            p.keep_base(i, &base);
+            assert_eq!(p.effective(i), before);
+            assert_eq!(options::get(&p.sbet_prefill(i), Field::Lat), "2");
         }
         std::fs::remove_dir_all(root).unwrap();
     }

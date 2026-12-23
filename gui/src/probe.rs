@@ -58,6 +58,7 @@ pub fn spawn(project: &Project, rtklib: &str, previous: &Looks, wake: Wake) -> R
         .chain(defaults)
         .collect();
     let output = project.output.clone();
+    let sbets = project.dir.join("sbet");
     let result_folders: Vec<(PathBuf, PathBuf)> = project
         .flights
         .iter()
@@ -96,7 +97,10 @@ pub fn spawn(project: &Project, rtklib: &str, previous: &Looks, wake: Wake) -> R
         // the receiver is gone when a newer look replaced this one
         let _ = send.send(Found {
             files,
-            leftovers: leftovers(&output),
+            leftovers: leftovers(&output)
+                .into_iter()
+                .chain(leftovers(&sbets).into_iter().map(|n| format!("sbet/{n}")))
+                .collect(),
             looks: station::look(&flights, &outputs, &rtklib, &previous),
             results,
         });
