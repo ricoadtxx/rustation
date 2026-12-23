@@ -18,6 +18,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 - `rustation process --view <file>`: also writes a copy of the cloud with at most 5 million points for display.
 
 ### Changed
+- Desktop application: each survey line of the trajectory in the 3D view has its own colour, the same as its points in the flight line mode; the colours repeat after eight lines. Turns and transits stay grey.
 - Desktop application: the height colours of the 3D view follow a relief map, from blue through green, yellow and brown to white.
 - `rustation process` georeferences on several processor cores and is several times faster on a multi-core machine (about three times on a test window, four times with `--remove-outliers`); the output is unchanged.
 - Desktop application: the 3D view shows a result as soon as processing ends. It loads the copy `<flight>_view.las` written next to the result instead of reading the whole cloud; results of earlier versions load as before.

@@ -836,7 +836,7 @@ impl Viewer {
                 } else if hovered == Some(i) {
                     Stroke::new(style::TRACK_ACTIVE_WIDTH, style::TEXT)
                 } else if survey(i) {
-                    Stroke::new(style::TRACK_WIDTH, style::TRACK_LINE)
+                    Stroke::new(style::TRACK_WIDTH, line_color(track.segments[i].number))
                 } else {
                     Stroke::new(1.0, style::TRACK_OTHER)
                 };
@@ -1207,6 +1207,11 @@ fn color32([r, g, b]: [u8; 3]) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
+/// The colour of survey line `number` (from 1), that of its points in the flight line mode.
+fn line_color(number: u16) -> Color32 {
+    color32(CLASS_COLORS[usize::from(number.saturating_sub(1)) % CLASS_COLORS.len()])
+}
+
 fn gradient(ui: &mut Ui, stops: &[[u8; 3]], low: String, high: String) {
     let size = vec2(ui.available_width(), style::GRADIENT_HEIGHT);
     let (bar, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -1242,6 +1247,15 @@ fn swatch(ui: &mut Ui, index: usize, label: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_next_to_each_other_differ_in_colour_and_from_transits() {
+        for n in 1..40 {
+            assert_ne!(line_color(n), line_color(n + 1));
+            let [r, g, b, _] = line_color(n).to_array();
+            assert!(r != g || g != b, "line {n} is grey like a transit");
+        }
+    }
 
     #[test]
     fn colour_ranges_are_common_in_absolute_height() {
