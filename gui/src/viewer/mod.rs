@@ -243,6 +243,11 @@ impl Viewer {
         self.info = rows;
     }
 
+    /// Point colours of the file, as soon as a cloud has them.
+    pub fn show_rgb(&mut self) {
+        self.mode = Some(ColorMode::Rgb);
+    }
+
     /// How far the running load is, `0..=1`; `None` while it is too young to be mentioned.
     pub fn cloud_progress(&self) -> Option<f32> {
         let load = self.load.as_ref()?;

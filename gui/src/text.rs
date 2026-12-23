@@ -161,6 +161,7 @@ texts! {
     Colour => ("Pewarnaan", "Colouring"),
     PageColour => ("Sumber warna", "Colour source"),
     PaintNone => ("Tanpa warna", "No colour"),
+    ChooseColour => ("Pilih sumber warna dulu.", "Choose a colour source first."),
     PaintPhotos => ("Foto udara dari penerbangan", "Aerial photos of the flight"),
     PaintOrtho => ("Ortomosaik (GeoTIFF)", "Orthomosaic (GeoTIFF)"),
     NotePhotos => (
@@ -1411,6 +1412,14 @@ pub fn confirm_remove(lang: Lang, name: &str) -> String {
     match lang {
         Lang::Id => format!("Hapus {name} dari daftar? Berkas di disk tidak dihapus."),
         Lang::En => format!("Remove {name} from the list? No file on disk is deleted."),
+    }
+}
+
+/// Tooltip of "Run" on the colour page.
+pub fn runs_colour(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::Id => format!("Memproses ulang {name} dengan warna."),
+        Lang::En => format!("Processes {name} again, with colour."),
     }
 }
 

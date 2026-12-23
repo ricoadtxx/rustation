@@ -150,7 +150,7 @@ Setelah selesai, ikon **Hasil strip adjustment: <nama>** muncul di bawah penerba
 
 ## 9. Pewarnaan
 
-Buka **Pewarnaan** dan pilih **Sumber warna point cloud**.
+Buka **Pewarnaan**, pilih **Sumber warna point cloud**, lalu klik **Jalankan**. Penerbangan yang sedang tampil (atau yang dipilih di **Pengaturan untuk**) diproses ulang dengan warna, lalu tampil berwarna di 3D. Penerbangan lain memakai pilihan ini saat diproses berikutnya.
 
 - **Tanpa warna** (bawaan).
 - **Foto udara dari penerbangan**: butuh foto dan satu berkas kalibrasi kamera (`.camera`). Kosongkan kolomnya untuk memakai `EmbeddedCameraPhotos` dan berkas di `calibration\Camera` milik penerbangan. **Latensi foto** 0.25 detik bila kosong. Ukuran foto harus sama dengan ukuran citra di kalibrasi. Pakai set `.jpg` asli yang lengkap, tanpa ada yang dihapus. Bila foto disimpan di luar folder penerbangan, isi foldernya di pengaturan pewarnaan sendiri tiap penerbangan.

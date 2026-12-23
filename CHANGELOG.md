@@ -7,6 +7,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ### Added
 - Isolated LiDAR points are removed from the cloud. In the desktop application this is on by default (**Settings** > **General** > "Remove outlier points when processing", per project), so the 3D view and the export are clean; flights processed earlier are marked "Process again". On the command line it is opt-in: `rustation process --remove-outliers`. Dense false clusters stay, and processing reads the raw file once more. A project processed with this version cannot be opened by an earlier one.
 
+- Desktop application, **Colouring**: a **Run** button processes the shown (or chosen) flight again with the chosen colour source, and the 3D view then shows its RGB colours.
 - `rustation process --view <file>`: also writes a copy of the cloud with at most 5 million points for display.
 
 ### Changed
