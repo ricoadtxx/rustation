@@ -9,7 +9,7 @@ Helper untuk test: menemukan berkas penerbangan sampel di luar git lewat `RUSTAT
 - Konstanta `DATA_ENV` dan `REQUIRE_ENV`.
 
 ## Invariant
-- Jalur relatif memakai nama folder di `data/` (`sample1/…`, `sample6/…`), tercatat di `data/MANIFEST.md`.
+- Jalur relatif memakai nama folder di `data/` (`sample1/…`, `sample2/…`), tercatat di `data/MANIFEST.md`.
 - Folder tidak dianggap berkas.
 - Panic hanya terjadi di mode wajib; ini helper test, bukan jalur data.
 

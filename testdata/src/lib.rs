@@ -7,7 +7,7 @@ pub const DATA_ENV: &str = "RUSTATION_DATA";
 /// Set to `1` to turn missing data into a test failure instead of a skip.
 pub const REQUIRE_ENV: &str = "RUSTATION_REQUIRE_DATA";
 
-/// Path of `rel` (e.g. `"sample6/YS-20261219-023708.sbg"`) inside `RUSTATION_DATA`,
+/// Path of `rel` (e.g. `"sample2/YS-20261219-023708.sbg"`) inside `RUSTATION_DATA`,
 /// or `None` when the data is not available, so the caller can skip.
 ///
 /// # Panics
