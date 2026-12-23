@@ -465,7 +465,12 @@ impl App {
         let Some(project) = &mut self.project else {
             return;
         };
+        for f in &mut project.flights {
+            f.issues = project::check_flight(&f.folder);
+        }
         let wanted = again.map_or_else(|| Batch::waiting(project), |i| vec![i]);
+        // flights adjusted together run together, so all of them are checked
+        let wanted = Batch::with_joint(project, &wanted);
         // the chosen lines of each flight go with its run; a flight they stop is left out
         let mut blocked = Vec::new();
         let mut reasons = Vec::new();
@@ -574,6 +579,8 @@ impl eframe::App for App {
             // a run of a flight ended: read its result again
             if batch.flight() != running
                 && let Some(flight) = running.and_then(|i| project.flights.get(i))
+                // still running: it has collected for a joint run and has no new result
+                && flight.state != State::Running
                 && let Some(viewer) = &mut self.viewer
             {
                 viewer.reread(&flight.folder);

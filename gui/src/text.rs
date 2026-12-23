@@ -1,6 +1,7 @@
 //! Every user-visible string, in both languages (ADR-013).
 
 use crate::flights::Stamp;
+use crate::job::Phase;
 use crate::options::{self, Field, Problem, Values};
 use crate::station::{LOW_COVERAGE, SbetRefusal};
 use crate::strip_report::{Change, Item, Verdict};
@@ -450,8 +451,38 @@ texts! {
     Save => ("Simpan", "Save"),
     FlightLines => ("Jalur", "Flight lines"),
     StripForProject => (
-        "Strip adjustment, GCP, dan batas sudut pindai berlaku untuk seluruh proyek. \"Jalankan\" memproses penerbangan ini saja.",
-        "Strip adjustment, GCP and the scan angle limit apply to the whole project. \"Run\" processes this flight only."
+        "Strip adjustment, GCP, dan batas sudut pindai berlaku untuk seluruh proyek.",
+        "Strip adjustment, GCP and the scan angle limit apply to the whole project."
+    ),
+    RunsThisOnly => (
+        "\"Jalankan\" memproses penerbangan ini saja.",
+        "\"Run\" processes this flight only."
+    ),
+    SolvedTogether => ("Diselesaikan bersama:", "Solved together:"),
+    RunsAllAgain => (
+        "\"Jalankan\" memproses semuanya lagi. Penerbangan yang tidak bertampalan disesuaikan sendiri.",
+        "\"Run\" processes all of them again. A flight that overlaps no other is adjusted on its own."
+    ),
+    OpenJointReport => ("Buka laporan gabungan", "Open combined report"),
+    PhaseCollect => (
+        "Langkah: mengumpulkan data strip",
+        "Step: collecting the strip data"
+    ),
+    PhaseAdjust => (
+        "Langkah: menyelesaikan adjustment bersama",
+        "Step: solving the joint adjustment"
+    ),
+    PhaseWrite => (
+        "Langkah: menulis point cloud terkoreksi",
+        "Step: writing the corrected point cloud"
+    ),
+    PhaseReport => (
+        "Langkah: membuat laporan gabungan",
+        "Step: making the combined report"
+    ),
+    PhaseClean => (
+        "Langkah: menghapus berkas sementara",
+        "Step: removing temporary files"
     ),
     StripSharedLines => (
         "Pilihan ini hanya berlaku saat memproses dengan strip adjustment. Tanpa strip adjustment, yang diproses adalah jalur yang rentangnya diubah, atau semua jalur bila tidak ada yang diubah.",
@@ -471,8 +502,8 @@ texts! {
     ),
     UseAdjust => ("Pakai strip adjustment", "Use strip adjustment"),
     RunSwitchesOn => (
-        "Menyalakan strip adjustment dan memproses penerbangan ini.",
-        "Switches strip adjustment on and processes this flight."
+        "Menyalakan strip adjustment lalu memproses.",
+        "Switches strip adjustment on and processes."
     ),
     RemoveCorrection => ("Hapus koreksi", "Remove correction"),
     UseGcp => ("Pakai GCP (opsional)", "Use GCPs (optional)"),
@@ -1384,6 +1415,40 @@ pub fn elide_middle(text: &str, keep: usize) -> String {
     let head: String = text.chars().take(keep / 2).collect();
     let tail: String = text.chars().skip(n - (keep - keep / 2)).collect();
     format!("{head}\u{2026}{tail}")
+}
+
+/// What a joint run is doing.
+pub fn phase(phase: Phase) -> Text {
+    match phase {
+        Phase::Collect => Text::PhaseCollect,
+        Phase::Adjust => Text::PhaseAdjust,
+        Phase::Write => Text::PhaseWrite,
+        Phase::Report => Text::PhaseReport,
+        Phase::Clean => Text::PhaseClean,
+    }
+}
+
+pub fn solved_together(lang: Lang, flights: &str) -> String {
+    format!(
+        "{} {flights} {}",
+        Text::SolvedTogether.get(lang),
+        lang.pick("penerbangan", "flights")
+    )
+}
+
+pub fn joint_report(lang: Lang, path: &str) -> String {
+    format!(
+        "{} {path}",
+        lang.pick("Laporan gabungan:", "Combined report:")
+    )
+}
+
+pub fn no_joint_report(lang: Lang, why: &str) -> String {
+    let base = lang.pick(
+        "Laporan gabungan tidak bisa dibuat. Hasil tiap penerbangan tetap lengkap.",
+        "The combined report could not be made. The result of each flight is complete.",
+    );
+    format!("{base} {why}").trim_end().to_owned()
 }
 
 pub fn flight_of(lang: Lang, i: usize, n: usize) -> String {

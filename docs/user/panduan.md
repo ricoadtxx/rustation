@@ -150,6 +150,8 @@ Pilih penerbangan, lalu buka **Strip adjustment**.
 
 Setelah selesai, ikon **Hasil strip adjustment: <nama>** muncul di bawah penerbangan. Dialognya menampilkan angka sebelum dan sesudah, tabel per jalur, dan tombol untuk membuka atau menyimpan laporan PDF. Hasil dari versi lama punya laporan HTML, yang tetap bisa dibuka. Susunan laporan sama dengan atau tanpa GCP: ukuran utama, ringkasan proyek, selisih antar strip (keseluruhan dan per strip, sebelum dan sesudah), titik kontrol, dan istilah (teks laporan berbahasa Inggris). Laporan tidak mencetak nilai koreksi.
 
+**Beberapa penerbangan.** Bila proyek berisi dua penerbangan atau lebih, aplikasi menyelesaikan strip adjustment-nya bersama secara otomatis; tidak ada yang perlu dipilih. Menjalankan salah satunya memproses semuanya lagi, karena koreksinya ikut berubah. Dialog strip adjustment menampilkan daftar penerbangannya. Penerbangan yang tidak bertampalan dengan yang lain, atau berada di zona UTM lain, disesuaikan sendiri dan hanya punya laporannya sendiri. Laporan gabungan ditulis ke folder `<keluaran>\<nama proyek>_strip_adjustment` dan bisa dibuka dari dialog hasil. Penerbangan yang tidak bisa disesuaikan ditandai gagal beserta alasannya; yang lain tetap selesai. Menambah atau menghapus penerbangan menandai hasil lama usang.
+
 ## 9. Pewarnaan
 
 Buka **Pewarnaan**, pilih **Sumber warna point cloud**, lalu klik **Jalankan**. Penerbangan yang sedang tampil (atau yang dipilih di **Pengaturan untuk**) diproses ulang dengan warna, lalu tampil berwarna di 3D. Penerbangan lain memakai pilihan ini saat diproses berikutnya.

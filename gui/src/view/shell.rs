@@ -97,7 +97,13 @@ impl App {
         let loading_cloud = self.viewer.as_ref().and_then(|v| v.cloud_progress());
         let activity = if let Some(batch) = &self.batch {
             let (i, n) = batch.position();
-            text::processing_of(lang, i, n, batch.progress())
+            match batch.phase() {
+                Some(phase) if batch.flight().is_none() => {
+                    let phase = text::phase(phase).get(lang);
+                    format!("{}: {phase}", Text::Processing.get(lang))
+                }
+                _ => text::processing_of(lang, i, n, batch.progress()),
+            }
         } else if self.tracks.loading() {
             text::loading_track(lang, self.tracks.overall())
         } else if let Some(fraction) = loading_cloud {
@@ -231,15 +237,21 @@ impl App {
                 };
                 ui.label(RichText::new(title.get(lang)).size(style::FONT_DIALOG));
                 let (i, n) = batch.position();
-                ui.label(text::flight_of(lang, i, n));
+                let phase = batch.phase();
+                // the steps of a joint run that belong to no single flight name none
+                if phase.is_none() || batch.flight().is_some() {
+                    ui.label(text::flight_of(lang, i, n));
+                }
                 if let (Some(k), Some(p)) = (batch.flight(), &self.project) {
                     ui.strong(&p.flights[k].name);
                 }
-                match batch.step() {
-                    _ if batch.is_sbet() => ui.label(Text::StepTrajectory.get(lang)),
-                    (1, 2) => ui.label(Text::StepTrajectory.get(lang)),
-                    _ => ui.label(Text::StepCloud.get(lang)),
+                let step = match (phase, batch.step()) {
+                    _ if batch.is_sbet() => Text::StepTrajectory,
+                    (_, (1, 2)) => Text::StepTrajectory,
+                    (Some(phase), _) => text::phase(phase),
+                    (None, _) => Text::StepCloud,
                 };
+                ui.label(step.get(lang));
                 style::progress(ui, batch.progress(), Text::Working.get(lang));
                 ui.label(text::elapsed(lang, batch.elapsed().as_secs()));
                 if batch.cancelling() {

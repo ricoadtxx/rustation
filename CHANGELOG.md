@@ -5,6 +5,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ## Unreleased
 
 ### Added
+- Desktop application: the flights of a project that use strip adjustment are adjusted together automatically, with one combined PDF report. Running one of them processes all of them again.
 - Command line: strip adjustment over several overlapping flights, in steps: `rustation process <flight> --ties <file>`, `rustation adjust <work folder>`, `rustation process ... --apply-adjust <file> --before <file> --ties <file>`, and `rustation adjust-report <work folder> --name <project>` for one combined PDF report.
 - Desktop application: the 3D view shows the results of all flights of the project together, with the other trajectories as dim lines. They share the limit of 5 million shown points. Flights in another UTM zone than the selected one are not shown with it, and height differences between flights are not corrected.
 - Desktop application: calibration files chosen in the settings without an open project are remembered and used by every new project.

@@ -150,6 +150,8 @@ Select the flight, then open **Strip adjustment**.
 
 When it has finished, the icon **Strip adjustment result: <name>** appears under the flight. The dialog shows the figures before and after, a table per line, and buttons to open or save the PDF report. A result made by an earlier version has an HTML report, which is still offered. The report has the same sections with and without GCPs: main measures, project summary, strip misadjustment (all and per strip, before and after), ground control points, and terms. It does not print the corrections.
 
+**Several flights.** When the project has two or more flights, the application solves their strip adjustment together by itself; there is nothing to choose. Running one of them processes all of them again, because their corrections change. The strip adjustment dialog lists them. A flight that overlaps no other, or lies in another UTM zone, is adjusted on its own and has only its own report. The combined report is written to the folder `<output>\<project name>_strip_adjustment` and can be opened from the result dialog. A flight that could not be adjusted is marked as failed with the reason; the others are finished. Adding or removing a flight marks the earlier results as out of date.
+
 ## 9. Colouring
 
 Open **Colouring**, choose the **Source of the point colour**, then click **Run**. The flight on screen (or the one chosen in **Settings for**) is processed again with colour and then shown in colour in 3D. Other flights use this choice the next time they are processed.
