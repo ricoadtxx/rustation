@@ -95,7 +95,7 @@ Pembaruan: `rustation ppk` kini menerima `--base-height orthometric --geoid-n sb
 
 ## Ulang lewat crate `gnss` (langkah 3a, 2026-12-22)
 
-Rantai yang sama kini berjalan dari kode (`gnss/tests/ppk_data.rs`): `extract_ubx`, `convbin`, lalu `rnx2rtkp` dengan `PpkConfig::default()` (SNR mask L1 35), base `RinexHeader`, dan nav rover.
+Rantai yang sama kini berjalan dari kode (`gnss/tests/ppk_data.rs`): `extract_ubx`, `convbin`, lalu `rnx2rtkp` dengan `PpkConfig::default()` (SNR mask L1 35), base `RinexHeader`, dan nav rover. Angka di bawah diukur dengan `rejionno=2`; sejak 2026-12-23 bawaannya 5, lihat `docs/sessions/2026-12-23-ppk-rejionno.md`.
 
 | | Frame GPS1_RAW | Byte UBX | Epoch obs | Epoch `.pos` | Fix | Float |
 |---|---|---|---|---|---|---|
