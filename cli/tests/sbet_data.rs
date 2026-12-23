@@ -95,7 +95,7 @@ fn flight(sample: &str, sbg: &str, vendor: bool) {
     assert!(pdf.len() < 5_000_000, "report size");
     println!("{sample}: report_bytes={}", pdf.len());
     let report = String::from_utf8_lossy(&pdf);
-    assert!(report.contains("(This report contains the base station coordinates.) Tj"));
+    assert!(report.contains("(This report contains the base station coordinates. With them, the graphs can reveal where the flight took place.) Tj"));
     assert!(report.contains("(BM_TEST) Tj"));
     // the report holds the base (booleans only: nothing of it may reach the output)
     let part: Vec<f64> = llh
