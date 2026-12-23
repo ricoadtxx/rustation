@@ -72,15 +72,16 @@ pub const TIMELINE_TURN_HEIGHT: f32 = 0.6;
 pub const TIMELINE_TRANSIT_HEIGHT: f32 = 0.35;
 /// Room per time label of the axis.
 pub const TIMELINE_TICK_SPACE: f32 = 64.0;
-/// Trajectory lines of the 3D view: survey lines, turns and transits, the active one from its
-/// start to its end, and the playhead.
-pub const TRACK_LINE: Color32 = rgb(0xa0, 0xa0, 0xa0);
+/// Trajectory lines of the 3D view: turns and transits, the active line from its start to its
+/// end, and the playhead. The other survey lines have the class colours.
 pub const TRACK_OTHER: Color32 = rgb(0x66, 0x66, 0x66);
 pub const TRACK_START: Color32 = ACCENT;
 pub const TRACK_END: Color32 = ACCENT_TEXT;
 pub const PLAYHEAD: Color32 = rgb(0xff, 0x5c, 0x5c);
 pub const GRID: Color32 = rgb(0x2a, 0x2a, 0x2a);
 pub const TRACK_WIDTH: f32 = 1.5;
+/// Share of its colour a survey line keeps that a run would leave out.
+pub const TRACK_FAINT: f32 = 0.5;
 pub const TRACK_ACTIVE_WIDTH: f32 = 3.0;
 /// How near the pointer must be to a line to pick it.
 pub const TRACK_PICK: f32 = 8.0;

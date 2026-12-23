@@ -22,7 +22,8 @@ pub const HEIGHT_RAMP: [[u8; 3]; 10] = [
     [0xf7, 0xf4, 0xef],
 ];
 
-/// Okabe and Ito colour-blind-safe set, with grey in place of black for the dark view.
+/// Okabe and Ito colour-blind-safe set, with violet in place of black for the dark view: grey is for turns
+/// and transits.
 /// Used for flight lines and return numbers, cycled.
 pub const CLASS_COLORS: [[u8; 3]; 8] = [
     [0xe6, 0x9f, 0x00],
@@ -32,7 +33,7 @@ pub const CLASS_COLORS: [[u8; 3]; 8] = [
     [0x00, 0x72, 0xb2],
     [0xd5, 0x5e, 0x00],
     [0xcc, 0x79, 0xa7],
-    [0x99, 0x99, 0x99],
+    [0xb3, 0x9d, 0xff],
 ];
 
 /// Darkest and brightest grey of the intensity mode; black would vanish on the background.
