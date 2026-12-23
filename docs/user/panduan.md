@@ -65,6 +65,10 @@ Setiap kolom jalur punya tombol **Pilih...**. Jalur lengkap juga bisa diketik at
 7. Pilih **Proses** (bawah panel kiri; semua penerbangan yang belum selesai). Jendela progres menampilkan langkahnya; **Batalkan** menghentikan proses. Penerbangan yang sudah selesai dilewati lain kali.
 8. Klik penerbangan yang selesai untuk melihat point cloud di tampilan 3D. Angka-angkanya ada di **Hasil <nama>** (ikon di bawah penerbangan).
 
+### Berkas proyek (.rstn)
+
+Setiap proyek disimpan sebagai `<nama proyek>.rstn` di folder proyek. Berkas itu memuat pengaturan dan daftar penerbangan, bukan data penerbangan. Di Windows, klik ganda berkas `.rstn` untuk membukanya di RUSTATION; aplikasi mendaftarkannya saat pertama kali dijalankan, untuk pengguna Anda saja. Bila program lain yang membukanya, klik kanan, pilih **Open with**, lalu RUSTATION. Berkas juga bisa diseret ke jendela saat beranda terbuka. Proyek dari versi lama (`rustation-project.yaml`) tetap terbuka; setelah disimpan muncul berkas `.rstn` dan berkas lama dibiarkan. Versi lama RUSTATION tidak bisa membuka `.rstn`. Jangan buka proyek yang sama di dua jendela: simpanan terakhir menimpa yang lain. **Jangan kirim berkas ini ke orang lain**: ia memuat koordinat base dan nilai kalibrasi.
+
 ### Penerbangan sebelum diproses
 
 Begitu sebuah penerbangan dipilih, trajektorinya digambar di tampilan 3D, dibaca dari berkas `.sbg`. Tidak perlu memproses dulu.
@@ -235,7 +239,7 @@ Buat issue di https://github.com/ricoadtxx/rustation/issues (judul dan isi dalam
 
 Kirim: versi (`.\rustation.exe --version`), versi Windows, langkah yang dilakukan, dan teks galatnya.
 
-**Jangan** kirim: berkas penerbangan, foto, ortomosaik, berkas kalibrasi atau namanya, berkas GCP, berkas proyek `rustation-project.yaml` (memuat koordinat base dan nilai kalibrasi), folder hasil (termasuk `_ppk`, yang memuat posisi base), `_adjust.txt`, `_overrides.yaml`, atau tangkapan layar yang menampilkan peta, koordinat, nama klien, atau jalur folder. Hapus jalur folder, nama klien, tanggal, dan kode EPSG dari teks yang Anda salin.
+**Jangan** kirim: berkas penerbangan, foto, ortomosaik, berkas kalibrasi atau namanya, berkas GCP, berkas proyek `.rstn` atau `rustation-project.yaml` (memuat koordinat base dan nilai kalibrasi), folder hasil (termasuk `_ppk`, yang memuat posisi base), `_adjust.txt`, `_overrides.yaml`, atau tangkapan layar yang menampilkan peta, koordinat, nama klien, atau jalur folder. Hapus jalur folder, nama klien, tanggal, dan kode EPSG dari teks yang Anda salin.
 
 ## Lisensi
 

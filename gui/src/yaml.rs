@@ -17,6 +17,9 @@ pub enum Reason {
     NotUnicode,
     ProjectExists,
     ProjectVersion,
+    NoProject,
+    /// The file to write holds something else.
+    NotOurs,
     /// A key of the file is missing or has the wrong type.
     BadKey(String),
     /// The text would not load back as written, or is too large to load.
@@ -40,6 +43,8 @@ impl fmt::Display for FileError {
             Reason::NotUnicode => f.write_str("the path is not valid Unicode"),
             Reason::ProjectExists => f.write_str("a project already exists here"),
             Reason::ProjectVersion => f.write_str("unsupported project version"),
+            Reason::NoProject => f.write_str("no RUSTATION project here"),
+            Reason::NotOurs => f.write_str("not a RUSTATION project file, not overwritten"),
             Reason::BadKey(k) => write!(f, "{k}: missing or wrong type"),
             Reason::NotStorable => f.write_str("a text or the size of the file cannot be stored"),
             Reason::Other(e) => f.write_str(e),

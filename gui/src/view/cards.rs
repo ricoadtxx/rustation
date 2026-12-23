@@ -217,6 +217,7 @@ mod tests {
     fn escape_drops_the_typed_output_folder() {
         let ctx = egui::Context::default();
         let project = Project {
+            file: PathBuf::new(),
             dir: PathBuf::new(),
             name: "p".to_owned(),
             output: Path::new("kept").to_owned(),

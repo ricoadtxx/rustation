@@ -81,6 +81,12 @@ texts! {
     FilterTiff => ("GeoTIFF", "GeoTIFF"),
     FilterYaml => ("YAML", "YAML"),
     FilterAll => ("Semua berkas", "All files"),
+    FilterProject => ("Proyek RUSTATION", "RUSTATION project"),
+    CloseProjectFirst => ("Proyek lain tidak dibuka", "The other project was not opened"),
+    CloseProjectFirstHint => (
+        "Kembali ke beranda dulu, lalu buka berkas proyek itu.",
+        "Go back to the home screen first, then open that project file."
+    ),
     FilterProfile => ("Kalibrasi LiDAR", "LiDAR calibration"),
     FilterCamera => ("Kalibrasi kamera", "Camera calibration"),
     ProjectNameHint => ("mis. Survei Sungai 2026", "e.g. River survey 2026"),
@@ -134,8 +140,8 @@ texts! {
     Projects => ("Proyek", "Projects"),
     NoProjects => ("Belum ada proyek", "No projects yet"),
     NoProjectsHint => (
-        "Buat proyek baru, atau buka folder proyek yang sudah ada.",
-        "Create a new project, or open the folder of an existing one."
+        "Buat proyek baru, atau buka berkas proyek (.rstn) yang sudah ada.",
+        "Create a new project, or open the file (.rstn) of an existing one."
     ),
     Create => ("Buat proyek", "Create project"),
     OpenProject => ("Buka proyek", "Open project"),
@@ -1692,6 +1698,14 @@ pub fn file_error(lang: Lang, e: &FileError) -> String {
         Reason::ProjectVersion => lang.pick(
             "versi berkas proyek tidak didukung",
             "unsupported project file version",
+        ),
+        Reason::NoProject => lang.pick(
+            "tidak ada proyek RUSTATION di sini",
+            "there is no RUSTATION project here",
+        ),
+        Reason::NotOurs => lang.pick(
+            "bukan berkas proyek RUSTATION, tidak ditimpa",
+            "not a RUSTATION project file, not overwritten",
         ),
         Reason::BadKey(key) => {
             return format!(

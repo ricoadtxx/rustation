@@ -5,6 +5,8 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ## Unreleased
 
 ### Changed
+- Desktop application: a project is now saved as `<project name>.rstn`. Older projects (`rustation-project.yaml`) still open; the next save writes the `.rstn` and leaves the old file as it is. Older versions of RUSTATION cannot open the new file. "Open project" asks for the file instead of the folder.
+- Desktop application, Windows: double clicking a `.rstn` file opens it. The application registers the file type for the current user at start; set `RUSTATION_NO_FILE_TYPE` to prevent that. `rustation-gui <file or folder>` opens that project.
 - Escape shows all lines again from a focused range handle or tree row. The output folder is saved only with "Save" on its card. Folders browsed from the "add by folder path" card join its list.
 - Which lines are processed has changed. With strip adjustment off: if you changed the range of at least one survey line, only those lines are processed; otherwise all survey lines are. The checkboxes in the project tree are gone, and checks made in an existing project no longer apply unless strip adjustment is on, so such a project now processes all its survey lines and its old result is marked as out of date. With strip adjustment on, the lines checked in its dialog are processed, as before.
 - Desktop application: the open project has a clean tree with icons and a menu on every row; apart from "Process", its buttons are icons with tooltips. Output folder, adding by folder path, removing a flight and the flight result open as cards.

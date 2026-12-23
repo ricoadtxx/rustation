@@ -22,5 +22,6 @@ Daftar ADR Tahap 0 (ROADMAP.md):
 | [ADR-012](ADR-012-jpeg.md) | Dekoder JPEG foto udara | `zune-jpeg` 0.5 | diterima |
 | [ADR-014](ADR-014-tiff.md) | Pembaca TIFF untuk ortomosaik GeoTIFF | `tiff` 0.11 | diterima |
 | [ADR-015](ADR-015-dialog-berkas.md) | Dialog pilih berkas dan folder | `rfd` 0.18 | diterima |
+| [ADR-016](ADR-016-berkas-proyek.md) | Ekstensi berkas proyek dan asosiasi Windows | `.rstn`, didaftarkan per pengguna lewat `reg.exe` | diterima |
 
 Dependensi baru juga butuh ADR singkat: lisensi, ukuran, aktivitas proyek, alternatif (AGENTS.md §5).
