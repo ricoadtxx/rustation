@@ -16,9 +16,10 @@ use rustation_camera::{
 use rustation_geo::tolerance::{GCP_RADIUS_M, OUTLIER_CELL_M, OUTLIER_MAX_OTHERS, STRIP_CELL_M};
 use rustation_geo::wgs84::ecef_to_geodetic;
 use rustation_geo::{
-    Adjustment, Ecef, GcpResidual, GcpTally, Georeferencer, LineDz, PointDensity, QUBE640_AXIS_MAP,
-    StripReport, StripTally, SurveyLine, TieCollector, TiePoint, Ties, Trajectory, Utm, UtmPoint,
-    Vec3, gcp_residuals, read_gcp, strip_report, survey_lines, trajectory_from_sbg,
+    AdjustMethod, Adjustment, Ecef, FlightTies, GcpResidual, GcpTally, Georeferencer, LineDz,
+    PointDensity, QUBE640_AXIS_MAP, StripReport, StripTally, SurveyLine, TieCollector, TiePoint,
+    Ties, Trajectory, Utm, UtmPoint, Vec3, gcp_residuals, read_gcp, solve_flights_as, strip_report,
+    survey_lines, trajectory_from_sbg,
 };
 use rustation_ins::read_sbet;
 use rustation_lasio::{Options, Point, SCALE_M, ViewSample, Writer};
@@ -86,6 +87,7 @@ struct Args<'a> {
     gcp: Option<&'a Path>,
     strips: bool,
     adjust: bool,
+    method: AdjustMethod,
     apply_adjust: Option<&'a Path>,
     before: Option<&'a Path>,
     /// With an empty `out` only the collecting pass runs and writes this file.
@@ -149,7 +151,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     let (mut flight, mut out, mut calib, mut overrides) = (None, None, None, None);
     let (mut zone, mut scan, mut from_s, mut to_s) = (None, None, None, None);
     let (mut trajectory, mut gcp, mut strips, mut adjust) = (None, None, false, false);
-    let mut apply = None;
+    let (mut apply, mut method) = (None, None);
     let (mut before, mut ties) = (None, None);
     let (mut color, mut progress, mut remove_outliers) = (false, false, false);
     let (mut photos, mut camera_calib, mut latency) = (None, None, None);
@@ -208,6 +210,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
             "--trajectory" => trajectory.replace(Path::new(v)).is_some(),
             "--gcp" => gcp.replace(Path::new(v)).is_some(),
             "--apply-adjust" => apply.replace(Path::new(v)).is_some(),
+            "--method" => method.replace(parse_method(v)?).is_some(),
             "--before" => before.replace(Path::new(v)).is_some(),
             "--ties" => ties.replace(Path::new(v)).is_some(),
             "--lines" => lines.replace(Path::new(v)).is_some(),
@@ -231,6 +234,11 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     }
     if adjust && apply.is_some() {
         return Err(usage("--adjust and --apply-adjust cannot be combined"));
+    }
+    if method.is_some() && !adjust {
+        return Err(usage(
+            "--method needs --adjust (with --apply-adjust the adjust file names the method)",
+        ));
     }
     if lines.is_some() && (from_s.is_some() || to_s.is_some()) {
         return Err(usage("--lines cannot be combined with --from or --to"));
@@ -307,6 +315,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         gcp,
         strips: strips || adjust || collect || before.is_some(),
         adjust,
+        method: method.unwrap_or_default(),
         apply_adjust: apply,
         before,
         ties,
@@ -318,6 +327,18 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         remove_outliers,
         progress,
     })
+}
+
+pub(crate) fn parse_method(word: &str) -> Result<AdjustMethod, CliError> {
+    AdjustMethod::from_key(word).ok_or_else(|| usage("--method must be robust or precise"))
+}
+
+/// (line id, seconds) of every survey line.
+fn line_durations(lines: &[SurveyLine]) -> Vec<(u16, f64)> {
+    (1..=u16::MAX)
+        .zip(lines)
+        .map(|(id, l)| (id, (l.t1.as_ns() - l.t0.as_ns()) as f64 * 1e-9))
+        .collect()
 }
 
 /// Whether two paths name one file, as far as the spelling tells (Windows ignores case).
@@ -650,6 +671,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
             ));
         }
         file.ties = k.ties.take().ok_or_else(|| fail("no ties"))?.reduce();
+        file.ties.durations = line_durations(&lines);
         file.cells = k.strip.take().ok_or_else(|| fail("no strips"))?.cells();
         file.gcp_dz = k.gcp.take().map(GcpTally::into_points).unwrap_or_default();
         ties_file::write(path, &file)?;
@@ -668,12 +690,17 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     if a.adjust {
         let mut k = new_sinks(false, true);
         scan_pass(&scan, &g, None, &mut k, progress.as_mut().map(|p| (p, 0)))?;
-        let ties = k.ties.take().ok_or_else(|| fail("no ties"))?;
+        let mut ties = k.ties.take().ok_or_else(|| fail("no ties"))?.reduce();
+        ties.durations = line_durations(&lines);
         before = Some((
             k.strip.take().map(StripTally::finish),
             k.gcp.take().map(GcpTally::finish),
         ));
-        let adj = ties.solve().map_err(|e| fail(e.to_string()))?;
+        let one = FlightTies { ties, boresight: 0 };
+        let adj = solve_flights_as(vec![one], a.method)
+            .map_err(|e| fail(e.to_string()))?
+            .pop()
+            .ok_or_else(|| fail("no ties"))?;
         // Written now: a failure in pass 2 must not lose the solution.
         write_beside(a.out, "adjust.txt", adjust_file::format(&adj, &inputs))?;
         adjustment = Some(adj);
@@ -799,7 +826,8 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     }
     if let Some(adj) = &adjustment {
         out.push_str(&format!(
-            "adjust_iterations: {}\nadjust_lines: {}\nadjust_observations: {}\nadjust_robust_sigma_m: {:.3}\nadjust_gcp_used: {}\n",
+            "adjust_method: {}\nadjust_iterations: {}\nadjust_lines: {}\nadjust_observations: {}\nadjust_robust_sigma_m: {:.3}\nadjust_gcp_used: {}\n",
+            adj.method.key(),
             adj.iterations,
             adj.lines.len(),
             adj.observations,
@@ -843,6 +871,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         file.ties = Ties {
             means: Vec::new(),
             gcp: vec![Vec::new(); file.gcp_dz.len()],
+            durations: Vec::new(),
         };
         report = report.and(ties_file::write(path, &file));
     }

@@ -264,11 +264,12 @@ impl Job {
             steps.push(sbet);
             options.extend(["--trajectory".into(), file(".sbet")]);
         }
-        options.extend(options::process_args(&values));
+        let mut own = values.clone();
         if joint.is_some() {
             // the joint steps take the place of the flight's own adjustment
-            options.retain(|a| a != "--adjust");
+            own.remove(&Field::Adjust);
         }
+        options.extend(options::process_args(&own));
         let view: [OsString; 2] = ["--view".into(), temp.join(view_name(name)).into()];
         let mut tail: Vec<OsString> = Vec::new();
         let lines = flight.lines.clone().map(|rows| {
@@ -1214,7 +1215,15 @@ impl Batch {
         if joint.with.is_empty() {
             return;
         }
-        let args = ["adjust".into(), joint.work.clone().into()];
+        let mut args: Vec<OsString> = vec!["adjust".into(), joint.work.clone().into()];
+        // one choice for the project, so every member holds the same
+        let mut parked = joint.members.iter().filter_map(|m| m.parked.as_ref());
+        if parked
+            .next()
+            .is_some_and(|current| options::precise(&current.job.values))
+        {
+            args.extend(["--method".into(), "precise".into()]);
+        }
         self.progress = None;
         match Runner::start((self.spawn)(&args), self.wake.clone()) {
             Ok(runner) => self.active = Some((Active::Solve, runner)),
@@ -2728,6 +2737,35 @@ mod tests {
 
     fn states(p: &Project) -> Vec<State> {
         p.flights.iter().map(|f| f.state).collect()
+    }
+
+    #[test]
+    fn the_precise_method_reaches_the_joint_and_the_single_run() {
+        let mut p = joint_setup("joint-precise", 2);
+        options::set_precise(&mut p.options, true);
+        let calls = joint_run(&mut p, "joint");
+        assert_eq!(calls[2][0], "adjust");
+        assert_eq!(calls[2][2..], ["--method", "precise"]);
+        let process = calls.iter().filter(|c| c[0] == "process");
+        assert!(
+            process
+                .into_iter()
+                .all(|c| !c.iter().any(|a| a == "--method"))
+        );
+        assert_eq!(states(&p), [State::Done; 2]);
+        assert!(!p.outdated(0));
+        options::set_precise(&mut p.options, false);
+        assert!(p.outdated(0));
+
+        let mut p = joint_setup("single-precise", 1);
+        options::set_precise(&mut p.options, true);
+        let calls = joint_run(&mut p, "joint");
+        assert_eq!(after(&calls[0], "--method"), Some("precise"));
+        assert!(calls[0].iter().any(|a| a == "--adjust"));
+
+        let mut p = joint_setup("joint-robust", 2);
+        let calls = joint_run(&mut p, "joint");
+        assert_eq!(calls[2].len(), 2);
     }
 
     #[test]

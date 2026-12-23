@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use rustation_geo::{Adjustment, FlightTies, connected_flights, solve_flights};
+use rustation_geo::{Adjustment, FlightTies, connected_flights, solve_flights_as};
 
 use crate::info::{fail, read_text, usage};
+use crate::process::parse_method;
 use crate::report::{JointFlight, write_joint_report};
 use crate::ties_file::{self, TiesFile};
 use crate::{CliError, adjust_file};
@@ -43,10 +44,18 @@ fn print(out: &str) -> Result<(), CliError> {
 }
 
 pub fn run(args: &[String]) -> Result<(), CliError> {
-    let dir = match args {
-        [dir] if !dir.starts_with('-') => Path::new(dir),
-        _ => return Err(usage("adjust takes one work folder")),
+    let (dir, method) = match args {
+        [dir] if !dir.starts_with('-') => (dir, None),
+        [dir, flag, m] | [flag, m, dir] if flag == "--method" && !dir.starts_with('-') => {
+            (dir, Some(parse_method(m)?))
+        }
+        _ => {
+            return Err(usage(
+                "adjust takes one work folder and at most one --method <robust|precise>",
+            ));
+        }
     };
+    let (dir, method) = (Path::new(dir), method.unwrap_or_default());
     let stems = stems(dir)?;
     if stems.is_empty() {
         return Err(fail("no *.ties file in the work folder"));
@@ -107,7 +116,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     for (k, members) in (1..).zip(&groups) {
         let names: Vec<&str> = members.iter().map(|&i| stems[i].as_str()).collect();
         out.push_str(&format!("group {k}: {}\n", names.join(", ")));
-        let adjustments = match solve_flights(ties(members)) {
+        let adjustments = match solve_flights_as(ties(members), method) {
             Ok(a) => a,
             Err(e) => {
                 for name in names {
@@ -118,7 +127,8 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         };
         if let Some(a) = adjustments.first() {
             out.push_str(&format!(
-                "adjust_iterations: {}\nadjust_lines: {}\nadjust_observations: {}\nadjust_robust_sigma_m: {:.3}\nadjust_gcp_used: {}\n",
+                "adjust_method: {}\nadjust_iterations: {}\nadjust_lines: {}\nadjust_observations: {}\nadjust_robust_sigma_m: {:.3}\nadjust_gcp_used: {}\n",
+                a.method.key(),
                 a.iterations,
                 adjustments.iter().map(|a| a.lines.len()).sum::<usize>(),
                 a.observations,

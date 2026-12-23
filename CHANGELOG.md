@@ -5,6 +5,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ## Unreleased
 
 ### Added
+- Strip adjustment has two methods: **Robust** (the default, as before) and **Precise**, which also follows height errors that change along a flight line. Choose it in the strip adjustment dialog, or with `--method robust|precise` on `rustation process --adjust` and `rustation adjust`. The PDF report names the method in one word. `.ties` work files of an earlier version are no longer read.
 - Desktop application: flights added from folders of the same name, and a flight named like the project, are marked with a warning.
 - Desktop application: a flight more than 1 km away from the other flights of the project, or in another UTM zone, is marked with a warning. It can still be processed.
 - Desktop application: the flights of a project that use strip adjustment are adjusted together automatically, with one combined PDF report. Running one of them processes all of them again.

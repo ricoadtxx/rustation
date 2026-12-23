@@ -27,6 +27,8 @@ pub struct State {
     kept: String,
     /// "Use strip adjustment" as shown; taken from the options when the dialog opens.
     adjust: Option<bool>,
+    /// The method as shown (precise or not), likewise.
+    precise: Option<bool>,
     gcp: Count,
 }
 
@@ -210,6 +212,7 @@ impl App {
             action = Some(Action::Close);
         }
         let (flight, shown) = (dialog.flight, dialog.strips.adjust);
+        let precise = dialog.strips.precise;
         self.dialog = Some(dialog);
         let Some(action) = action else {
             return;
@@ -223,6 +226,9 @@ impl App {
                 let on = (action == Action::Run).then_some(true).or(shown);
                 if let (Some(project), Some(on)) = (&mut self.project, on) {
                     options::set_adjust(&mut project.options, on);
+                }
+                if let (Some(project), Some(precise)) = (&mut self.project, precise) {
+                    options::set_precise(&mut project.options, precise);
                 }
                 self.close_dialog();
                 if action == Action::Run {
@@ -269,6 +275,9 @@ impl App {
         let stored = project.is_some_and(|p| get(&p.options, Field::Adjust) == "yes");
         let on = dialog.strips.adjust.get_or_insert(stored);
         ui.checkbox(on, Text::UseAdjust.get(lang));
+        let stored = project.is_some_and(|p| options::precise(&p.options));
+        let precise = dialog.strips.precise.get_or_insert(stored);
+        method_choice(ui, lang, *on, precise);
         if *on || solved {
             card(ui, |ui| {
                 if *on {
@@ -544,6 +553,31 @@ impl App {
     }
 }
 
+/// The strip adjustment method, with a line on what the chosen one is for.
+fn method_choice(ui: &mut egui::Ui, lang: Lang, enabled: bool, precise: &mut bool) {
+    ui.add_enabled_ui(enabled, |ui| {
+        ui.horizontal(|ui| {
+            let label = ui.label(text::field_label(lang, Field::AdjustMethod)).id;
+            let name = |precise| if precise { Text::Precise } else { Text::Robust };
+            egui::ComboBox::from_id_salt("adjust method")
+                .selected_text(name(*precise).get(lang))
+                .show_ui(ui, |ui| {
+                    for value in [false, true] {
+                        ui.selectable_value(precise, value, name(value).get(lang));
+                    }
+                })
+                .response
+                .labelled_by(label);
+        });
+        let note = if *precise {
+            Text::NotePrecise
+        } else {
+            Text::NoteRobust
+        };
+        ui.small(note.get(lang));
+    });
+}
+
 fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     style::card().show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -628,6 +662,42 @@ mod tests {
         }
         let texts = nodes.iter().filter_map(|(_, n)| n.value().or(n.label()));
         texts.map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn the_strip_dialog_shows_the_method_in_both_languages() {
+        let root = std::env::temp_dir().join(format!("rustation-method-ui-{}", std::process::id()));
+        let mut project = Project::create(&root.join("p"), "p").unwrap();
+        let folder = root.join("first");
+        std::fs::create_dir_all(&folder).unwrap();
+        for ext in ["sbg", "hesai", "ys"] {
+            std::fs::write(folder.join(format!("a.{ext}")), "").unwrap();
+        }
+        project.add_flight(&folder).unwrap();
+        for lang in [Lang::Id, Lang::En] {
+            for (precise, name, note) in [
+                (false, Text::Robust, Text::NoteRobust),
+                (true, Text::Precise, Text::NotePrecise),
+            ] {
+                options::set_precise(&mut project.options, precise);
+                let mut app = App {
+                    project: Some(Project::create(&root.join("q"), "q").unwrap()),
+                    selected: Some(0),
+                    ..Default::default()
+                };
+                app.settings.lang = lang;
+                let shown = app.project.as_mut().unwrap();
+                shown.options = project.options.clone();
+                shown.add_flight(&folder).unwrap();
+                let texts = said(&mut app, Kind::Strips);
+                let method = text::field_label(lang, Field::AdjustMethod);
+                for want in [method, name.get(lang), note.get(lang)] {
+                    assert!(texts.iter().any(|t| t == want), "{want}: {texts:?}");
+                }
+                std::fs::remove_dir_all(root.join("q")).unwrap();
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

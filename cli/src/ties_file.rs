@@ -10,7 +10,7 @@ use crate::info::fail;
 use crate::{CliError, lines_file};
 
 const MAGIC: &[u8; 8] = b"RSTNTIES";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const END: &[u8; 8] = b"RSTNEND\0";
 
 /// Positions, so no `Debug`.
@@ -89,6 +89,11 @@ fn encode(f: &TiesFile) -> Vec<u8> {
         o.extend(m.cell.1.to_le_bytes());
         o.extend(m.line.to_le_bytes());
         floats(&mut o, &[m.z, m.j[0], m.j[1], m.j[2], m.tau]);
+    }
+    count(&mut o, f.ties.durations.len());
+    for &(line, s) in &f.ties.durations {
+        o.extend(line.to_le_bytes());
+        floats(&mut o, &[s]);
     }
     count(&mut o, f.ties.gcp.len());
     for points in &f.ties.gcp {
@@ -205,6 +210,7 @@ fn decode(data: &[u8]) -> Option<TiesFile> {
                     tau,
                 })
             })?,
+            durations: b.list(10, |b| Some((b.u16()?, b.f64()?)))?,
             gcp: b.list(4, |b| {
                 b.list(42, |b| {
                     let line = b.u16()?;
@@ -275,6 +281,7 @@ mod tests {
                     )],
                     Vec::new(),
                 ],
+                durations: vec![(1, 61.5), (2, 20.0)],
             },
             cells: vec![CellHeight {
                 ix: -1,
@@ -294,6 +301,7 @@ mod tests {
         assert_eq!(encode(&back), bytes);
         assert_eq!((back.ties.means.len(), back.cells.len()), (1, 1));
         assert_eq!(back.gcp_dz[1].len(), 1);
+        assert_eq!(back.ties.durations, [(1, 61.5), (2, 20.0)]);
     }
 
     #[test]
@@ -303,6 +311,9 @@ mod tests {
             assert!(decode(&bytes[..n]).is_none(), "{n}");
         }
         assert!(decode(&[&bytes[..], &[0]].concat()).is_none(), "trailing");
+        let mut old = bytes.clone();
+        old[8] = 1;
+        assert!(decode(&old).is_none(), "version 1");
         for at in [0, 8] {
             let mut bad = bytes.clone();
             bad[at] ^= 1;

@@ -97,6 +97,7 @@ fields! {
     Processing {
         Gcp => "gcp_file",
         Adjust => "adjust",
+        AdjustMethod => "adjust_method",
         ScanAngle => "scan_angle_deg",
         RemoveOutliers => "remove_outliers",
     }
@@ -227,6 +228,7 @@ pub fn relevant(v: &Values, f: Field) -> bool {
         AntennaH => own && get(v, Antenna) == "typed",
         SnrValue => own && get(v, Snr) == "value",
         OverrideFile => get(v, Override) == "file",
+        AdjustMethod => get(v, Adjust) == "yes",
         _ => get(v, Override) == "typed",
     }
 }
@@ -256,6 +258,8 @@ pub fn canonical(v: &Values) -> Values {
         .iter()
         .filter(|&&f| relevant(v, f) && !get(v, f).is_empty())
         .filter(|&&f| !matches!(f, Field::Datum | Field::BaseName))
+        // robust is the absent key, so that results from before the choice stay valid
+        .filter(|&&f| f != Field::AdjustMethod || precise(v))
         .filter(|&&f| !(unused_camera && is_camera(f)) && !default_latency(f))
         .filter(|&&f| !(f == Field::Override && camera_only && get(v, f) == "typed"))
         .map(|&f| (f, get(v, f).to_owned()))
@@ -540,7 +544,7 @@ pub fn check(v: &Values) -> Vec<(Field, Problem)> {
                 // makes fy = f * (1 + a) for |a| < 0.5 and f * a otherwise
                 CameraF => number(s).and_then(|n| above(n, 0.0)),
                 CameraA => number(s).and_then(|n| above(n, -0.5)),
-                Source | HeightType | Geoid | Antenna | Snr | Override | Adjust
+                Source | HeightType | Geoid | Antenna | Snr | Override | Adjust | AdjustMethod
                 | RemoveOutliers | ColorSource | Datum | BaseName => Ok(()),
                 _ => match vector {
                     Some((_, max)) => range(s, -max, *max, false),
@@ -663,6 +667,19 @@ pub fn set_adjust(v: &mut Values, on: bool) {
     }
 }
 
+/// Whether the strip adjustment method is precise; anything else is robust.
+pub fn precise(v: &Values) -> bool {
+    get(v, Field::AdjustMethod) == "precise"
+}
+
+pub fn set_precise(v: &mut Values, on: bool) {
+    if on {
+        v.insert(Field::AdjustMethod, "precise".into());
+    } else {
+        v.remove(&Field::AdjustMethod);
+    }
+}
+
 /// Outlier removal is on unless the project says "no".
 pub fn removes_outliers(v: &Values) -> bool {
     get(v, Field::RemoveOutliers) != "no"
@@ -705,6 +722,9 @@ pub fn process_args(v: &Values) -> Vec<OsString> {
         if get(v, f) == "yes" {
             args.push(name.into());
         }
+    }
+    if get(v, Adjust) == "yes" && precise(v) {
+        args.extend(["--method".into(), "precise".into()]);
     }
     args
 }
@@ -1153,6 +1173,25 @@ mod tests {
                 "--adjust"
             ]
         );
+    }
+
+    #[test]
+    fn the_adjustment_method_counts_only_when_precise_and_on() {
+        let off = values(&[(AdjustMethod, "precise")]);
+        assert_eq!(canonical(&off), Values::new());
+        assert!(process_args(&off).is_empty());
+        for word in ["robust", "other", ""] {
+            let v = values(&[(Adjust, "yes"), (AdjustMethod, word)]);
+            assert_eq!(canonical(&v), values(&[(Adjust, "yes")]), "{word}");
+            assert_eq!(process_args(&v), ["--adjust"], "{word}");
+            assert!(check(&v).is_empty());
+        }
+        let mut v = values(&[(Adjust, "yes")]);
+        set_precise(&mut v, true);
+        assert_eq!(canonical(&v), v);
+        assert_eq!(process_args(&v), ["--adjust", "--method", "precise"]);
+        set_precise(&mut v, false);
+        assert_eq!(v, values(&[(Adjust, "yes")]));
     }
 
     /// A calibration with every value zero and the per-beam set selected.

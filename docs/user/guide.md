@@ -149,6 +149,7 @@ Select the flight, then open **Strip adjustment**.
 - **Flight lines**: check the lines to include (**All**, **None**). These checkboxes count only for runs with strip adjustment; unchecked lines are then left out of the point cloud. At least 2 lines are needed.
 - **Use GCPs** (optional): choose the file; the number of points read is shown. The first line of the file must be exactly `ID X Y Z`.
 - **Use strip adjustment** (at the top) switches it on or off. **Run** always switches it on, stores, and processes that flight at once. **Save** only stores what is shown. The adjustment matches the heights of overlapping lines and corrects the sensor boresight, so processing takes about twice as long. Only height effects are modelled.
+- **Method** (below the switch): **Robust** (default) is for areas with many lines. **Precise** also corrects height errors that change along a line, about every 10 seconds, for corridors with a few long lines. With little overlap Precise can follow real terrain or noise less safely, so check the result with the figures.
 - **Scan angle limit** (in the same dialog): write only points within this angle. Leave empty for all.
 - Strip adjustment, GCPs and the scan angle limit apply to the whole project. **Remove correction** unticks the adjustment (press **Save** to keep that); no file is deleted.
 - Without strip adjustment the GCPs only check the cloud. With it they also shift its height, so the GCP RMSE is then **not** an independent accuracy check. Keep some check points out of the file and verify them yourself in your GIS or CAD software.
@@ -248,7 +249,7 @@ Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <fo
 Strip adjustment over several overlapping flights takes four steps with one work folder. Use the same `--gcp` file and options for every flight, and name the files of a flight with the same `<name>`.
 
 1. For every flight: `rustation process <flight> --ties <work>\<name>.ties`.
-2. `rustation adjust <work>` writes `<work>\<name>_adjust.txt` for every flight it could adjust.
+2. `rustation adjust <work>` (`--method robust|precise`) writes `<work>\<name>_adjust.txt` for every flight it could adjust.
 3. For every such flight: `rustation process <flight> -o <out.laz> --apply-adjust <work>\<name>_adjust.txt --before <work>\<name>.ties --ties <work>\<name>.after.ties`.
 4. `rustation adjust-report <work> --name <project>` writes the combined report into the work folder.
 

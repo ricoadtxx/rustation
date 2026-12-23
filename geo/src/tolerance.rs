@@ -120,6 +120,21 @@ pub const STRIP_PRIOR_DELTA_RAD: f64 = 0.5 * std::f64::consts::PI / 180.0;
 pub const STRIP_PRIOR_A_M: f64 = 0.5;
 pub const STRIP_PRIOR_B_M: f64 = 0.2;
 
+/// Target spacing of the height nodes of `AdjustMethod::Precise` along a line, seconds. Assumption
+/// (`asumsi`): long enough to hold many tie cells, short enough to follow a slow trajectory error.
+pub const STRIP_PRECISE_WINDOW_S: f64 = 10.0;
+
+/// Priors of the height nodes of `AdjustMethod::Precise`: each node about 0 and each difference of
+/// neighbouring nodes about 0, metres. Assumption (`asumsi`): they keep the normal equations
+/// positive definite, hold unobserved nodes near their neighbours and leave a line's offset and
+/// drift to `a` and `b`.
+pub const STRIP_PRECISE_NODE_SIGMA_M: f64 = 0.05;
+pub const STRIP_PRECISE_STEP_SIGMA_M: f64 = 0.02;
+
+/// Most node intervals of one line. Assumption (`asumsi`): a one hour line; bounds the matrix when a
+/// duration is wrong.
+pub const STRIP_PRECISE_MAX_INTERVALS: usize = 360;
+
 /// Weight of the pseudo-observation "sum of the line height offsets is 0" (the gauge of the
 /// relative adjustment). Method constant: large against `1 / STRIP_OBS_SIGMA_M^2` = 400.
 pub const STRIP_GAUGE_WEIGHT: f64 = 1e6;
