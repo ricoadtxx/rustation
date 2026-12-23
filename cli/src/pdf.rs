@@ -17,6 +17,11 @@ const PAD: f64 = 3.0;
 const GUTTER: f64 = 15.0;
 
 pub type Rgb = [f64; 3];
+/// A PDF dash pattern (array and phase).
+pub type Dash = &'static str;
+pub const SOLID: Dash = "[] 0";
+pub const DASHED: Dash = "[4 2] 0";
+pub const DOTTED: Dash = "[1 2] 0";
 pub const BLACK: Rgb = [0.0; 3];
 pub const WHITE: Rgb = [1.0; 3];
 pub const GREY: Rgb = [0.45, 0.47, 0.49];
@@ -122,7 +127,7 @@ pub fn wrap(s: &str, size: f64, bold: bool, max: f64) -> Vec<String> {
 pub struct Curve<'a> {
     pub name: &'a str,
     pub color: Rgb,
-    pub dashed: bool,
+    pub dash: Dash,
     pub segments: Vec<Vec<(f64, f64)>>,
 }
 
@@ -430,12 +435,11 @@ impl Pdf {
         }
     }
 
-    pub fn polyline(&mut self, points: &[(f64, f64)], c: Rgb, w: f64, dashed: bool) {
+    pub fn polyline(&mut self, points: &[(f64, f64)], c: Rgb, w: f64, dash: Dash) {
         let Some(((x0, y0), rest)) = points.split_first() else {
             return;
         };
         let [r, g, b] = c;
-        let dash = if dashed { "[4 2] 0" } else { "[] 0" };
         let mut path = format!("{x0:.2} {:.2} m", PAGE_H - y0);
         // a single point is a zero length line: the round cap shows it as a dot
         for (x, y) in rest.iter().chain(rest.is_empty().then_some(&(*x0, *y0))) {
@@ -691,7 +695,7 @@ impl Pdf {
             let mut x = left;
             for curve in rest.by_ref().take(n) {
                 let swatch = [(x, y - 3.0), (x + 9.0, y - 3.0)];
-                self.polyline(&swatch, curve.color, 1.6, curve.dashed);
+                self.polyline(&swatch, curve.color, 1.6, curve.dash);
                 self.text(x + 12.0, y, SIZE, false, BLACK, curve.name);
                 x += entry_width(curve.name) + 10.0;
             }
@@ -736,11 +740,11 @@ impl Pdf {
         let px = |v: f64| left + (v - lx) / span(lx, hx) * pw;
         let py = |v: f64| y1 - (v - ly) / span(ly, hy) * ph;
         for v in xt {
-            self.polyline(&[(px(v), y0), (px(v), y1)], LIGHT, 0.5, false);
+            self.polyline(&[(px(v), y0), (px(v), y1)], LIGHT, 0.5, SOLID);
             self.text_centre(px(v), y1 + 10.0, 7.0, false, BLACK, &format!("{v:.xd$}"));
         }
         for v in yt {
-            self.polyline(&[(left, py(v)), (right, py(v))], LIGHT, 0.5, false);
+            self.polyline(&[(left, py(v)), (right, py(v))], LIGHT, 0.5, SOLID);
             let label = format!("{v:.yd$}");
             self.text_right(left - 4.0, py(v) + 2.5, 7.0, false, BLACK, &label);
         }
@@ -756,7 +760,7 @@ impl Pdf {
                     .filter(|p| p.0.is_finite() && p.1.is_finite())
                     .map(|&(x, y)| (px(x), py(y)))
                     .collect();
-                self.polyline(&points, curve.color, 0.6, curve.dashed);
+                self.polyline(&points, curve.color, 0.6, curve.dash);
             }
         }
         self.op(format_args!("Q"));
@@ -794,7 +798,7 @@ impl Pdf {
                 .filter(|p| p.0.is_finite() && p.1.is_finite())
                 .map(|&(a, b)| (cx + (a - mx) / scale, cy - (b - my) / scale))
                 .collect();
-            self.polyline(&points, t.color, t.width, false);
+            self.polyline(&points, t.color, t.width, SOLID);
         }
         // the largest 1, 2 or 5 times a power of ten within a quarter of the width
         let room = scale * pw / 4.0;
@@ -811,7 +815,7 @@ impl Pdf {
             [(bx, by - 3.0), (bx, by + 3.0)],
             [(end, by - 3.0), (end, by + 3.0)],
         ] {
-            self.polyline(&line, BLACK, 0.8, false);
+            self.polyline(&line, BLACK, 0.8, SOLID);
         }
         let decimals = (-length.log10().floor()).clamp(0.0, 9.0) as usize;
         let label = format!("{length:.decimals$} m");
@@ -821,9 +825,9 @@ impl Pdf {
             &[(ax, ay + 14.0), (ax, ay), (ax - 3.0, ay + 5.0)],
             BLACK,
             0.8,
-            false,
+            SOLID,
         );
-        self.polyline(&[(ax, ay), (ax + 3.0, ay + 5.0)], BLACK, 0.8, false);
+        self.polyline(&[(ax, ay), (ax + 3.0, ay + 5.0)], BLACK, 0.8, SOLID);
         self.text_centre(ax, ay - 3.0, 8.0, true, BLACK, "N");
     }
 
@@ -929,7 +933,7 @@ mod tests {
             curves: vec![Curve {
                 name: "a",
                 color: BLACK,
-                dashed: true,
+                dash: DASHED,
                 segments: vec![vec![(0.0, f64::NAN), (1.0, f64::INFINITY)]],
             }],
             height: 200.0,

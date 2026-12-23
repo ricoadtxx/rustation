@@ -15,8 +15,8 @@ use rustation_ins::{ImuSample, InsConfig, NavSample, Sigma};
 use rustation_time::GpsTime;
 
 use crate::pdf::{
-    Chart, Curve, GOOD, GREY, MARGIN, PAGE_W, PILL_GOOD, PILL_WARN, Pdf, Rgb, TEAL, TEXT_W, Table,
-    Track, WARN, legend_width, width,
+    Chart, Curve, DASHED, GOOD, GREY, MARGIN, PAGE_W, PILL_GOOD, PILL_WARN, Pdf, Rgb, SOLID, TEAL,
+    TEXT_W, Table, Track, WARN, legend_width, width,
 };
 use crate::satellite_report::{SatData, gnss_quality, satellite_counts};
 
@@ -330,7 +330,7 @@ impl Graphs<'_> {
                 Curve {
                     name,
                     color,
-                    dashed: dash && k == 1,
+                    dash: if dash && k == 1 { DASHED } else { SOLID },
                     segments: trace(&points, jump, BUCKETS),
                 }
             })

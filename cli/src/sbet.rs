@@ -267,6 +267,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     ];
     let sats = SatData::read(
         &work_dir(a.out)?.join("solution.pos"),
+        solved.status_fresh,
         &solved.obs,
         sm.nav.first().zip(sm.nav.last()).map(|(a, b)| (a.t, b.t)),
     );

@@ -30,6 +30,15 @@ fn remove_if_exists(p: &Path) -> Result<(), GnssError> {
     Ok(())
 }
 
+/// Remove the previous run's status file; `false` if it stays (e.g. locked), so that it is not
+/// read as this run's. RTKLIB only skips a status file it cannot write, so this is not an error.
+fn clear_status(p: &Path) -> bool {
+    match fs::remove_file(p) {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// Run PPK of the rover against the base. Writes `<out_pos>.conf` (it holds the base position;
 /// treat it like the data; so is the status file at [`stat_path`], which RTKLIB writes), then runs `rnx2rtkp -k <conf> -o <out_pos> rover base navs...`.
 /// The SNR mask is switched off if the rover or base observations carry no SNR.
@@ -87,7 +96,7 @@ pub fn rnx2rtkp_with_progress(
         source,
     })?;
     remove_if_exists(out_pos)?;
-    remove_if_exists(&stat_path(out_pos))?;
+    let status_fresh = clear_status(&stat_path(out_pos));
 
     let mut args: Vec<&std::ffi::OsStr> = vec![
         "-k".as_ref(),
@@ -103,7 +112,8 @@ pub fn rnx2rtkp_with_progress(
 
     let file = File::open(out_pos).map_err(|_| no_output(".pos file was not written"))?;
     let epochs = read_pos(BufReader::new(file))?;
-    let summary = summarize(&epochs);
+    let mut summary = summarize(&epochs);
+    summary.status_fresh = status_fresh;
     let (Some(t0), Some(t1)) = (summary.t0, summary.t1) else {
         return Err(no_output(".pos has no epochs"));
     };
@@ -114,4 +124,22 @@ pub fn rnx2rtkp_with_progress(
         ));
     }
     Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_file_that_stays_is_not_fresh() {
+        let dir = std::env::temp_dir().join(format!("rustation-status-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("solution.pos.stat");
+        assert!(clear_status(&file));
+        fs::write(&file, "old").unwrap();
+        assert!(clear_status(&file) && !file.exists());
+        // a directory cannot be removed as a file, like a locked file
+        assert!(!clear_status(&dir));
+        fs::remove_dir(&dir).unwrap();
+    }
 }

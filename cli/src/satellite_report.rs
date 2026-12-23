@@ -12,7 +12,7 @@ use rustation_gnss::{
 };
 use rustation_time::GpsTime;
 
-use crate::pdf::{Chart, Curve, Pdf, Rgb};
+use crate::pdf::{Chart, Curve, DASHED, DOTTED, Dash, Pdf, Rgb, SOLID};
 use crate::sbet_report::{BLUE, CHART_H, DARK, GREEN, Graphs, ORANGE, PURPLE, RED, nearest, trace};
 
 /// Constellations of the graphs, in their order (others, such as SBAS, are left out).
@@ -23,7 +23,7 @@ const SYSTEMS: [(u8, &str); 5] = [
     (b'C', "BeiDou"),
     (b'J', "QZSS"),
 ];
-/// Satellite colours; further satellites repeat them dashed.
+/// Satellite colours; further satellites repeat them with the next of [`DASHES`].
 const PALETTE: [Rgb; 12] = [
     [0.05, 0.27, 0.55],
     [0.93, 0.56, 0.08],
@@ -38,6 +38,14 @@ const PALETTE: [Rgb; 12] = [
     [0.12, 0.12, 0.12],
     [0.40, 0.55, 0.95],
 ];
+const DASHES: [Dash; 3] = [SOLID, DASHED, DOTTED];
+
+/// Colour and dash of the `k`th satellite of a graph, distinct for 36.
+fn style(k: usize) -> (Rgb, Dash) {
+    let dash = DASHES[(k / PALETTE.len()) % DASHES.len()];
+    (PALETTE[k % PALETTE.len()], dash)
+}
+
 /// Height of a satellite graph with its legend: three fit a page.
 const SAT_H: f64 = 215.0;
 /// Buckets of a satellite line: fewer than the other graphs, they are many. The signal strength
@@ -57,14 +65,21 @@ pub struct SatData {
 }
 
 impl SatData {
-    /// `pos` is the solution RTKLIB wrote (its status file lies beside it), `obs` the rover and
-    /// base observation files. A part that cannot be read or is empty is `None`.
-    pub fn read(pos: &Path, obs: &[impl AsRef<Path>; 2], span: Option<(GpsTime, GpsTime)>) -> Self {
+    /// `pos` is the solution RTKLIB wrote (its status file lies beside it, read only if
+    /// `status_fresh`: not left over from an earlier run), `obs` the rover and base observation
+    /// files. A part that cannot be read or is empty is `None`.
+    pub fn read(
+        pos: &Path,
+        status_fresh: bool,
+        obs: &[impl AsRef<Path>; 2],
+        span: Option<(GpsTime, GpsTime)>,
+    ) -> Self {
         let Some((from, to)) = span else {
             return Self::default();
         };
-        let status = File::open(stat_path(pos))
-            .ok()
+        let status = status_fresh
+            .then(|| File::open(stat_path(pos)).ok())
+            .flatten()
             .and_then(|f| read_status(BufReader::new(f)).ok())
             .map(|mut s| {
                 s.retain(|s| (from..=to).contains(&s.t));
@@ -104,8 +119,8 @@ fn tracked(obs: &Observations) -> Vec<(GpsTime, [usize; 5])> {
         .collect()
 }
 
-/// Satellites used and fixed, per constellation and status epoch. The satellite's fixed flag can
-/// be stale on a float epoch, so it counts only where the `.pos` quality is fix.
+/// Satellites used and fixed, per constellation and status epoch. A pass of a combined solution
+/// can be fix where the result is not, so fixed counts only where the `.pos` quality is fix.
 fn counts(status: &[SatStatus], epochs: &[PosEpoch]) -> Vec<(GpsTime, [[usize; 2]; 5])> {
     status
         .chunk_by(|a, b| a.t == b.t)
@@ -138,9 +153,9 @@ pub fn satellite_counts(g: &mut Graphs<'_>, data: &SatData, epochs: &[PosEpoch])
     };
     let tracked = data.rover.as_ref().map(tracked).unwrap_or_default();
     let used = counts(status, epochs);
-    g.pdf.ensure(CHART_H + 40.0);
+    g.pdf.ensure(CHART_H + 70.0);
     g.pdf.paragraph(
-        "Tracked: satellites with a signal in the rover observations. Used: valid in the PPK solution on any frequency. Fixed: used with a fixed ambiguity, counted only at PPK fix epochs. GPS, GLONASS, Galileo, BeiDou and QZSS only; a constellation that PPK does not process is tracked but never used.",
+        "Tracked: satellites with a signal in the rover observations. Used: valid in the PPK solution on any frequency. Fixed: used with a fixed ambiguity in a pass that solved the epoch as fix, counted only at PPK fix epochs. RTKLIB records a satellite only if it passes the L1 check of the single point solution: one used on L2 only (weak L1 under the SNR mask) is missing, so used and fixed can be low. GPS, GLONASS, Galileo, BeiDou and QZSS only; a constellation that PPK does not process is tracked but never used.",
     );
     if data.rover.is_none() {
         g.pdf
@@ -205,8 +220,8 @@ fn satellite_chart(
         .enumerate()
         .map(|(k, (points, name))| Curve {
             name,
-            color: PALETTE[k % PALETTE.len()],
-            dashed: (k / PALETTE.len()) % 2 == 1,
+            color: style(k).0,
+            dash: style(k).1,
             segments: trace(points, jump, buckets),
         })
         .collect();
@@ -363,9 +378,9 @@ pub fn gnss_quality(g: &mut Graphs<'_>, data: &SatData) {
             |s| s.az_rad.to_degrees().rem_euclid(360.0),
         );
         g.pdf
-            .subtitle("Dilution of precision", CHART_H + 30.0, false);
+            .subtitle("Dilution of precision", CHART_H + 50.0, false);
         g.pdf.paragraph(
-            "From the satellites used on any frequency, assuming one receiver clock for all constellations.",
+            "From the satellites used on any frequency, assuming one receiver clock for all constellations. Satellites without a status record (those failing the L1 check) are left out, so DOP can be high, and the elevation and azimuth graphs can have gaps.",
         );
         let dops = dop_series(status);
         let curves = [
@@ -583,11 +598,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_stale_status_file_is_not_read() {
+        let pos = std::env::temp_dir().join(format!("rustation-stale-{}.pos", std::process::id()));
+        let stat = stat_path(&pos);
+        let line = "$SAT,2449,1.000,G05,1,1.0,45.0,0.1,0.001,1,40,1\n";
+        std::fs::write(&stat, line).expect("write status");
+        let t = GpsTime::from_week_tow_ms(2449, 1000);
+        let nowhere = [pos.with_extension("rover"), pos.with_extension("base")];
+        let read = |fresh| SatData::read(&pos, fresh, &nowhere, Some((t, t))).status;
+        assert!(read(true).is_some() && read(false).is_none());
+        std::fs::remove_file(&stat).expect("remove status");
+    }
+
+    #[test]
+    fn thirty_six_satellites_look_different() {
+        let styles: Vec<(Rgb, Dash)> = (0..36).map(style).collect();
+        for (k, s) in styles.iter().enumerate() {
+            assert!(!styles[..k].contains(s), "satellite {k}");
+        }
+        let mut pdf = Pdf::new("t");
+        let series: Series = (1..=36)
+            .map(|prn| (prn, vec![(0.0, 1.0), (1.0, 2.0)]))
+            .collect();
+        satellite_chart(&mut pdf, "c", "y", b'G', &series, None, SMOOTH_BUCKETS);
+        let text = String::from_utf8_lossy(&pdf.finish()).into_owned();
+        // twelve legend swatches and twelve lines
+        assert_eq!(text.matches(DOTTED).count(), 24);
+    }
+
+    #[test]
     fn unreadable_files_leave_the_data_empty() {
         let nowhere = std::env::temp_dir().join("rustation-no-such-folder");
         let span = Some((GpsTime::from_ns(0), GpsTime::from_ns(1)));
         let d = SatData::read(
             &nowhere.join("solution.pos"),
+            true,
             &[nowhere.join("rover.obs"), nowhere.join("base.obs")],
             span,
         );

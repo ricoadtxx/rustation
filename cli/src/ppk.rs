@@ -388,6 +388,8 @@ pub(crate) struct Solved {
     pub(crate) antenna_source: &'static str,
     /// Rover and base observation files.
     pub(crate) obs: [PathBuf; 2],
+    /// The status file beside the solution is from this run.
+    pub(crate) status_fresh: bool,
 }
 
 /// Flight folder to a `.pos` solution in `<out_stem>_ppk/`. `copy_to` gets a copy of `solution.pos`.
@@ -485,7 +487,7 @@ pub(crate) fn solve(
     let span = a.progress.then(|| obs_span(&rinex.obs).ok()).flatten();
     let mut ppk = PpkPercent::new(span.map(|s| (s.first.as_ns(), s.last.as_ns())));
     let started = Instant::now();
-    rnx2rtkp_with_progress(
+    let summary = rnx2rtkp_with_progress(
         &rtklib,
         &config,
         &rinex.obs,
@@ -541,6 +543,7 @@ pub(crate) fn solve(
         orthometric: a.typed_h_m.zip(geoid_n).map(|(h, n)| (h, n, geoid_source)),
         antenna_source: ant_source,
         obs: [rinex.obs, base_obs],
+        status_fresh: summary.status_fresh,
     })
 }
 

@@ -32,11 +32,33 @@ pub struct SatStatus {
     pub el_rad: f64,
     /// Valid data (`vsat`) in either pass.
     pub used: bool,
-    /// Ambiguity fixed or held (`fix` 2 or 3) in either pass.
+    /// In either pass: ambiguity fixed or held (`fix` 2 or 3) on valid data, at an epoch that
+    /// pass solved as fix.
     pub fixed: bool,
 }
 
+/// Week and seconds of week as printed; 604800.000 (a rounded end of week) is the next week.
+fn parse_time(week: &str, tow: &str) -> Result<GpsTime, &'static str> {
+    let week: i64 = week.parse().map_err(|_| "week not readable")?;
+    let tow_ms = (tow.parse::<f64>().map_err(|_| "number not readable")? * 1e3).round();
+    if !(0.0..=604_800_000.0).contains(&tow_ms) || !(0..10_000).contains(&week) {
+        return Err("time out of range");
+    }
+    Ok(GpsTime::from_week_tow_ms(week, tow_ms as u32))
+}
+
+/// Epoch of a `$POS,week,tow,stat,...` line and whether its solution is fix (`stat` 1). The
+/// position fields that follow are never parsed.
+fn parse_pos(line: &str) -> Result<(GpsTime, bool), &'static str> {
+    let mut f = line.trim_end().split(',').skip(1);
+    let mut field = || f.next().ok_or("too few fields");
+    let t = parse_time(field()?, field()?)?;
+    let stat: u8 = field()?.parse().map_err(|_| "status not readable")?;
+    Ok((t, stat == 1))
+}
+
 /// `$SAT,week,tow,sat,frq,az,el,resp,resc,vsat,snr,fix,...`; fields after `fix` are ignored.
+/// `fixed` still needs the pass's `$POS` line.
 fn parse_sat(line: &str) -> Result<SatStatus, &'static str> {
     let f: Vec<&str> = line.trim_end().split(',').collect();
     let field = |k: usize| f.get(k).copied().ok_or("too few fields");
@@ -47,11 +69,7 @@ fn parse_sat(line: &str) -> Result<SatStatus, &'static str> {
             .filter(|v| v.is_finite())
             .ok_or("number not readable")
     };
-    let week: i64 = field(1)?.parse().map_err(|_| "week not readable")?;
-    let tow_ms = (num(2)? * 1e3).round();
-    if !(0.0..604_800_000.0).contains(&tow_ms) || !(0..10_000).contains(&week) {
-        return Err("time out of range");
-    }
+    let t = parse_time(field(1)?, field(2)?)?;
     let sat = SatId::parse(field(3)?.as_bytes()).ok_or("satellite not readable")?;
     let freq: u8 = field(4)?.parse().map_err(|_| "frequency not readable")?;
     let (az, el) = (num(5)?, num(6)?);
@@ -65,32 +83,40 @@ fn parse_sat(line: &str) -> Result<SatStatus, &'static str> {
     };
     let fix: u8 = field(11)?.parse().map_err(|_| "fix flag not readable")?;
     Ok(SatStatus {
-        t: GpsTime::from_week_tow_ms(week, tow_ms as u32),
+        t,
         sat,
         freq,
         az_rad: az.to_radians(),
         el_rad: el.to_radians(),
         used,
-        fixed: matches!(fix, 2 | 3),
+        // on a float epoch `fix` 2 only says ambiguity resolution tried the satellite
+        fixed: used && matches!(fix, 2 | 3),
     })
 }
 
 /// One entry per (time, satellite, frequency), sorted in that order. A combined solution writes
 /// the forward pass and then the backward pass: azimuth and elevation come from the line seen
-/// first, `used` and `fixed` are true if either pass says so. Other line kinds are skipped (`$POS`
-/// holds positions). Errors name the line number only.
+/// first, `used` and `fixed` are true if either pass says so. `fixed` needs the `$POS` line before
+/// it to be of the same epoch with solution status fix. Other line kinds are skipped. Errors name
+/// the line number only.
 pub fn read_status<R: BufRead>(r: R) -> Result<Vec<SatStatus>, GnssError> {
     let mut merged = BTreeMap::new();
+    let mut solution: Option<(GpsTime, bool)> = None;
     for (i, line) in r.split(b'\n').enumerate() {
         let bad = |reason| GnssError::Status {
             line: i + 1,
             reason,
         };
         let line = line.map_err(|_| bad("unreadable line"))?;
+        if line.starts_with(b"$POS,") {
+            solution = Some(parse_pos(&String::from_utf8_lossy(&line)).map_err(bad)?);
+            continue;
+        }
         if !line.starts_with(b"$SAT,") {
             continue;
         }
-        let s = parse_sat(&String::from_utf8_lossy(&line)).map_err(bad)?;
+        let mut s = parse_sat(&String::from_utf8_lossy(&line)).map_err(bad)?;
+        s.fixed &= solution == Some((s.t, true));
         merged
             .entry((s.t.as_ns(), s.sat, s.freq))
             .and_modify(|m: &mut SatStatus| {
@@ -113,17 +139,67 @@ mod tests {
         )
     }
 
+    fn pos(tow: &str, stat: u8) -> String {
+        format!("$POS,2449,{tow},{stat},1.0,2.0,3.0,0,0,0\r\n")
+    }
+
+    #[test]
+    fn fixed_needs_a_fix_solution_and_valid_data_in_the_same_pass() {
+        let l = |tow, vsat| sat(tow, "G05", 1, 1.0, vsat, 2);
+        let fixed = |text: String| read_status(text.as_bytes()).unwrap()[0].fixed;
+        assert!(fixed(pos("10.000", 1) + &l("10.000", 1)));
+        assert!(!fixed(pos("10.000", 2) + &l("10.000", 1)));
+        assert!(!fixed(pos("10.000", 1) + &l("10.000", 0)));
+        assert!(!fixed(l("10.000", 1)));
+        assert!(!fixed(pos("9.000", 1) + &l("10.000", 1)));
+        // one pass fix on unused data, the other used at a float epoch
+        let passes = [
+            pos("10.000", 1),
+            l("10.000", 0),
+            pos("10.000", 2),
+            l("10.000", 1),
+        ];
+        assert!(!fixed(passes.concat()));
+        let passes = [
+            pos("10.000", 2),
+            l("10.000", 1),
+            pos("10.000", 1),
+            l("10.000", 1),
+        ];
+        assert!(fixed(passes.concat()));
+        for bad in [
+            "$POS,2449,10.000\n",
+            "$POS,2449,10.000,x,1.0\n",
+            "$POS,a,1.0,1\n",
+        ] {
+            let e = read_status(bad.as_bytes()).unwrap_err();
+            assert!(matches!(e, GnssError::Status { line: 1, .. }), "{e}");
+        }
+    }
+
+    #[test]
+    fn rounded_end_of_week_is_the_next_week() {
+        let text = pos("604800.000", 1) + &sat("604800.000", "G05", 1, 1.0, 1, 2);
+        let s = read_status(text.as_bytes()).unwrap();
+        assert_eq!(s[0].t, GpsTime::from_week_tow_ms(2450, 0));
+        assert!(s[0].fixed);
+        let late = sat("604800.001", "G05", 1, 1.0, 1, 2);
+        assert!(read_status(late.as_bytes()).is_err());
+    }
+
     #[test]
     fn merges_forward_and_backward_passes() {
         // synthetic; forward: 10.0 then 11.0, backward: 11.0 then 10.0
         let text = [
-            "$POS,2449,10.000,1,1.0,2.0,3.0,0,0,0\n".to_owned(),
+            pos("10.000", 1),
             sat("10.000", "R12", 1, 90.0, 0, 1),
             sat("10.000", "G05", 2, 10.0, 1, 1),
             sat("10.000", "G05", 1, 10.0, 1, 0),
             "$CLK,2449,10.000,1,1,0.0\n".to_owned(),
+            pos("11.000", 1),
             sat("11.000", "G05", 1, 11.0, 0, 0),
             sat("11.000", "G05", 1, 99.0, 1, 3),
+            pos("10.000", 1),
             sat("10.000", "R12", 1, 99.0, 1, 2),
             sat("10.000", "G05", 1, 99.0, 0, 0),
         ]
@@ -164,12 +240,12 @@ mod tests {
             good.replace("10.000", "-1.0"),
             "$SAT,2449,1.0,G01\n".to_owned(),
         ] {
-            let e = read_status(format!("$POS,x\n{bad}").as_bytes()).unwrap_err();
+            let e = read_status(format!("$CLK,x\n{bad}").as_bytes()).unwrap_err();
             assert!(matches!(e, GnssError::Status { line: 2, .. }), "{e}");
             assert!(!e.to_string().contains("secret"));
         }
         assert!(
-            read_status("$POS,\u{fffd}\ngarbage\n".as_bytes())
+            read_status("$CLK,\u{fffd}\ngarbage\n".as_bytes())
                 .unwrap()
                 .is_empty()
         );
@@ -182,7 +258,7 @@ mod tests {
     proptest! {
         #[test]
         fn arbitrary_bytes_never_panic(
-            head in prop::sample::select(vec!["", "$SAT,", "$SAT,2449,1.0,G05,1,"]),
+            head in prop::sample::select(vec!["", "$SAT,", "$SAT,2449,1.0,G05,1,", "$POS,", "$POS,2449,1.0,"]),
             tail in prop::collection::vec(any::<u8>(), 0..300),
         ) {
             let _ = read_status(&[head.as_bytes(), &tail].concat()[..]);
