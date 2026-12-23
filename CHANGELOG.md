@@ -5,6 +5,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ## Unreleased
 
 ### Changed
+- PPK keeps observations that RTKLIB rejected too early (`pos2-rejionno` 5 instead of 2). Fixed epochs of the sample flights rise from 99.5% and 97.2% to 100%, and the trajectory agrees better with the IMU. SBET files made again differ slightly from earlier ones.
 - Percentages while waiting: `rustation sbet --progress`, Generate SBET and the SBET step of Process (the part while RTKLIB reads its input is an estimate from elapsed time), trajectory loading, and the file check of the Generate SBET wizard.
 - Desktop application, Generate SBET, page Base: new optional "Benchmark name"; the height type, geoid and datum are dropdowns; the antenna height is always typed and only compared with the RINEX header; beside the fields only the baseline and that comparison remain, warnings are at the bottom left, and explanations are tooltips.
 - `rustation ppk`, `rustation sbet` and Generate SBET no longer fail with "unreadable line" when a folder name has a letter outside plain ASCII, such as `é`.
