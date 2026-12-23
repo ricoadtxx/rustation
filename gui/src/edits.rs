@@ -3,6 +3,7 @@
 //!
 //! An entry is found again by a time inside its automatic segment, not by a number.
 
+use crate::project::{Project, State};
 use std::sync::Arc;
 
 use rustation_geo::SegmentKind;
@@ -336,6 +337,16 @@ pub fn stale(track: &Track, used: Option<&[String]>, adjust: bool) -> bool {
         Some(used) => used != now,
         None => now != lines_rows(&apply(track, &[]), adjust),
     }
+}
+
+/// Why the finished result of flight `i` is no longer what a run would make: its settings, and
+/// its lines. `track` has its edits applied.
+pub fn changed(project: &Project, i: usize, track: Option<&Track>) -> [bool; 2] {
+    let lines = project.flights.get(i).is_some_and(|f| {
+        let used = f.used_lines.as_deref();
+        f.state == State::Done && track.is_some_and(|t| stale(t, used, project.adjusts(i)))
+    });
+    [project.outdated(i), lines]
 }
 
 /// Seconds since 1980-01-06 with 9 decimals, from integer nanoseconds.

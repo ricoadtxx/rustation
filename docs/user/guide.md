@@ -160,11 +160,14 @@ When it has finished, the icon **Strip adjustment result: <name>** appears under
 
 ## 9. Colouring
 
-Open **Colouring**, choose the **Source of the point colour**, then click **Run**. The flight on screen (or the one chosen in **Settings for**) is processed again with colour and then shown in colour in 3D. Other flights use this choice the next time they are processed.
+Open **Colouring**, choose the **Source of the point colour**, then click **Run**. The result is shown in colour in 3D.
+
+- **Settings for** = **Whole project**: every flight that needs it is processed one after the other, that is, each one that is not finished or whose result was made with other settings or lines. The list on the page says for each flight: will be processed, up to date (skipped), no colour, or what is wrong. A flight with a problem is left out and the others still run. Flights that are adjusted together (strip adjustment) run together, or are left out together.
+- **Settings for** = one flight: only that flight is processed again.
 
 - **No colour** (default).
 - **Aerial photos of the flight**: needs the photos and one camera calibration file (`.camera`). Leave the fields empty to use `EmbeddedCameraPhotos` and the file in `calibration\Camera` of the flight. **Photo latency** is 0.25 seconds when empty. The photos must have the image size of the calibration. Use the complete original `.jpg` set, none deleted. If the photos are kept outside the flight folder, set their folder in each flight's own colouring settings.
-- **Orthomosaic (GeoTIFF)**: an RGB GeoTIFF, 8 or 16 bit, in the **same UTM zone (WGS84)** as the output, covering the whole survey area.
+- **Orthomosaic (GeoTIFF)**: an RGB GeoTIFF, 8 or 16 bit, in the **same UTM zone (WGS84)** as the output. With **Whole project** one file colours all flights, so it must cover the area of all of them; points outside it stay without colour (black). For a flight with a file of its own, choose that flight in **Settings for**.
 
 Limits:
 

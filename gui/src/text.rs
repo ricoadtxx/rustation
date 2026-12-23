@@ -3,6 +3,7 @@
 use crate::flights::Stamp;
 use crate::job::Phase;
 use crate::options::{self, Field, Problem, Values};
+use crate::project::Issue;
 use crate::station::{LOW_COVERAGE, SbetRefusal};
 use crate::strip_report::{Change, Item, Verdict};
 use crate::track::{Track, TrackSegment, seconds};
@@ -175,8 +176,8 @@ texts! {
         "Delay from the camera time mark to the moment the photo is taken. Leave empty for 0.25 seconds."
     ),
     NoteOrtho => (
-        "Berkas harus GeoTIFF RGB (8 atau 16 bit) di zona UTM WGS84 yang sama dengan keluaran, dan mencakup seluruh area survei. Ortomosaik dimuat utuh ke memori, paling besar 4 GiB setelah didekode (sekitar 0,4 km2 pada piksel 2 cm dengan kanal alpha).",
-        "The file must be an RGB GeoTIFF (8 or 16 bit) in the same UTM zone (WGS84) as the output, and must cover the whole survey area. The orthomosaic is held in memory whole, at most 4 GiB decoded (about 0.4 km2 at 2 cm pixels with an alpha band)."
+        "Berkas harus GeoTIFF RGB (8 atau 16 bit) di zona UTM WGS84 yang sama dengan keluaran, dan mencakup area semua penerbangan yang memakainya. Ortomosaik dimuat utuh ke memori, paling besar 4 GiB setelah didekode (sekitar 0,4 km2 pada piksel 2 cm dengan kanal alpha).",
+        "The file must be an RGB GeoTIFF (8 or 16 bit) in the same UTM zone (WGS84) as the output, and must cover the area of every flight that uses it. The orthomosaic is held in memory whole, at most 4 GiB decoded (about 0.4 km2 at 2 cm pixels with an alpha band)."
     ),
     NoteColourCost => (
         "Pemrosesan berwarna jelas lebih lama; dengan foto udara butuh sekitar 2 GB memori. Halangan belum ditangani: atap dan tajuk pohon bisa mewarnai tanah di bawahnya.",
@@ -552,6 +553,17 @@ texts! {
         "The processed lines changed since this result was made. The J numbers in the point cloud may differ."
     ),
     NotProcessed => ("Penerbangan tidak diproses", "Flights not processed"),
+    PlanRun => ("akan diproses", "will be processed"),
+    PlanCurrent => ("sudah sesuai, dilewati", "up to date, skipped"),
+    PlanNoColour => ("tanpa warna", "no colour"),
+    AllCurrent => (
+        "Semua hasil berwarna sudah sesuai.",
+        "Every coloured result is up to date."
+    ),
+    NothingCanRun => (
+        "Tidak ada yang bisa diproses: lihat masalah di daftar.",
+        "Nothing can be processed: see the problems in the list."
+    ),
     NoRoom => (
         "Tidak cukup ruang di antara jalur di sebelahnya.",
         "Not enough room between the neighbouring lines."
@@ -1518,6 +1530,29 @@ pub fn runs_colour(lang: Lang, name: &str) -> String {
     }
 }
 
+pub fn runs_colour_flights(lang: Lang, n: usize) -> String {
+    match lang {
+        Lang::Id => format!("Memproses {n} penerbangan dengan warna."),
+        Lang::En => format!("Processes {n} flights with colour."),
+    }
+}
+
+pub fn stopped_by(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::Id => format!("disesuaikan bersama {name}, yang tidak bisa diproses"),
+        Lang::En => format!("adjusted together with {name}, which cannot be processed"),
+    }
+}
+
+/// What is wrong with a flight folder.
+pub fn issue(lang: Lang, issue: Issue) -> String {
+    match issue {
+        Issue::Unreadable => folder_unreadable(lang),
+        Issue::Missing(kind) => file_missing(lang, kind),
+        Issue::Multiple(kind) => file_multiple(lang, kind),
+    }
+}
+
 pub fn own_colour(lang: Lang, name: &str) -> String {
     format!(
         "{} {name}",
@@ -2061,6 +2096,9 @@ mod tests {
                 own_colour_in_use(lang, "p"),
                 project_folder(lang, "p"),
                 own_colour(lang, "p"),
+                runs_colour_flights(lang, 2),
+                stopped_by(lang, "p"),
+                issue(lang, Issue::Unreadable),
                 problem(lang, Problem::NotTiff),
                 problem(lang, Problem::NotOneCamera),
                 problem(lang, Problem::NoPhotos),

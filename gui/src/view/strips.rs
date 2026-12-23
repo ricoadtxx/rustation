@@ -233,7 +233,7 @@ impl App {
                 self.close_dialog();
                 if action == Action::Run {
                     // runs when the look is back
-                    self.pending = flight.map(Some);
+                    self.pending = flight.map(crate::Pending::Again);
                 }
             }
             (Action::Open, _, Some(report)) => self.open_strip_report(&report),
