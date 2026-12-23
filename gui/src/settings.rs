@@ -1,11 +1,14 @@
 //! Per-user settings.
 
+use crate::options::{Field, Values};
 use crate::text::Lang;
 use crate::yaml::{self, FileError};
 use std::path::{Path, PathBuf};
 use yaml_rust2::yaml::Hash;
 
 const MAX_RECENT: usize = 10;
+/// What [`Settings::calibration`] can hold.
+const CALIBRATION: [Field; 2] = [Field::CalibFolder, Field::CameraFolder];
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Settings {
@@ -16,6 +19,8 @@ pub struct Settings {
     pub recent: Vec<String>,
     /// Folders searched for past flights.
     pub data_folders: Vec<String>,
+    /// Calibration files chosen without a project: a new project starts with them.
+    pub calibration: Values,
 }
 
 impl Settings {
@@ -57,6 +62,10 @@ impl Settings {
                 .ok_or_else(|| yaml::error(path, "recent: expected a list of strings"))?,
             data_folders: yaml::string_list(&h, "data_folders")
                 .ok_or_else(|| yaml::error(path, "data_folders: expected a list of strings"))?,
+            calibration: CALIBRATION
+                .into_iter()
+                .filter_map(|f| Some((f, text(f.key())?.to_owned())))
+                .collect(),
         })
     }
 
@@ -66,6 +75,9 @@ impl Settings {
         yaml::put(&mut h, "rtklib", yaml::string(&self.rtklib));
         yaml::put(&mut h, "recent", yaml::strings(&self.recent));
         yaml::put(&mut h, "data_folders", yaml::strings(&self.data_folders));
+        for (field, path) in &self.calibration {
+            yaml::put(&mut h, field.key(), yaml::string(path));
+        }
         yaml::write(path, h)
     }
 
@@ -91,6 +103,7 @@ mod tests {
             rtklib: r"C:\Alat Bantu\rtklib é".into(),
             recent: vec![],
             data_folders: vec![r"D:\data é: #1".into()],
+            calibration: CALIBRATION.map(|f| (f, r"D:\kal é: #1".into())).into(),
         };
         for i in 0..12 {
             s.remember(&format!(r"D:\proyek {i}: #1"));

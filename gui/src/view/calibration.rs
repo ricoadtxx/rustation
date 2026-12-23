@@ -8,7 +8,7 @@ use eframe::egui::{self, RichText};
 use rustation_gui::calib_view::{
     Content, File, Kind, Meta, Page, chosen, degrees, mask_path, shown, to_store,
 };
-use rustation_gui::options::{self, Field, INTRINSICS, VECTORS};
+use rustation_gui::options::{self, Field, INTRINSICS, VECTORS, Values};
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
 use rustation_parse::calib::{CameraCalibration, LidarCalibration, LidarSet};
@@ -49,11 +49,11 @@ impl App {
         if kind == Kind::Camera {
             ui.small(Text::NoteCameraOnlyColour.get(lang));
         }
-        let stored = self
-            .project
-            .as_ref()
-            .map(|p| PathBuf::from(options::get(&p.options, field)))
-            .filter(|p| !p.as_os_str().is_empty());
+        let stored = Some(PathBuf::from(options::get(
+            self.chosen_calibration(),
+            field,
+        )))
+        .filter(|p| !p.as_os_str().is_empty());
         if let Some(path) = stored.as_ref().filter(|p| p.is_absolute())
             && !page.extra.contains(path)
         {
@@ -79,17 +79,11 @@ impl App {
             wake
         };
         let has_project = self.project.is_some();
-        let looked = page.looked;
         let found = page.files(kind, default, wake);
         let files: &[File] = found.flatten().unwrap_or_default();
-        let row = if has_project {
-            chosen(files, stored.as_deref())
-        } else {
-            looked
-                .filter(|&i| i < files.len())
-                .or_else(|| files.len().checked_sub(1))
-        };
+        let row = chosen(files, stored.as_deref());
         let mut clicked = None;
+        let mut cleared = false;
         let mut browse = false;
         self.notice(ui);
         // both columns end at the bottom of the dialog; only the right one scrolls as a whole
@@ -151,7 +145,10 @@ impl App {
                             Some(Some(_)) => {}
                         }
                         if !has_project {
-                            ui.label(Text::NoProjectForFile.get(lang));
+                            ui.label(Text::ForNewProjects.get(lang));
+                            if stored.is_some() {
+                                cleared = ui.button(Text::ClearChoice.get(lang)).clicked();
+                            }
                         } else if flights > 1 && (stored.is_some() || row.is_some()) {
                             let note = if stored.is_some() {
                                 Text::AllFlights
@@ -172,18 +169,17 @@ impl App {
         // the row in use stays as it is stored: another path to the same file outdates results
         let choice = clicked.filter(|&i| row != Some(i)).and_then(|i| {
             let file = files.get(i)?;
-            Some((
-                i,
-                file.path.clone(),
-                to_store(files, i).map(Path::to_path_buf),
-            ))
+            Some((file.path.clone(), to_store(files, i).map(Path::to_path_buf)))
         });
-        if let Some((i, path, store)) = choice {
+        if let Some((path, store)) = choice {
             if !page.extra.contains(&path) {
                 page.extra.push(path);
             }
-            page.looked = Some(i);
             self.store_calibration(field, store);
+            ui.ctx().request_repaint();
+        }
+        if cleared {
+            self.store_calibration(field, None);
             ui.ctx().request_repaint();
         }
         if browse {
@@ -192,17 +188,27 @@ impl App {
         }
     }
 
-    fn store_calibration(&mut self, field: Field, path: Option<PathBuf>) {
-        let Some(project) = &mut self.project else {
-            return;
+    /// The options that hold the chosen files: the project's, or without one what new projects
+    /// start with.
+    pub(super) fn chosen_calibration(&self) -> &Values {
+        match &self.project {
+            Some(project) => &project.options,
+            None => &self.settings.calibration,
+        }
+    }
+
+    pub(super) fn store_calibration(&mut self, field: Field, path: Option<PathBuf>) {
+        let options = match &mut self.project {
+            Some(project) => &mut project.options,
+            None => &mut self.settings.calibration,
         };
         match path.map(PathBuf::into_os_string) {
             None => {
-                project.options.remove(&field);
+                options.remove(&field);
             }
             Some(path) => match path.into_string() {
                 Ok(path) => {
-                    project.options.insert(field, path);
+                    options.insert(field, path);
                 }
                 Err(path) => {
                     let detail =

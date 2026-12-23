@@ -301,7 +301,7 @@ impl App {
         }
     }
 
-    /// The picked file joins the list and, with a project, is the chosen one.
+    /// The picked file joins the list and is the chosen one.
     fn pick_calibration(&mut self, frame: &eframe::Frame, kind: Kind) {
         let field = calibration_field(kind);
         let flight = self.project.as_ref().and_then(|p| {
@@ -310,17 +310,11 @@ impl App {
                 .get(i)
                 .map(|f| default_calibration(&f.folder, kind))
         });
-        let current = self
-            .project
-            .as_ref()
-            .map(|p| options::get(&p.options, field).to_owned())
+        let current = Some(options::get(self.chosen_calibration(), field).to_owned())
             .filter(|s| !s.is_empty())
             .or_else(|| flight.as_ref()?.to_str().map(str::to_owned))
             .unwrap_or_default();
         let Some(picked) = self.file(frame, field, &current) else {
-            return;
-        };
-        let Some(text) = self.as_text(picked.clone()) else {
             return;
         };
         let Some(state) = &mut self.dialog else {
@@ -332,17 +326,9 @@ impl App {
         let row = files.iter().position(|f| f.path == picked);
         let automatic = row.is_some_and(|i| to_store(files, i).is_none());
         if !page.extra.contains(&picked) {
-            page.extra.push(picked);
-            page.looked = None;
+            page.extra.push(picked.clone());
         }
-        if let Some(project) = &mut self.project {
-            if automatic {
-                project.options.remove(&field);
-            } else {
-                project.options.insert(field, text);
-            }
-            self.stale = true;
-        }
+        self.store_calibration(field, (!automatic).then_some(picked));
     }
 
     fn pick_option(&mut self, frame: &eframe::Frame, field: Field, scope: Option<usize>) {

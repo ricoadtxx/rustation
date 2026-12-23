@@ -127,10 +127,11 @@ texts! {
         "Berkas ini berlaku untuk semua penerbangan proyek.",
         "This file applies to all flights of the project."
     ),
-    NoProjectForFile => (
-        "Buka proyek untuk memakai berkas ini dalam pemrosesan.",
-        "Open a project to use a file for processing."
+    ForNewProjects => (
+        "Berkas yang dipilih di sini dipakai setiap proyek baru. Proyek yang sudah ada tidak berubah.",
+        "A file chosen here is used by every new project. Existing projects do not change."
     ),
+    ClearChoice => ("Hapus pilihan", "Clear the choice"),
     NoteCameraOnlyColour => (
         "Berkas kamera hanya dipakai saat pewarnaan dari foto udara.",
         "The camera file is used only when colouring from aerial photos."
