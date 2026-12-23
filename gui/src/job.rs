@@ -752,7 +752,11 @@ impl Batch {
             if let Some(file) = p.base_files.get(&i) {
                 values.insert(Field::BaseObs, file.clone());
             }
-            Some(Job::sbet(flight, folder, values))
+            // only passed on: stored, the wizard would later take it as typed, for every flight
+            Some(Job::sbet(flight, folder, values).map(|job| Job {
+                values: p.values.clone(),
+                ..job
+            }))
         });
         match job {
             Some(Ok(job)) => self.run(project, i, job),
@@ -1190,14 +1194,15 @@ mod tests {
     }
 
     #[test]
-    fn a_flight_keeps_the_base_file_it_was_given() {
+    fn a_base_file_given_to_a_flight_is_not_stored() {
         let mut p = setup("sbet-base-file", 2);
         let file = p.dir.join("base.26o").to_str().unwrap().to_owned();
-        let files = BTreeMap::from([(1, file.clone())]);
+        let files = BTreeMap::from([(1, file)]);
         let mut batch = sbet_batch(&p, &[0, 1], "ok").with_base_files(files);
         until(&mut batch, &mut p, Batch::is_finished);
         assert_eq!(options::get(&p.sbet_prefill(0), Field::BaseObs), "");
-        assert_eq!(options::get(&p.sbet_prefill(1), Field::BaseObs), file);
+        assert!(batch.outcomes.iter().all(|o| o.1.is_ok()));
+        assert_eq!(options::get(&p.sbet_prefill(1), Field::BaseObs), "");
     }
 
     #[test]

@@ -995,16 +995,11 @@ impl App {
         let Some(project) = &mut self.project else {
             return false;
         };
-        let shared = w.shared_files();
-        let mut own = w.values.clone();
-        if let Some(file) = shared.get(&w.flights[0].index) {
-            own.insert(Field::BaseObs, file.clone());
-        }
-        project.keep_base(w.flights[0].index, &own);
+        project.keep_base(w.flights[0].index, &w.values);
         self.stale = true;
         self.card = None;
         let batch = Batch::sbet(w.targets(), w.values.clone(), spawn, wake);
-        self.batch = Some(batch.with_base_files(shared));
+        self.batch = Some(batch.with_base_files(w.shared_files()));
         self.save_project();
         true
     }
@@ -1362,7 +1357,8 @@ mod tests {
         assert_eq!(based.len(), 1, "{}", passed.borrow().len());
         assert_eq!(based[0], std::ffi::OsString::from(&file));
         assert_eq!(passed.borrow().len(), 2);
-        assert_eq!(options::get(&project.sbet_prefill(0), Field::BaseObs), file);
+        // not stored: the next look finds it again
+        assert_eq!(options::get(&project.sbet_prefill(0), Field::BaseObs), "");
         std::fs::remove_dir_all(root).unwrap();
     }
 
