@@ -15,7 +15,7 @@ use rustation_camera::{
 use rustation_geo::tolerance::{GCP_RADIUS_M, STRIP_CELL_M};
 use rustation_geo::wgs84::ecef_to_geodetic;
 use rustation_geo::{
-    Adjustment, Ecef, GcpResidual, GcpTally, Georeferencer, QUBE640_AXIS_MAP, StripReport,
+    Adjustment, Ecef, GcpResidual, GcpTally, Georeferencer, LineDz, QUBE640_AXIS_MAP, StripReport,
     StripTally, SurveyLine, TieCollector, TiePoint, Trajectory, Utm, Vec3, read_gcp, survey_lines,
     trajectory_from_sbg,
 };
@@ -967,7 +967,13 @@ fn strip_summary(r: &StripReport, prefix: &str) -> String {
             s.push_str(&format!("{prefix}_{k}_dz_m: {v:.3}\n"));
         }
     }
-    for &(line, pairs, rmse) in &r.per_line {
+    for &LineDz {
+        line,
+        pairs,
+        rmse_m: rmse,
+        ..
+    } in &r.per_line
+    {
         s.push_str(&format!(
             "{prefix} line {line}: pairs {pairs} rmse_m {rmse:.3}\n"
         ));

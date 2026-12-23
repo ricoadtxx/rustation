@@ -68,18 +68,18 @@ pub fn write_report(
         .per_line
         .iter()
         .chain(&after.per_line)
-        .map(|l| l.0)
+        .map(|l| l.line)
         .collect();
     let rows: Vec<Vec<String>> = ids
         .into_iter()
         .map(|id| {
-            let of = |r: &StripReport| r.per_line.iter().find(|l| l.0 == id).copied();
+            let of = |r: &StripReport| r.per_line.iter().find(|l| l.line == id).copied();
             let (b, a) = (of(before), of(after));
             vec![
                 id.to_string(),
-                m(b.map(|l| l.2)),
-                m(a.map(|l| l.2)),
-                a.map_or(0, |l| l.1).to_string(),
+                m(b.map(|l| l.rmse_m)),
+                m(a.map(|l| l.rmse_m)),
+                a.map_or(0, |l| l.pairs).to_string(),
             ]
         })
         .collect();
@@ -134,6 +134,7 @@ pub fn write_report(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustation_geo::LineDz;
 
     #[test]
     fn report_shows_statistics_and_no_corrections() {
@@ -142,7 +143,13 @@ mod tests {
             mean_abs_m: Some(0.05),
             std_abs_m: None,
             rmse_m: Some(rmse),
-            per_line: vec![(1, pairs, rmse)],
+            per_line: vec![LineDz {
+                line: 1,
+                pairs,
+                mean_abs_m: rmse,
+                std_abs_m: 0.0,
+                rmse_m: rmse,
+            }],
         };
         let gcp = |dz| {
             [GcpResidual {
