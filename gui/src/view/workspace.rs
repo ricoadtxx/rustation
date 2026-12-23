@@ -411,7 +411,12 @@ impl App {
                 f.state == State::Done && track.as_ref().is_some_and(stale)
             })
             .collect();
-        let apart = track::apart(&tracks);
+        // judged only when all are read: before that the right flights can look like the odd ones
+        let apart = if loading {
+            vec![Apart::default(); tracks.len()]
+        } else {
+            track::apart(&tracks)
+        };
         let mut picked = None;
         for (i, f) in project.flights.iter().enumerate() {
             ui.push_id(("flight", i), |ui| {

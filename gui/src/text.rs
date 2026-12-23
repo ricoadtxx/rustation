@@ -464,8 +464,8 @@ texts! {
         "\"Run\" processes all of them again. A flight that overlaps no other is adjusted on its own."
     ),
     OtherZone => (
-        "Zona UTM berbeda, tidak tampil bersama penerbangan lain.",
-        "In another UTM zone: not shown together with the other flights."
+        "Zona UTM berbeda, tidak tampil bersama penerbangan di zona lain.",
+        "In another UTM zone: not shown together with flights of other zones."
     ),
     OpenJointReport => ("Buka laporan gabungan", "Open combined report"),
     PhaseCollect => (

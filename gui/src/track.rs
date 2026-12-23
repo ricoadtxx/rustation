@@ -67,6 +67,7 @@ pub struct Area {
 
 impl Area {
     /// About how far the nearest edges are apart, metres; 0 when they overlap.
+    /// shortcut: wrong across the 180 degree meridian; wrap the longitudes when flown there.
     fn gap_m(&self, o: &Self) -> f64 {
         const EARTH_M: f64 = 6.371e6;
         let gap = |a: [f64; 2], b: [f64; 2]| (b[0] - a[1]).max(a[0] - b[1]).max(0.0);
