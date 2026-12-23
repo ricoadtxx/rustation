@@ -465,6 +465,15 @@ pub fn summary(path: &Path) -> Result<(String, Vec<PathBuf>, PathBuf), FileError
     Ok((name.to_owned(), folders, file))
 }
 
+/// The name of `folder` as a flight name; none for the root of a drive.
+fn base_name(folder: &Path) -> Option<&str> {
+    folder
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.trim_start_matches('_'))
+        .filter(|n| valid_name(n))
+}
+
 /// Folders of runs that never finished, or could not be renamed, in the output folder. They are
 /// shown to the user, never removed.
 pub fn leftovers(output: &Path) -> Vec<String> {
@@ -749,6 +758,37 @@ impl Project {
         h
     }
 
+    /// The names of the flights whose folders are named like that of flight `i`, itself included;
+    /// empty when it is the only one.
+    pub fn same_named(&self, i: usize) -> Vec<&str> {
+        let base = |f: &Flight| base_name(&f.folder).map(str::to_lowercase);
+        let Some(name) = self.flights.get(i).and_then(base) else {
+            return Vec::new();
+        };
+        let same: Vec<&str> = (self.flights.iter())
+            .filter(|f| base(f).as_ref() == Some(&name))
+            .map(|f| f.name.as_str())
+            .collect();
+        if same.len() > 1 { same } else { Vec::new() }
+    }
+
+    /// The project's name as the combined strip report takes it.
+    pub fn report_name(&self) -> String {
+        let name = safe_name(&self.name);
+        if name.is_empty() {
+            "project".to_owned()
+        } else {
+            name
+        }
+    }
+
+    /// Whether flight `i` has that name, so that the combined report needs another.
+    pub fn named_like_report(&self, i: usize) -> bool {
+        let name = self.report_name().to_lowercase();
+        let flight = self.flights.get(i);
+        flight.is_some_and(|f| f.name.to_lowercase() == name)
+    }
+
     /// The `.laz` of the last finished result of flight `i`. Never one in an unfinished folder;
     /// whether it is still there is for the reader to find out.
     pub fn result_file(&self, i: usize) -> Option<PathBuf> {
@@ -958,12 +998,7 @@ impl Project {
         if self.flights.iter().any(|f| same_folder(&f.folder, folder)) {
             return Err(AddError::Duplicate);
         }
-        let base = folder
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(|n| n.trim_start_matches('_'))
-            .filter(|n| valid_name(n))
-            .unwrap_or("flight");
+        let base = base_name(folder).unwrap_or("flight");
         let taken = |n: &str| {
             self.flights
                 .iter()
@@ -1006,6 +1041,34 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn confusing_names_are_found_while_they_last() {
+        let root = temp("confusing");
+        let mut p = Project::create(&root.join("proyek 1"), "proyek 1").unwrap();
+        for name in ["YS-0001", "YS-0002"] {
+            p.add_flight(&flight(&root.join("h1"), name)).unwrap();
+        }
+        let clear = |p: &Project| {
+            (0..p.flights.len()).all(|i| p.same_named(i).is_empty() && !p.named_like_report(i))
+        };
+        assert!(clear(&p));
+        p.add_flight(&flight(&root.join("h2"), "ys-0001")).unwrap();
+        assert_eq!(p.same_named(0), ["YS-0001", "ys-0001_2"]);
+        assert_eq!(p.same_named(2), p.same_named(0));
+        assert!(p.same_named(1).is_empty());
+        p.flights.remove(0);
+        assert!(clear(&p));
+        // the roots of two drives have no name to change
+        for f in &mut p.flights {
+            f.folder = PathBuf::from("/");
+        }
+        assert!(clear(&p));
+        p.name = "Ys-0002".to_owned();
+        assert!(p.named_like_report(0) && !p.named_like_report(1));
+        p.name = "proyek 1".to_owned();
+        assert!(clear(&p));
     }
 
     #[test]

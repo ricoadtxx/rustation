@@ -5,6 +5,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 ## Unreleased
 
 ### Added
+- Desktop application: flights added from folders of the same name, and a flight named like the project, are marked with a warning.
 - Desktop application: a flight more than 1 km away from the other flights of the project, or in another UTM zone, is marked with a warning. It can still be processed.
 - Desktop application: the flights of a project that use strip adjustment are adjusted together automatically, with one combined PDF report. Running one of them processes all of them again.
 - Command line: strip adjustment over several overlapping flights, in steps: `rustation process <flight> --ties <file>`, `rustation adjust <work folder>`, `rustation process ... --apply-adjust <file> --before <file> --ties <file>`, and `rustation adjust-report <work folder> --name <project>` for one combined PDF report.
@@ -18,6 +19,7 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 - `rustation process --view <file>`: also writes a copy of the cloud with at most 5 million points for display.
 
 ### Changed
+- Desktop application: no more subfolder per flight. Generate SBET writes its files directly into `<project>/sbet`, and the strip adjustment reports and corrections go to `<project>/strip_adjustment`; nothing is overwritten, and existing files are not moved.
 - Desktop application: the height colours of the 3D view follow a relief map, from blue through green, yellow and brown to white.
 - `rustation process` georeferences on several processor cores and is several times faster on a multi-core machine (about three times on a test window, four times with `--remove-outliers`); the output is unchanged.
 - Desktop application: the 3D view shows a result as soon as processing ends. It loads the copy `<flight>_view.las` written next to the result instead of reading the whole cloud; results of earlier versions load as before.

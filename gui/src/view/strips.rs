@@ -7,7 +7,7 @@ use crate::view::pick::{Pick, path_field};
 use eframe::egui::{self, Color32, RichText, Role, WidgetInfo};
 use rustation_geo::SegmentKind;
 use rustation_gui::edits;
-use rustation_gui::job::JOINT_REPORT;
+use rustation_gui::job::{JOINT_REPORT, STRIP_REPORT, stored_report};
 use rustation_gui::open;
 use rustation_gui::options::{self, Field, Problem, get};
 use rustation_gui::station::pdf_or_html;
@@ -90,11 +90,17 @@ enum Action {
 }
 
 impl App {
-    /// The report page that lies beside the result of flight `i`.
+    /// The strip report of the result of flight `i`: where its report line says, else beside
+    /// the result, as earlier versions left it.
     pub(crate) fn report_file(&self, i: usize) -> Option<PathBuf> {
         let project = self.project.as_ref()?;
-        let name = &project.flights.get(i)?.name;
+        let flight = project.flights.get(i)?;
+        let name = &flight.name;
         let result = project.result_file(i)?;
+        let key = STRIP_REPORT.trim_end_matches(": ");
+        if let Some(line) = strip_report::value(&flight.report, key) {
+            return Some(stored_report(&project.dir, line));
+        }
         Some(pdf_or_html(
             result.with_file_name(format!("{name}_strip_report.pdf")),
             result.with_file_name(format!("{name}_report.html")),
@@ -103,9 +109,10 @@ impl App {
 
     /// The combined report of the flights that were solved together with flight `i`.
     fn joint_report_file(&self, i: usize) -> Option<PathBuf> {
-        let report = &self.project.as_ref()?.flights.get(i)?.report;
+        let project = self.project.as_ref()?;
+        let report = &project.flights.get(i)?.report;
         let path = strip_report::value(report, JOINT_REPORT.trim_end_matches(": "));
-        path.map(PathBuf::from)
+        path.map(|line| stored_report(&project.dir, line))
     }
 
     fn open_strip_report(&mut self, report: &Path) {
@@ -230,8 +237,9 @@ impl App {
                 }
             }
             (Action::SaveAs, Some(i), _) => self.pick = Some(Pick::SaveReport(i)),
-            (Action::Folder, _, Some(report)) => {
-                if let Some(dir) = report.parent() {
+            (Action::Folder, Some(i), _) => {
+                let result = self.project.as_ref().and_then(|p| p.result_file(i));
+                if let Some(dir) = result.as_deref().and_then(Path::parent) {
                     self.open_folder(dir);
                 }
             }
@@ -656,6 +664,18 @@ mod tests {
         let result = said(&mut app, Kind::StripResult);
         let count = text::solved_together(Lang::default(), "2");
         assert!(has(&result, button) && has(&result, &count), "{result:?}");
+
+        // beside the cloud as before, unless the report line names a place
+        let project = app.project.as_mut().unwrap();
+        let beside = project.output.join("run").join("first_strip_report.pdf");
+        project.flights[0].report = vec!["output: run".into()];
+        assert_eq!(app.report_file(0), Some(beside));
+        let moved = root.join("p").join("strip_adjustment").join("x.pdf");
+        let project = app.project.as_mut().unwrap();
+        project.flights[0]
+            .report
+            .push(format!("{STRIP_REPORT}{}", moved.display()));
+        assert_eq!(app.report_file(0), Some(moved));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

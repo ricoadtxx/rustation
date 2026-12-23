@@ -101,7 +101,7 @@ impl Wizard {
             folder: f.folder.clone(),
         };
         let others = project.flights.iter().enumerate().filter(|o| o.0 != flight);
-        let output = project.dir.join("sbet").join(&f.name);
+        let output = project.dir.join("sbet");
         Some(Self {
             flights: std::iter::once(target((flight, f)))
                 .chain(others.map(target))
@@ -125,22 +125,12 @@ impl Wizard {
         &self.flights[..n]
     }
 
-    /// Each flight to make an SBET for, with its output folder: the others beside the typed one,
-    /// under their own names.
+    /// Each flight to make an SBET for, with the folder its files go to.
     fn targets(&self) -> Vec<(usize, PathBuf)> {
         let output = PathBuf::from(typed(&self.output));
-        let beside = output.parent().unwrap_or(&output).to_owned();
         self.chosen()
             .iter()
-            .enumerate()
-            .map(|(i, t)| {
-                let folder = if i == 0 {
-                    output.clone()
-                } else {
-                    beside.join(&t.name)
-                };
-                (t.index, folder)
-            })
+            .map(|t| (t.index, output.clone()))
             .collect()
     }
 
@@ -158,10 +148,8 @@ impl Wizard {
         self.message = None;
     }
 
-    /// A picked folder holds the run's own folder, named like the flight.
     pub fn picked_output(&mut self, dir: &str) {
-        let output = Path::new(dir).join(&self.flights[0].name);
-        self.output = output.to_string_lossy().into_owned();
+        self.output = dir.to_owned();
         self.message = None;
     }
 
@@ -1134,12 +1122,11 @@ mod tests {
         let (root, p) = project("targets");
         let mut w = Wizard::new(&p, 1).unwrap();
         let out = p.dir.join("sbet");
-        assert_eq!(w.targets(), [(1, out.join("b"))]);
+        assert_eq!(w.targets(), [(1, out.clone())]);
         w.others = true;
-        assert_eq!(
-            w.targets(),
-            [(1, out.join("b")), (0, out.join(&p.flights[0].name)),]
-        );
+        assert_eq!(w.targets(), [(1, out.clone()), (0, out)]);
+        w.picked_output("chosen");
+        assert_eq!(w.targets()[0].1, PathBuf::from("chosen"));
         std::fs::remove_dir_all(root).unwrap();
     }
 

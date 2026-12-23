@@ -529,7 +529,11 @@ impl App {
                 let failed =
                     selected && matches!(self.tracks.get(&f.folder), Some(Load::Failed(_)));
                 let away = apart[i] != Apart::default();
+                let same = project.same_named(i);
+                let like_report = project.flights.len() > 1 && project.named_like_report(i);
                 if !f.issues.is_empty()
+                    || !same.is_empty()
+                    || like_report
                     || rerun
                     || !f.error.is_empty()
                     || failed
@@ -544,6 +548,12 @@ impl App {
                                 Issue::Multiple(kind) => text::file_multiple(lang, kind),
                             };
                             warning(ui, &problem);
+                        }
+                        if !same.is_empty() {
+                            warning(ui, &text::same_folder_name(lang, &same));
+                        }
+                        if like_report {
+                            warning(ui, &text::like_project(lang, &project.report_name()));
                         }
                         if let Some(metres) = apart[i].far_m {
                             warning(ui, &text::flight_apart(lang, metres));
