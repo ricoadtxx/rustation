@@ -7,19 +7,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use rustation_lasio::{Cloud, CloudPoint, LasioError, read_cloud};
 use rustation_time::GpsTime;
 
-/// Viridis at 10 equal steps, low to high. By S. van der Walt and N. Smith for matplotlib,
-/// released as CC0 (<https://bids.github.io/colormap/>).
+/// Like a relief map, at 10 equal steps, low to high: blue lowland, green, yellow, brown, white
+/// tops. Chosen for this project. The lowest colour stays visible on the black view.
 pub const HEIGHT_RAMP: [[u8; 3]; 10] = [
-    [0x44, 0x01, 0x54],
-    [0x48, 0x28, 0x78],
-    [0x3e, 0x4a, 0x89],
-    [0x31, 0x68, 0x8e],
-    [0x26, 0x82, 0x8e],
-    [0x1f, 0x9e, 0x89],
-    [0x35, 0xb7, 0x79],
-    [0x6d, 0xcd, 0x59],
-    [0xb4, 0xde, 0x2c],
-    [0xfd, 0xe7, 0x25],
+    [0x34, 0x58, 0xb4],
+    [0x2f, 0x86, 0xbe],
+    [0x2f, 0xa3, 0x8c],
+    [0x4f, 0xae, 0x57],
+    [0x97, 0xc2, 0x4f],
+    [0xe3, 0xd3, 0x5a],
+    [0xd9, 0xa0, 0x47],
+    [0xb0, 0x70, 0x3a],
+    [0xcf, 0xae, 0x94],
+    [0xf7, 0xf4, 0xef],
 ];
 
 /// Okabe and Ito colour-blind-safe set, with grey in place of black for the dark view.
@@ -314,6 +314,20 @@ mod tests {
         assert_eq!(percentile_range(&mut [5.0; 40]), (5.0, 5.0));
         assert_eq!(percentile_range(&mut [-3.0]), (-3.0, -3.0));
         assert_eq!(percentile_range(&mut []), (0.0, 0.0));
+    }
+
+    #[test]
+    fn height_colours_are_visible_and_differ_from_their_neighbours() {
+        let light = |c: [u8; 3]| {
+            0.2126 * f32::from(c[0]) + 0.7152 * f32::from(c[1]) + 0.0722 * f32::from(c[2])
+        };
+        assert!(HEIGHT_RAMP.iter().all(|&c| light(c) > 80.0));
+        for w in HEIGHT_RAMP.windows(2) {
+            let step: i32 = (0..3)
+                .map(|i| (i32::from(w[0][i]) - i32::from(w[1][i])).abs())
+                .sum();
+            assert!(step > 60, "{w:?}");
+        }
     }
 
     #[test]
