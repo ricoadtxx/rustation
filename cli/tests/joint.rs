@@ -334,6 +334,21 @@ fn several_flights_are_adjusted_step_by_step() {
     fs::remove_file(after("Site_B")).unwrap();
     let so = ok(&["adjust-report", arg(&work), "--name", "Project"]);
     assert_eq!(so, "group 1: no report: files of Site_B are missing\n");
+    assert!(!work.join("Project_strip_report.pdf").exists());
+
+    // So are the corrections of another flight, and other cut points.
+    let steps = |adjusted: &str, more: &[&str]| {
+        let (stem, f) = &flights[0];
+        let (o, a, b, g) = (cloud(stem), adjust(adjusted), ties(stem), arg(&gcp));
+        let mut args = vec!["process", arg(f), "-o", arg(&o), "--apply-adjust", arg(&a)];
+        args.extend(["--before", arg(&b), "--gcp", g]);
+        args.extend(more);
+        let res = run(&args);
+        assert_eq!(res.status.code(), Some(1));
+        String::from_utf8_lossy(&res.stderr).into_owned()
+    };
+    assert!(steps("Site_B", &[]).contains("another ties file"));
+    assert!(steps("Site A", &["--scan-angle", "30"]).contains("scan angle"));
 
     // Step files of another run are refused before the output is touched.
     let before = fs::read(cloud("Site A")).unwrap();
@@ -363,12 +378,12 @@ fn several_flights_are_adjusted_step_by_step() {
 #[test]
 fn step_usage_errors_exit_2() {
     let cases: &[&[&str]] = &[
-        &["process", "d", "--ties", "t", "--adjust"],
-        &["process", "d", "--ties", "t", "--apply-adjust", "a"],
-        &["process", "d", "--ties", "t", "--view", "v.las"],
-        &["process", "d", "--ties", "t", "--before", "b"],
-        &["process", "d", "--ties", "t", "--ties", "u"],
-        &["process", "d", "-o", "o.las", "--ties", "t"],
+        &["process", "d", "--ties", "t.ties", "--adjust"],
+        &["process", "d", "--ties", "t.ties", "--apply-adjust", "a"],
+        &["process", "d", "--ties", "t.ties", "--view", "v.las"],
+        &["process", "d", "--ties", "t.ties", "--before", "b"],
+        &["process", "d", "--ties", "t.ties", "--ties", "u.ties"],
+        &["process", "d", "-o", "o.las", "--ties", "t.ties"],
         &["process", "d", "-o", "o.las", "--before", "b"],
         &[
             "process",
@@ -378,10 +393,11 @@ fn step_usage_errors_exit_2() {
             "--apply-adjust",
             "a",
             "--before",
-            "t",
+            "t.ties",
             "--ties",
-            "t",
+            "t.ties",
         ],
+        &["process", "d", "--ties", "cloud.laz"],
         &["adjust"],
         &["adjust", "a", "b"],
         &["adjust-report", "d"],

@@ -133,6 +133,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
                 robust_sigma_m: adj.robust_sigma_m,
                 iterations: adj.iterations,
                 gcp_used: adj.gcp_used,
+                ties: flights[i].digest,
                 with: members
                     .iter()
                     .filter(|&&o| o != i)
@@ -164,6 +165,11 @@ fn load(dir: &Path, stem: &str) -> Result<(JointFlight, Adjustment, adjust_file:
     let (adj, joint) = adjust_file::parse(&read_text(&adjust, "adjust")?, &before.inputs)
         .map_err(|e| fail(format!("adjust file of {stem}: {e}")))?;
     let joint = joint.ok_or_else(|| fail(format!("adjust file of {stem}: not of `adjust`")))?;
+    if joint.ties != before.digest {
+        return Err(fail(format!(
+            "adjust file of {stem}: solved from another ties file"
+        )));
+    }
     let flight = JointFlight {
         name: stem.to_string(),
         run: before.run,
@@ -181,6 +187,29 @@ fn plain_name(name: &str) -> bool {
         && !name.contains(|c: char| matches!(c, '/' | '\\' | ':') || c.is_control())
 }
 
+/// Removes `<name>_strip_report.pdf` and the numbered ones: they would pass for those of this run.
+fn remove_reports(dir: &Path, name: &str) -> Result<(), CliError> {
+    let error = |e: std::io::Error| fail(format!("cannot replace an old report: {e}"));
+    for entry in std::fs::read_dir(dir).map_err(error)? {
+        let entry = entry.map_err(error)?;
+        let file = entry.file_name();
+        let number = file.to_str().and_then(|f| {
+            f.strip_prefix(name)?
+                .strip_prefix("_strip_report")?
+                .strip_suffix(".pdf")
+        });
+        let ours = |n: &str| {
+            n.is_empty()
+                || n.strip_prefix('_')
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        };
+        if number.is_some_and(ours) {
+            std::fs::remove_file(entry.path()).map_err(error)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn run_report(args: &[String]) -> Result<(), CliError> {
     let (dir, name) = match args {
         [dir, flag, name] | [flag, name, dir] if flag == "--name" && !dir.starts_with('-') => {
@@ -195,6 +224,7 @@ pub fn run_report(args: &[String]) -> Result<(), CliError> {
     if !plain_name(name) {
         return Err(usage("--name must be a plain file name"));
     }
+    remove_reports(dir, name)?;
     // The groups of two or more flights, by their number in the adjust files.
     let mut groups: BTreeSet<(usize, Vec<String>)> = BTreeSet::new();
     for stem in stems(dir)? {

@@ -274,6 +274,12 @@ pub fn solve_flights(flights: Vec<FlightTies>) -> Result<Vec<Adjustment>, Adjust
             (r, -o.dz)
         })
         .collect();
+    // With several flights the prior of `a` is about the mean of the line's own flight: a flight
+    // moves as a whole at no cost, and lines that share no cell with the rest of it move along.
+    let mut per_flight = vec![0.0; flights.len()];
+    for id in &ids {
+        per_flight[id.0] += 1.0;
+    }
     let prior = |k: usize| {
         let s = if k < nd {
             STRIP_PRIOR_DELTA_RAD
@@ -303,6 +309,9 @@ pub fn solve_flights(flights: Vec<FlightTies>) -> Result<Vec<Adjustment>, Adjust
         for i in 0..nl {
             for j in 0..nl {
                 n[(nd + i, nd + j)] += STRIP_GAUGE_WEIGHT;
+                if flights.len() > 1 && ids[i].0 == ids[j].0 {
+                    n[(nd + i, nd + j)] -= prior(nd) / per_flight[ids[i].0];
+                }
             }
         }
         let x = n.cholesky().ok_or(AdjustError::Singular)?.solve(&b);
@@ -797,6 +806,22 @@ mod tests {
             );
             check(&points, &vec![DELTA; n], &adjs);
         }
+    }
+
+    #[test]
+    fn lines_apart_from_their_flight_move_with_it() {
+        // Lines 3 and 4 of flight 2 overlap only each other; the whole flight is 1 m too high.
+        let mut b = flight_points(0..400, &[(-1.0, 0.0); 2], DELTA, 52);
+        let apart = flight_points(800..1000, &[(-1.0, 0.0); 2], DELTA, 53);
+        b.extend(apart.into_iter().map(|(e, n, line, p)| (e, n, line + 2, p)));
+        let a = flight_points(0..400, &[(0.0, 0.0); 2], DELTA, 51);
+        let adjs = solve_flights(vec![ties(&a, &[], 0), ties(&b, &[], 0)]).unwrap();
+        let shift: Vec<f64> = adjs[1].lines.iter().map(|l| l.a_m).collect();
+        assert_eq!(shift.len(), 4);
+        for l in &adjs[0].lines {
+            assert!(shift.iter().all(|s| (l.a_m - s - 1.0).abs() < 0.01));
+        }
+        assert!((adjs[0].other_m - adjs[1].other_m - 1.0).abs() < 0.01);
     }
 
     #[test]

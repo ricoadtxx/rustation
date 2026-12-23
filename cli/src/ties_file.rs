@@ -21,6 +21,10 @@ pub struct TiesFile {
     pub calibration: u64,
     /// Digest of the GCP list.
     pub gcp: u64,
+    /// Digest of the scan angle limit and the time windows.
+    pub cut: u64,
+    /// Digest of the file itself, set by `read`.
+    pub digest: u64,
     /// The `inputs` entry of the adjust file.
     pub inputs: String,
     /// The inputs in words, for the report's summary.
@@ -34,9 +38,9 @@ pub struct TiesFile {
 }
 
 impl TiesFile {
-    /// Whether two runs had the same inputs, zone, calibration, GCP list and strips.
+    /// Whether two runs had the same inputs, zone, calibration, GCP list, cut and strips.
     pub fn same_run(&self, o: &TiesFile) -> bool {
-        (self.epsg, self.calibration, self.gcp) == (o.epsg, o.calibration, o.gcp)
+        (self.epsg, self.calibration, self.gcp, self.cut) == (o.epsg, o.calibration, o.gcp, o.cut)
             && self.inputs == o.inputs
             && self.strips == o.strips
     }
@@ -70,6 +74,7 @@ fn encode(f: &TiesFile) -> Vec<u8> {
     o.extend(f.epsg.to_le_bytes());
     o.extend(f.calibration.to_le_bytes());
     o.extend(f.gcp.to_le_bytes());
+    o.extend(f.cut.to_le_bytes());
     text(&mut o, &f.inputs);
     count(&mut o, f.run.len());
     for (k, v) in &f.run {
@@ -182,6 +187,8 @@ fn decode(data: &[u8]) -> Option<TiesFile> {
         epsg: b.u32()?,
         calibration: b.u64()?,
         gcp: b.u64()?,
+        cut: b.u64()?,
+        digest: 0,
         inputs: b.text()?,
         run: b.list(8, |b| Some((b.text()?, b.text()?)))?,
         strips: b.list(2, Bytes::u16)?,
@@ -228,7 +235,10 @@ pub fn write(path: &Path, f: &TiesFile) -> Result<(), CliError> {
 
 pub fn read(path: &Path) -> Result<TiesFile, CliError> {
     let data = std::fs::read(path).map_err(|e| fail(format!("cannot read a ties file: {e}")))?;
-    decode(&data).ok_or_else(|| fail("a ties file is cut, damaged or of another version"))
+    let mut file =
+        decode(&data).ok_or_else(|| fail("a ties file is cut, damaged or of another version"))?;
+    file.digest = lines_file::fnv(data);
+    Ok(file)
 }
 
 #[cfg(test)]
@@ -241,6 +251,8 @@ mod tests {
             epsg: 32748,
             calibration: 7,
             gcp: 9,
+            cut: 11,
+            digest: 0,
             inputs: "sbg flight none".into(),
             run: vec![("trajectory".into(), "sbg".into())],
             strips: vec![1, 2],

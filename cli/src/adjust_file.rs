@@ -37,6 +37,8 @@ pub struct Joint {
     pub robust_sigma_m: f64,
     pub iterations: usize,
     pub gcp_used: usize,
+    /// Digest of the ties file the corrections were solved from.
+    pub ties: u64,
     /// Names of the other flights of the group.
     pub with: Vec<String>,
 }
@@ -44,8 +46,8 @@ pub struct Joint {
 /// The entries of `j`, appended to the text of `format`.
 pub fn format_joint(j: &Joint) -> String {
     let mut t = format!(
-        "group {}\nsolve {} {} {:.4} {}\n",
-        j.group, j.iterations, j.observations, j.robust_sigma_m, j.gcp_used
+        "group {}\nsolve {} {} {:.4} {}\nties {:016x}\n",
+        j.group, j.iterations, j.observations, j.robust_sigma_m, j.gcp_used, j.ties
     );
     for name in &j.with {
         t.push_str(&format!("with {name}\n"));
@@ -62,7 +64,7 @@ pub fn parse(text: &str, inputs: &str) -> Result<(Adjustment, Option<Joint>), St
     let (mut delta, mut offset, mut lines) = (None, None, Vec::<LineCorrection>::new());
     let mut other = None;
     let (mut solved_with, mut count) = (None, None);
-    let (mut group, mut solve, mut with) = (None, None, Vec::<String>::new());
+    let (mut group, mut solve, mut ties, mut with) = (None, None, None, Vec::<String>::new());
     for (i, l) in text.lines().enumerate() {
         let bad = || format!("line {}: malformed or repeated entry", i + 1);
         let w: Vec<&str> = l.split_whitespace().collect();
@@ -98,6 +100,9 @@ pub fn parse(text: &str, inputs: &str) -> Result<(Adjustment, Option<Joint>), St
                 let int = |s: &str| s.parse::<usize>().map_err(|_| bad());
                 solve = Some((int(i)?, int(n)?, num(sigma).ok_or_else(bad)?, int(g)?));
             }
+            ["ties", d] if ties.is_none() => {
+                ties = Some(u64::from_str_radix(d, 16).map_err(|_| bad())?);
+            }
             ["with", ..] => {
                 // the rest of the line is the name, spaces and all
                 let name = l.strip_prefix("with ").ok_or_else(bad)?;
@@ -117,17 +122,20 @@ pub fn parse(text: &str, inputs: &str) -> Result<(Adjustment, Option<Joint>), St
     if count.ok_or("no lines entry")? != lines.len() {
         return Err("line entries are missing".into());
     }
-    let joint = match (group, solve) {
-        (None, None) if with.is_empty() => None,
-        (Some(group), Some((iterations, observations, robust_sigma_m, gcp_used))) => Some(Joint {
-            group,
-            observations,
-            robust_sigma_m,
-            iterations,
-            gcp_used,
-            with,
-        }),
-        _ => return Err("group and solve entries are missing".into()),
+    let joint = match (group, solve, ties) {
+        (None, None, None) if with.is_empty() => None,
+        (Some(group), Some((iterations, observations, robust_sigma_m, gcp_used)), Some(ties)) => {
+            Some(Joint {
+                group,
+                observations,
+                robust_sigma_m,
+                iterations,
+                gcp_used,
+                ties,
+                with,
+            })
+        }
+        _ => return Err("group, solve or ties entries are missing".into()),
     };
     let adj = Adjustment {
         delta_rad: delta.ok_or("no delta_deg entry")?,
@@ -183,6 +191,7 @@ mod tests {
             robust_sigma_m: 0.0312,
             iterations: 3,
             gcp_used: 4,
+            ties: 0xab,
             with: vec!["flight b".into(), "c".into()],
         };
         let text = format!("{head}{}", format_joint(&joint));
@@ -190,18 +199,25 @@ mod tests {
         for bad in [
             "group 9875",
             "solve 1 2 0.1 9875",
+            "ties 9875",
             "with flight b",
             "with ",
             "with",
         ] {
             let e = parse(&format!("{text}{bad}\n"), "x").expect_err(bad);
-            assert!(e.starts_with("line 9:") && !e.contains("9875"), "{e}");
+            assert!(e.starts_with("line 10:") && !e.contains("9875"), "{e}");
         }
-        for bad in ["group x", "solve 1 2 NaN 4", "solve 1 2 0.1"] {
+        for bad in ["group x", "ties x", "solve 1 2 NaN 4", "solve 1 2 0.1"] {
             let e = parse(&format!("{head}{bad}\n"), "x").expect_err(bad);
             assert!(e.starts_with("line 5:"), "{e}");
         }
-        for half in ["group 1\n", "solve 1 2 0.1 4\n", "with a\n"] {
+        for half in [
+            "group 1\n",
+            "ties 1\n",
+            "group 1\nsolve 1 2 0.1 4\n",
+            "solve 1 2 0.1 4\n",
+            "with a\n",
+        ] {
             assert!(parse(&format!("{head}{half}"), "x").is_err(), "{half}");
         }
     }

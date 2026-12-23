@@ -254,6 +254,10 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     if !collect && ties.is_some() && before.is_none() {
         return Err(usage("--ties with -o needs --before"));
     }
+    // so that a slip never replaces a cloud
+    if ties.is_some_and(|t| t.extension().is_none_or(|e| e != "ties")) {
+        return Err(usage("the --ties file must end in .ties"));
+    }
     if before.is_some() && apply.is_none() {
         return Err(usage("--before needs --apply-adjust"));
     }
@@ -389,6 +393,13 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     if before_file.is_some() && joint.is_none() {
         return Err(fail(
             "adjust file: --before needs a file written by `adjust`",
+        ));
+    }
+    if let (Some(b), Some(j)) = (&before_file, &joint)
+        && b.digest != j.ties
+    {
+        return Err(fail(
+            "adjust file: solved from another ties file than --before",
         ));
     }
     // Before the long work: the old reports are removed later, and a viewer may hold one open.
@@ -564,6 +575,18 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
                     .chain(overrides_text.bytes()),
             ),
             gcp: ties_file::gcp_digest(gcps.as_deref().unwrap_or(&[])),
+            cut: lines_file::fnv(
+                a.scan_angle_rad
+                    .map_or(u64::MAX, f64::to_bits)
+                    .to_le_bytes()
+                    .into_iter()
+                    .chain(
+                        windows
+                            .iter()
+                            .flat_map(|w| [w.0, w.1])
+                            .flat_map(i64::to_le_bytes),
+                    ),
+            ),
             inputs: inputs.clone(),
             run: run
                 .iter()
@@ -579,7 +602,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         && !b.same_run(s)
     {
         return Err(fail(
-            "--before was collected from other inputs, another zone, calibration, GCP list or strips",
+            "--before was collected from other inputs, another zone, calibration, GCP list, scan angle, time window or strips",
         ));
     }
     let passes = 1 + i64::from(a.adjust) + i64::from(a.remove_outliers);
