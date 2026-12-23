@@ -3,12 +3,15 @@
 use crate::App;
 use crate::view::cards::Sheet;
 use crate::view::dialog::Kind;
+use crate::view::pick::Pick;
 use crate::view::tree::{self, Row};
 use eframe::egui::{self, Color32, RichText};
 use rustation_geo::SegmentKind;
 use rustation_gui::edits;
 use rustation_gui::open;
+use rustation_gui::options::{self, Field};
 use rustation_gui::project::{Issue, State};
+use rustation_gui::station;
 use rustation_gui::style::{self, Icon};
 use rustation_gui::text::{self, Lang, Text};
 use rustation_gui::track::{Load, Track, TrackSegment};
@@ -156,6 +159,9 @@ enum Ask {
     Open(PathBuf),
     Again(usize, egui::Id),
     Strips(usize, egui::Id),
+    LoadSbet(usize),
+    UseSbg(usize),
+    Report(PathBuf),
 }
 
 /// `add` below a row, `level` steps in.
@@ -207,10 +213,17 @@ impl App {
         viewer.set_flight(flight.map(|f| f.folder.as_path()), track.clone());
         let adjust = self.project.as_ref().zip(self.selected);
         viewer.set_adjust(adjust.is_some_and(|(p, i)| p.adjusts(i)));
+        let trajectory = self
+            .project
+            .as_ref()
+            .zip(self.selected)
+            .map(|(p, i)| text::trajectory_name(self.settings.lang, &p.effective(i)))
+            .unwrap_or_default();
         let rows = flight.map_or_else(Vec::new, |f| {
             text::info_rows(
                 self.settings.lang,
                 &f.name,
+                &trajectory,
                 track.as_deref(),
                 &f.report,
                 viewer.points().map(|p| p.0),
@@ -249,6 +262,17 @@ impl App {
         };
         if let Err(e) = done {
             self.notice = Some((Text::FolderError, format!("{}: {e}", dir.display())));
+        }
+    }
+
+    pub(crate) fn open_report(&mut self, report: &Path) {
+        let done = if report.is_file() {
+            open::path(report)
+        } else {
+            Err(std::io::ErrorKind::NotFound.into())
+        };
+        if let Err(e) = done {
+            self.notice = Some((Text::OpenError, format!("{}: {e}", report.display())));
         }
     }
 
@@ -375,7 +399,37 @@ impl App {
                 let state = text::status(lang, state);
                 let folder = f.folder.display().to_string();
                 let menu = text::menu_of(lang, &f.name);
+                let trajectory = project.effective(i);
+                let low = station::low_coverage(&trajectory, &f.folder, &self.looks);
+                // one load check at a time: another choice would be overwritten by its end
+                let idle = self.loading_sbet.is_none();
                 let mut entries = |ui: &mut egui::Ui| {
+                    let load = egui::Button::new(Text::LoadSbet.get(lang));
+                    if ui.add_enabled(idle, load).clicked() {
+                        ask = Some(Ask::LoadSbet(i));
+                        ui.close();
+                    }
+                    let source = options::get(&trajectory, Field::Source);
+                    let sbg = egui::Button::new(Text::UseSbg.get(lang));
+                    if !source.is_empty() && ui.add_enabled(idle, sbg).clicked() {
+                        ask = Some(Ask::UseSbg(i));
+                        ui.close();
+                    }
+                    // of the SBET file in use, else of the result
+                    let report = if source == "file" {
+                        let sbet = Path::new(options::get(&trajectory, Field::SbetFile));
+                        let there = self.looks.sbet_reports.contains(sbet);
+                        there.then(|| station::report_of(sbet))
+                    } else {
+                        let outputs = result_file.as_ref().and_then(|r| self.looks.outputs.get(r));
+                        outputs.and_then(|o| o.report.clone())
+                    };
+                    if let Some(report) = report
+                        && ui.button(Text::OpenTrajectoryReport.get(lang)).clicked()
+                    {
+                        ask = Some(Ask::Report(report));
+                        ui.close();
+                    }
                     if let Some(dir) = result_dir
                         && ui.button(Text::OpenResultFolder.get(lang)).clicked()
                     {
@@ -445,7 +499,7 @@ impl App {
                 }
                 let failed =
                     selected && matches!(self.tracks.get(&f.folder), Some(Load::Failed(_)));
-                if !f.issues.is_empty() || rerun || !f.error.is_empty() || failed {
+                if !f.issues.is_empty() || rerun || !f.error.is_empty() || failed || low.is_some() {
                     below(ui, 2, |ui| {
                         for issue in &f.issues {
                             let problem = match *issue {
@@ -460,6 +514,9 @@ impl App {
                         }
                         if other_lines[i] {
                             warning(ui, Text::LinesChanged.get(lang));
+                        }
+                        if let Some(share) = low {
+                            warning(ui, &text::coverage(lang, share, true));
                         }
                         for line in f.error.iter().take(style::ERROR_ROWS) {
                             let line = RichText::new(line).small().color(style::ERROR);
@@ -487,7 +544,9 @@ impl App {
                         }
                         (None, Some(Load::Failed(_))) => {}
                         _ => below(ui, 2, |ui| {
-                            ui.label(RichText::new(Text::LoadingTrack.get(lang)).small());
+                            let percent = self.tracks.percent(&f.folder);
+                            let loading = text::loading_track(lang, percent);
+                            ui.label(RichText::new(loading).small());
                         }),
                     }
                 }
@@ -518,6 +577,15 @@ impl App {
         match ask {
             Some(Ask::Card(sheet, from)) => self.open_card(sheet, from),
             Some(Ask::Open(dir)) => self.open_folder(&dir),
+            Some(Ask::Report(report)) => self.open_report(&report),
+            Some(Ask::LoadSbet(i)) => self.pick = Some(Pick::LoadSbet(i)),
+            Some(Ask::UseSbg(i)) => {
+                if let Some(project) = &mut self.project {
+                    project.use_sbg(i);
+                    self.stale = true;
+                    self.save_project();
+                }
+            }
             Some(Ask::Strips(i, from)) => {
                 self.open_dialog(Kind::StripResult, from);
                 if let Some(dialog) = &mut self.dialog {

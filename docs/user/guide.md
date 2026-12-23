@@ -55,12 +55,13 @@ Every path field has a **Browse...** button. You can also type or paste full pat
 1. On the home screen choose **New project**. In the card that appears fill in **Project name** and **Location** (by default `Documents\RUSTATION`); the line below shows the folder that will be made. Then **Create project**. Later use **Open project**, or click the project's card. Right-click a card, or use its **...** button, to remove it from the list (the folder is not deleted). The date on a card is in UTC.
 2. **Output folder (full path)**: by default the folder `output` inside the project folder.
 3. Choose the **Add flights** icon on the left and select one or more flight folders (or type them in **Flight folders, one full path per line** and choose **Add**). A warning starting with "Problem:" means a file is missing or appears twice.
-4. Open **Trajectory** (icon on the left). Go through its pages with **Next** and **Back**. Page **Trajectory source**:
-   - **Real-time EKF from the .sbg file**: the default, for a quick look only, not for survey work (about 1.7 m height RMSE on one test flight).
-   - **Own trajectory (PPK with a base station, then INS)**: use this for survey work.
-     With it, a constant height offset of about 0.2 m was measured on one test flight; the cause is not known yet. For survey heights you therefore need ground control points (strip adjustment plus GCP file, section 8) and independent check points.
-   - **SBET file (a finished trajectory)**: choose the `.sbet` or `.out` file of this flight, for example from CloudStation or POSPac. The application warns when it covers less than half of the flight and refuses a file that covers none of it. One file that covers several flights (a whole mission) may be used for all of them; otherwise set each file under **Settings for** that flight.
-5. For an own trajectory fill in the page **Base station** (section 6). The page **Payload / PPK options** has the **SNR mask**: keep the default unless you know why to change it. It drops weak satellite signals, for example under trees. The page **Summary** shows what is still missing and whether the RTKLIB tools were found; after processing it has **Open trajectory report**. **Close**.
+4. Make your own trajectory for survey work: select the flight in the left panel, then **Generate SBET (PPK + INS)** (satellite icon on the left). Without it the real-time EKF from the `.sbg` file is used, which is for a quick look only (about 1.7 m height RMSE on one test flight).
+   - Page **1. Base**: fill in the base station (section 6).
+   - Page **2. Payload**: the GNSS antenna lever arm is read from the `.ys` file. Keep the default **SNR mask** unless you know why to change it; it drops weak satellite signals, for example under trees.
+   - Page **3. Export**: the output folder (by default `<project>\sbet\<flight name>`; an existing result is not overwritten) and whether the RTKLIB tools were found. When other flights use the same base, tick **Also make it for the other flights with the same base**. An observation file you choose is used for all of them; with the field empty, each flight uses the file in its own folder. The problems and warnings of each flight are listed under its name.
+   - **Process SBET**. When it is done, the card **SBET made** offers **Open report**, and the flight uses that SBET. **Cancel** in the wizard drops what you typed.
+   - With it, a constant height offset of about 0.2 m was measured on one test flight; the cause is not known yet. For survey heights you therefore need ground control points (strip adjustment plus GCP file, section 8) and independent check points.
+5. Already have an SBET (for example from CloudStation or POSPac)? Use **Load SBET...** (the icon below, or the menu of the flight) and choose the `.sbet` or `.out` file. A file that covers less than half of the flight is refused. **Use the .sbg trajectory** in the menu of the flight goes back to the EKF.
 6. Optional: **Strip adjustment** (section 8) and **Colouring** (section 9).
 7. Choose **Process** (bottom of the left panel; all flights that are not done). A progress window shows the step; **Cancel** stops the run. Flights already done are skipped next time.
 8. Click a finished flight to see its cloud in the 3D view. Its figures are under **Result <name>** (icon below the flight).
@@ -76,7 +77,7 @@ As soon as a flight is selected, its trajectory is drawn in the 3D view, read fr
 - Under the flight in the left panel are its survey lines (J01, J02 ...) and a closed group **Transit** (T01 ...: turns and transit). Click a line there or in the 3D view to show it alone; click it again or press Escape to show all. With a point cloud loaded, only the points of that line stay.
 - The **timeline** below the 3D view has a red time marker: click or drag on the time axis, or use the arrow keys (1 second, 10 seconds with Shift). A red dot shows the position on the trajectory. Without a chosen line it shows only the time axis of the whole flight.
 - The **Flight info** card at the top right shows the figures of the flight. The bar at the top centre has icons for top view, perspective, fit, ground grid, point colour and point size; point at one to see its name. The bar at the bottom of the window shows what the program is doing.
-- Every row of the tree has a menu (the three dots or a right click). The menu of a flight opens its result folder or removes it from the list. The menu of the project has **Open project folder**, **Output folder...** and **Add by folder path...**. In that last card, **Browse...** adds folders to the list and **Add** imports them. The output folder changes only when you press **Save**. The icons below the selected flight are process again, result, strip adjustment result and open result folder.
+- Every row of the tree has a menu (the three dots or a right click). The menu of a flight loads an SBET, goes back to the `.sbg` trajectory, opens the trajectory report, opens its result folder or removes it from the list. The menu of the project has **Open project folder**, **Output folder...** and **Add by folder path...**. In that last card, **Browse...** adds folders to the list and **Add** imports them. The output folder changes only when you press **Save**. The icons below the selected flight are process again, result, strip adjustment result and open result folder.
 
 #### Choosing and editing lines
 
@@ -89,7 +90,7 @@ The trajectory drawn is the real-time solution of the sensor, so a result made w
 
 Calibration files are chosen under **Settings** (gear icon) > **LiDAR** and **Camera**. Usually nothing has to change: the file in the flight folder (marked **Default**) is used automatically. Click a file in the list, or **Choose file...**, to use another one; it then applies to all flights of the project. When the flight folder holds several files, click one. To replace values, open **Change values by hand (advanced)** and choose **Typed values** or a YAML override file. Typed LiDAR values replace the mounting of all beams; fill all six or none. Changes in Settings take effect only after **Save**.
 
-The settings apply to the whole project. In a dialog, **Settings for** lets you give one flight its own trajectory or colouring. After a change, **Process again: <name>** appears; the old result is kept.
+The settings apply to the whole project. In a dialog, **Settings for** lets you give one flight its own colouring. The trajectory is always set per flight (Generate SBET or Load SBET). After a change, **Process again: <name>** appears; the old result is kept.
 
 ### Past flights
 
@@ -103,18 +104,19 @@ Beside the list, the pages **LiDAR** and **Camera** show what the chosen file ho
 
 A wrong value here shifts the whole result. Check each field.
 
-- **Base latitude** and **Base longitude** (WGS84): decimal degrees, or degrees, minutes and seconds. South latitude and west longitude are negative, or end with the letter S or W (Indonesian letters: U north, S south, T east, B west). Use a decimal point. The app shows **Read as** under the field: check the sign.
-- **Base height (metres)** and its type:
+- **Latitude** and **Longitude** (WGS84): decimal degrees, or degrees, minutes and seconds. South latitude and west longitude are negative, or end with the letter S or W (Indonesian letters: U north, S south, T east, B west). Use a decimal point.
+- **Benchmark name**: optional, for your own records; saved in the project. While it is empty the field shows the name of the base file.
+- **Height (metres)** and its type (choose from the list):
   - **Ellipsoid height**: the height GNSS gives.
   - **Orthometric height**: height from mean sea level. You then also need the geoid N: **Take the geoid N from the .sbg file**, or **Type the geoid N** (ellipsoid height minus orthometric height).
     Use the N of the same geoid model your orthometric height was made with. The value in the `.sbg` file is the sensor's own model at the flight area: use it only for a base within a few kilometres of the flight.
 - The position is that of the **ground mark**.
-- **Antenna height**: the vertical distance from the ground mark to the antenna. Either **Antenna height from the RINEX header**, or **Type the antenna height**. Type 0 only if your coordinates are already at the antenna.
-- **Base observation file**: leave empty to use the only one in the flight folder. The page shows which file that is (or that there is none, or more than one), its antenna height and station name, and warns when its observations do not cover the whole flight.
-- **Datum of the base position**: a note for you, saved in the project. Nothing is transformed; the point cloud is in the datum of the coordinates you typed.
+- **Antenna height**: the vertical distance from the ground mark to the antenna. Always type it. Type 0 only if your coordinates are already at the antenna. The app compares it with the height in the RINEX header and says whether they are the same; a difference is a warning, and your typed height is used. **Antenna height measured to** is the ARP.
+- **Base observations (RINEX)**: leave empty to use the only one in the flight folder. The field shows which file that is. The line at the bottom of the window warns when there is none or more than one, or its observations do not cover the whole flight.
+- **Datum**: hover over an entry to see what it is. A note for you, saved in the project. Nothing is transformed; the point cloud is in the datum of the coordinates you typed.
 - You can paste `latitude, longitude` or `latitude, longitude, height` into the latitude field; longitude is replaced too, and the height as well; if the paste has no height, the height is emptied so that two stations are never mixed.
 
-The typed position is compared with the approximate position in the RINEX header. A latitude or longitude with the opposite sign stops processing when the flight area confirms the mistake; otherwise it is a warning. More than 1 km away, or exactly equal to the header position, gives a warning. A baseline to the flight area above 30 km is marked in red.
+The typed position is compared with the approximate position in the RINEX header. A latitude or longitude with the opposite sign stops processing when the flight area confirms the mistake; otherwise it is a warning. More than 1 km away, or exactly equal to the header position, gives a warning. Warnings appear at the bottom left of the window (the most important first; hover to see all). The baseline to the flight area is shown beside the longitude, in red above 30 km.
 
 If the base is more than 100 km from the flight, processing stops and names the likely mistake (sign of latitude or longitude, or the two swapped).
 
@@ -193,10 +195,10 @@ In the 3D view the icons at the top are **Top view**, **Perspective**, **Fit** a
 | "Problem: the .ys file is missing" (or `.sbg`, `.hesai`), or "more than one" | The flight folder must hold exactly one of each. |
 | "Processing program not found" | `rustation.exe` must be beside `rustation-gui.exe`. Extract the whole zip again. |
 | RTKLIB tools not found | Keep the `rtklib` folder beside the programs, and leave the RTKLIB folder setting empty. |
-| "Complete the settings first" | See the page **Summary** and the messages under the fields. |
+| "Complete the settings first" | See the message with it and the messages under the fields. |
 | Base position more than 100 km from the flight | Check the sign of latitude and longitude and that they are not swapped. |
-| Antenna height missing in the RINEX header | Choose **Type the antenna height**. |
-| No base observation file, or more than one | Choose the file in **Base observation file**. |
+| Antenna height missing in the RINEX header | Open **Generate SBET** and type the antenna height. |
+| No base observation file, or more than one | Choose the file in **Base observations (RINEX)**. |
 | "the first line must be exactly: ID X Y Z" | Correct the GCP file (section 7). |
 | Orthomosaic refused because of its coordinate system | Export it in the UTM WGS84 zone of the output (the message names both EPSG codes). |
 | Photo colouring stops on event and photo counts | The number of photos does not match the camera events in the `.sbg` file. Check that no photo was deleted or added. |
@@ -220,7 +222,7 @@ In the 3D view the icons at the top are **Top view**, **Perspective**, **Fit** a
 
 `sbet` also writes `out_sbet_report.html` next to `out.sbet`: the run settings, PPK fix percentages, filter figures and a plot of the estimated uncertainty, without positions or file names. Its figures are the filter's own estimate, not measured accuracy.
 
-Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <for example 48S>`, `--scan-angle <deg>`, `--lines <file>` (own survey lines, one `<start> <end>` per row in GPS seconds since 1980-01-06; only returns inside them are written; not with `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (with `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <file.tif>`, `--progress`. Options of `ppk` and `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` with `--geoid-n <metres>|sbg`, `--base-ant-h <metres>|header`, `--snr-mask <dB-Hz>|off`. Put quotes around paths that contain spaces.
+Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <for example 48S>`, `--scan-angle <deg>`, `--lines <file>` (own survey lines, one `<start> <end>` per row in GPS seconds since 1980-01-06; only returns inside them are written; not with `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (with `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <file.tif>`, `--progress`. Options of `ppk` and `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` with `--geoid-n <metres>|sbg`, `--base-ant-h <metres>|header`, `--snr-mask <dB-Hz>|off`; `sbet` also `--progress`. Put quotes around paths that contain spaces.
 
 ## 13. Known limits
 

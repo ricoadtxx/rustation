@@ -93,10 +93,12 @@ const MIN_FIELDS: usize = 10;
 /// Lines starting with `%` and blank lines are skipped. Errors name the line number only.
 pub fn read_pos<R: BufRead>(r: R) -> Result<Vec<PosEpoch>, GnssError> {
     let mut out = Vec::new();
-    for (i, line) in r.lines().enumerate() {
+    // bytes, not `lines()`: RTKLIB writes the input paths into the header in the ANSI code page
+    for (i, line) in r.split(b'\n').enumerate() {
         let n = i + 1;
         let bad = |reason| GnssError::Pos { line: n, reason };
         let line = line.map_err(|_| bad("unreadable line"))?;
+        let line = String::from_utf8_lossy(&line);
         if line.trim().is_empty() || line.starts_with('%') {
             continue;
         }
@@ -205,6 +207,18 @@ mod tests {
         assert!((s.fix_pct - 100.0 / 3.0).abs() < 1e-9);
         assert_eq!(s.t0, Some(e[0].t));
         assert_eq!(s.t1, Some(e[2].t));
+    }
+
+    #[test]
+    fn header_paths_need_not_be_utf8() {
+        let mut bytes = b"% inp file  : C:\\uji \xe9\\rover.obs\r\n".to_vec();
+        bytes.extend(POS.as_bytes());
+        assert_eq!(read_pos(&bytes[..]).unwrap().len(), 3);
+        bytes.extend(b"2449 1.0\xe9 -1 2 10 1 12 1 1 1\n");
+        assert!(matches!(
+            read_pos(&bytes[..]),
+            Err(GnssError::Pos { line: 8, .. })
+        ));
     }
 
     #[test]

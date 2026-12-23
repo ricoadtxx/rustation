@@ -15,7 +15,7 @@ pub use config::{BasePosition, PpkConfig};
 pub use convbin::{Rinex, convbin};
 pub use error::GnssError;
 pub use pos::{PosEpoch, PosSummary, Quality, read_pos, summarize, summarize_window};
-pub use ppk::rnx2rtkp;
+pub use ppk::{rnx2rtkp, rnx2rtkp_with_progress};
 pub use rinex::{
     ObsHeader, ObsSpan, SnrCount, antenna_delta, find_base_obs, has_snr, l1_snr_below, obs_header,
     obs_span,

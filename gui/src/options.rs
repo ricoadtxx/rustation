@@ -63,6 +63,8 @@ fields! {
         SbetFile => "sbet_file",
         // information only: never a pipeline argument, never makes a result outdated
         Datum => "base_datum",
+        // the benchmark name of the base point; information only, like the datum
+        BaseName => "base_name",
     }
     Calibration {
         CalibFolder => "calib_folder",
@@ -214,7 +216,7 @@ pub fn relevant(v: &Values, f: Field) -> bool {
         OrthoFile => get(v, ColorSource) == "ortho",
         // no effect: the pipeline takes one camera, number 0; the key stays so old projects open
         CameraIndex => false,
-        Lat | Lon | Height | HeightType | Antenna | BaseObs | Snr | Datum => own,
+        Lat | Lon | Height | HeightType | Antenna | BaseObs | Snr | Datum | BaseName => own,
         SbetFile => get(v, Source) == "file",
         Geoid => own && get(v, HeightType) == "orthometric",
         GeoidN => relevant(v, Geoid) && get(v, Geoid) == "typed",
@@ -248,7 +250,8 @@ pub fn canonical(v: &Values) -> Values {
     };
     Field::ALL
         .iter()
-        .filter(|&&f| relevant(v, f) && !get(v, f).is_empty() && f != Field::Datum)
+        .filter(|&&f| relevant(v, f) && !get(v, f).is_empty())
+        .filter(|&&f| !matches!(f, Field::Datum | Field::BaseName))
         .filter(|&&f| !(unused_camera && is_camera(f)) && !default_latency(f))
         .filter(|&&f| !(f == Field::Override && camera_only && get(v, f) == "typed"))
         .map(|&f| (f, get(v, f).to_owned()))
@@ -534,7 +537,7 @@ pub fn check(v: &Values) -> Vec<(Field, Problem)> {
                 CameraF => number(s).and_then(|n| above(n, 0.0)),
                 CameraA => number(s).and_then(|n| above(n, -0.5)),
                 Source | HeightType | Geoid | Antenna | Snr | Override | Adjust | ColorSource
-                | Datum => Ok(()),
+                | Datum | BaseName => Ok(()),
                 _ => match vector {
                     Some((_, max)) => range(s, -max, *max, false),
                     None => number(s).map(|_| ()),
@@ -1247,10 +1250,11 @@ mod tests {
     }
 
     #[test]
-    fn the_datum_is_information_only() {
+    fn the_datum_and_benchmark_name_are_information_only() {
         let v = values(&[(Source, "own"), (Lat, "1"), (Lon, "2"), (Height, "3")]);
         let mut with = v.clone();
         with.insert(Datum, DATUMS[1].into());
+        with.insert(BaseName, "BM_01".into());
         assert_eq!(canonical(&with), canonical(&v));
         assert_eq!(check(&with), check(&v));
         assert_eq!(sbet_args(&with), sbet_args(&v));

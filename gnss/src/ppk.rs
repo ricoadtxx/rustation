@@ -3,6 +3,8 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rustation_time::GpsTime;
+
 use crate::config::PpkConfig;
 use crate::error::GnssError;
 use crate::pos::{PosSummary, read_pos, summarize};
@@ -42,6 +44,32 @@ pub fn rnx2rtkp(
     out_pos: &Path,
     timeout: Duration,
 ) -> Result<PosSummary, GnssError> {
+    rnx2rtkp_with_progress(
+        rtklib,
+        config,
+        rover_obs,
+        base_obs,
+        navs,
+        out_pos,
+        timeout,
+        &mut |_| {},
+    )
+}
+
+/// [`rnx2rtkp`] that calls `on_poll` on this thread, many times a second, while the solver runs:
+/// with the GPST epoch it last printed, or `None` before the first one. With a combined solution
+/// the epochs go forward over the rover span and then backward.
+#[allow(clippy::too_many_arguments)]
+pub fn rnx2rtkp_with_progress(
+    rtklib: &Rtklib,
+    config: &PpkConfig,
+    rover_obs: &Path,
+    base_obs: &Path,
+    navs: &[PathBuf],
+    out_pos: &Path,
+    timeout: Duration,
+    on_poll: &mut dyn FnMut(Option<GpsTime>),
+) -> Result<PosSummary, GnssError> {
     let (rover_obs, base_obs, out_pos) = (native(rover_obs), native(base_obs), native(out_pos));
     let (rover_obs, base_obs, out_pos) = (&*rover_obs, &*base_obs, &*out_pos);
     let span = obs_span(rover_obs)?;
@@ -69,7 +97,7 @@ pub fn rnx2rtkp(
     ];
     let navs: Vec<PathBuf> = navs.iter().map(|p| native(p)).collect();
     args.extend(navs.iter().map(|p| p.as_os_str()));
-    rtklib.run(Tool::Rnx2rtkp, args, timeout)?;
+    rtklib.run_polled(Tool::Rnx2rtkp, args, timeout, on_poll)?;
 
     let file = File::open(out_pos).map_err(|_| no_output(".pos file was not written"))?;
     let epochs = read_pos(BufReader::new(file))?;

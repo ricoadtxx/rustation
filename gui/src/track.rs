@@ -1,10 +1,11 @@
 //! The flight trajectory of each flight of the open project, read from its `.sbg` before any
 //! processing. No egui. Positions are flight coordinates: nothing here prints them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Weak};
 
@@ -264,15 +265,43 @@ fn length(points: &[TrackPoint]) -> f64 {
         .sum()
 }
 
-/// Fails once the track was dropped, so an unwanted read of a large file stops.
-struct Wanted<R>(R, Weak<()>);
+/// Reads a large file, tells how far it is, and fails once nobody holds the percentage any more,
+/// so an unwanted read stops.
+pub(crate) struct Wanted<R> {
+    inner: R,
+    percent: Weak<AtomicU8>,
+    read: u64,
+    size: u64,
+    /// This file is number `at` (from 0) of `of`, which share the percentage.
+    at: usize,
+    of: usize,
+}
+
+impl<R> Wanted<R> {
+    pub(crate) fn new(inner: R, percent: Weak<AtomicU8>, size: u64, at: usize, of: usize) -> Self {
+        Self {
+            inner,
+            percent,
+            read: 0,
+            size,
+            at,
+            of,
+        }
+    }
+}
 
 impl<R: Read> Read for Wanted<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.1.strong_count() == 0 {
+        let Some(percent) = self.percent.upgrade() else {
             return Err(io::Error::other("cancelled"));
-        }
-        self.0.read(buf)
+        };
+        let n = self.inner.read(buf)?;
+        self.read = self.read.saturating_add(n as u64);
+        // at most 99: what was read still has to be worked through
+        let file = (self.read.saturating_mul(100) / self.size.max(1)).min(99);
+        let all = (self.at as u64 * 100 + file) / self.of.max(1) as u64;
+        percent.store(u8::try_from(all.min(99)).unwrap_or(99), Ordering::Relaxed);
+        Ok(n)
     }
 }
 
@@ -293,24 +322,26 @@ fn sbg_file(folder: &Path) -> Result<PathBuf, TrackError> {
     }
 }
 
-fn read(folder: &Path, wanted: Weak<()>) -> Result<Track, TrackError> {
+fn read(folder: &Path, percent: Weak<AtomicU8>) -> Result<Track, TrackError> {
     let file = File::open(sbg_file(folder)?)
         .map_err(|e| TrackError::Read(format!("cannot open sbg file: {e}")))?;
-    let (traj, _) = trajectory_from_sbg(BufReader::new(Wanted(file, wanted)))
+    let size = file.metadata().map_or(0, |m| m.len());
+    let file = Wanted::new(file, percent, size, 0, 1);
+    let (traj, _) = trajectory_from_sbg(BufReader::new(file))
         .map_err(|e| TrackError::Read(format!("sbg: {e}")))?;
     Track::from_trajectory(&traj)
 }
 
 /// The track of the flight in `folder`. Blocks: for tests and the reader threads.
 pub fn load(folder: &Path) -> Result<Track, TrackError> {
-    let token = Arc::new(());
+    let token = Arc::default();
     read(folder, Arc::downgrade(&token))
 }
 
 pub enum Load {
     Waiting,
-    /// Dropping the token cancels the thread.
-    Reading(Receiver<Result<Track, TrackError>>, Arc<()>),
+    /// The percentage read; dropping it cancels the thread.
+    Reading(Receiver<Result<Track, TrackError>>, Arc<AtomicU8>),
     Ready(Arc<Track>),
     Failed(TrackError),
 }
@@ -321,6 +352,8 @@ pub struct Tracks {
     loads: BTreeMap<PathBuf, Load>,
     /// The last edited track of each flight.
     shown: BTreeMap<PathBuf, Shown>,
+    /// The flights added since nothing was loading, for [`Tracks::overall`].
+    batch: BTreeSet<PathBuf>,
 }
 
 /// An edited track and what it was made from.
@@ -354,6 +387,7 @@ impl Tracks {
         for folder in folders {
             if !self.loads.contains_key(folder) {
                 self.loads.insert(folder.to_owned(), Load::Waiting);
+                self.batch.insert(folder.to_owned());
             }
         }
         let mut reading = 0;
@@ -377,12 +411,33 @@ impl Tracks {
             if !matches!(load, Load::Waiting) {
                 continue;
             }
-            let token = Arc::new(());
+            let token = Arc::default();
             let (folder, wanted) = (folder.clone(), Arc::downgrade(&token));
             let receive = spawn_read(move || read(&folder, wanted), wake.clone());
             *load = Load::Reading(receive, token);
             reading += 1;
         }
+        if !self.loading() {
+            self.batch.clear();
+        }
+    }
+
+    /// How much of the flight's track is read; 100 once it is read or has failed.
+    pub fn percent(&self, folder: &Path) -> u8 {
+        match self.loads.get(folder) {
+            Some(Load::Reading(_, percent)) => percent.load(Ordering::Relaxed),
+            Some(Load::Ready(_) | Load::Failed(_)) => 100,
+            Some(Load::Waiting) | None => 0,
+        }
+    }
+
+    /// The mean of [`Self::percent`] over the flights being loaded; each counts the same.
+    pub fn overall(&self) -> u8 {
+        let flights = self.batch.iter().filter(|f| self.loads.contains_key(*f));
+        let (sum, n) = flights.fold((0u64, 0u64), |(sum, n), f| {
+            (sum + u64::from(self.percent(f)), n + 1)
+        });
+        u8::try_from(sum / n.max(1)).unwrap_or(100)
     }
 
     pub fn get(&self, folder: &Path) -> Option<&Load> {
@@ -442,6 +497,7 @@ impl Tracks {
     pub fn clear(&mut self) {
         self.loads.clear();
         self.shown.clear();
+        self.batch.clear();
     }
 }
 
@@ -599,12 +655,45 @@ pub(crate) mod tests {
 
     #[test]
     fn a_dropped_track_stops_reading() {
-        let token = Arc::new(());
-        let mut reader = Wanted(&[1u8; 4][..], Arc::downgrade(&token));
+        let token = Arc::default();
+        let mut reader = Wanted::new(&[1u8; 4][..], Arc::downgrade(&token), 4, 0, 1);
         let mut byte = [0];
         assert!(reader.read(&mut byte).is_ok());
         drop(token);
         assert!(reader.read(&mut byte).is_err());
+    }
+
+    #[test]
+    fn the_percentage_follows_the_bytes() {
+        let percent = Arc::new(AtomicU8::new(0));
+        let weak = || Arc::downgrade(&percent);
+        let mut reader = Wanted::new(&[1u8; 8][..], weak(), 8, 0, 1);
+        let mut two = [0; 2];
+        for want in [25, 50, 75, 99, 99] {
+            let _ = reader.read(&mut two).unwrap();
+            assert_eq!(percent.load(Ordering::Relaxed), want);
+        }
+        // the second of two files, and one that grew after its size was taken
+        let mut reader = Wanted::new(&[1u8; 8][..], weak(), 4, 1, 2);
+        for want in [75, 99, 99, 99] {
+            let _ = reader.read(&mut two).unwrap();
+            assert_eq!(percent.load(Ordering::Relaxed), want);
+        }
+    }
+
+    #[test]
+    fn the_overall_percentage_is_of_the_flights_being_loaded() {
+        let mut tracks = Tracks::default();
+        let (a, b) = (PathBuf::from("a"), PathBuf::from("b"));
+        let failed = Load::Failed(TrackError::Missing);
+        tracks.loads.insert(a.clone(), failed);
+        let (_send, receive) = channel();
+        let reading = Load::Reading(receive, Arc::new(AtomicU8::new(40)));
+        tracks.loads.insert(b.clone(), reading);
+        tracks.batch.insert(b.clone());
+        assert_eq!((tracks.percent(&b), tracks.overall()), (40, 40));
+        tracks.batch.insert(a.clone());
+        assert_eq!((tracks.percent(&a), tracks.overall()), (100, 70));
     }
 
     #[test]

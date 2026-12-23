@@ -205,15 +205,7 @@ impl App {
         if let Some(name) = run.name() {
             ui.strong(name);
         }
-        ui.add(
-            match run.progress() {
-                Some(p) => egui::ProgressBar::new(p / 100.0).show_percentage(),
-                None => egui::ProgressBar::new(0.0)
-                    .animate(true)
-                    .text(Text::Working.get(lang)),
-            }
-            .fill(style::ACCENT),
-        );
+        style::progress(ui, run.progress(), Text::Working.get(lang));
         if run.cancelling() {
             ui.label(Text::Cancelling.get(lang));
         } else {

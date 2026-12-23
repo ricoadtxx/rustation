@@ -3,6 +3,7 @@
 
 use crate::view::calibration::{calibration_field, default_calibration};
 use crate::view::cards::Sheet;
+use crate::view::sbet::Wizard;
 use crate::{App, typed};
 use eframe::egui::{self, Role, WidgetInfo};
 use rfd::FileDialog;
@@ -32,6 +33,11 @@ pub enum Pick {
     SaveReport(usize),
     /// A path option of the project, or of one flight's own settings.
     Option(Field, Option<usize>),
+    /// The base file and the output folder of the SBET wizard.
+    SbetBase,
+    SbetOutput,
+    /// The SBET file a flight is to use.
+    LoadSbet(usize),
 }
 
 /// The "Browse..." button; its accessible name says which field it fills.
@@ -120,7 +126,11 @@ fn target(project: &mut Project, field: Field, scope: Option<usize>) -> Option<&
 }
 
 impl App {
-    pub(crate) fn run_pick(&mut self, frame: &eframe::Frame, pick: Pick) {
+    fn wizard(&mut self) -> Option<&mut Wizard> {
+        self.dialog.as_mut()?.wizard.as_mut()
+    }
+
+    pub(crate) fn run_pick(&mut self, ctx: &egui::Context, frame: &eframe::Frame, pick: Pick) {
         match pick {
             Pick::Import => {
                 let current = self.fields.import.lines().next().unwrap_or_default();
@@ -186,6 +196,43 @@ impl App {
             Pick::Calibration(kind) => self.pick_calibration(frame, kind),
             Pick::Option(field, scope) => self.pick_option(frame, field, scope),
             Pick::SaveReport(i) => self.save_report(frame, i),
+            Pick::SbetBase => {
+                let current = self.wizard().map(|w| w.base().to_owned());
+                let Some(current) = current else { return };
+                let picked = self.file(frame, Field::BaseObs, &current);
+                if let Some(picked) = picked.and_then(|p| self.as_text(p))
+                    && let Some(w) = self.wizard()
+                {
+                    w.picked_base(picked);
+                }
+            }
+            Pick::SbetOutput => {
+                let current = self.wizard().map(|w| w.output().to_owned());
+                let Some(current) = current else { return };
+                if let Some(dir) = self.folder(frame, &current)
+                    && let Some(w) = self.wizard()
+                {
+                    w.picked_output(&dir);
+                }
+            }
+            Pick::LoadSbet(i) => {
+                let start = self.project.as_ref().and_then(|p| {
+                    let own = p.effective(i);
+                    let used = options::get(&own, Field::SbetFile);
+                    let folder = p.flights.get(i)?.folder.clone();
+                    let made = p.dir.join("sbet");
+                    Some(match (used.is_empty(), made.is_dir()) {
+                        (false, _) => used.to_owned(),
+                        (true, true) => made.to_string_lossy().into_owned(),
+                        (true, false) => folder.to_string_lossy().into_owned(),
+                    })
+                });
+                let Some(start) = start else { return };
+                let picked = self.file(frame, Field::SbetFile, &start);
+                if let Some(picked) = picked.and_then(|p| self.as_text(p)) {
+                    self.load_sbet(ctx, i, picked);
+                }
+            }
         }
     }
 

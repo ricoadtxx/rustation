@@ -55,12 +55,13 @@ Setiap kolom jalur punya tombol **Pilih...**. Jalur lengkap juga bisa diketik at
 1. Di beranda pilih **Proyek baru**. Di kartu yang muncul isi **Nama proyek** dan **Lokasi** (bawaan `Documents\RUSTATION`); baris di bawahnya menunjukkan folder yang akan dibuat. Lalu **Buat proyek**. Lain kali pakai **Buka proyek**, atau klik kartu proyeknya. Klik kanan kartu, atau tombol **...**, untuk menghapusnya dari daftar (folder tidak dihapus). Tanggal di kartu dalam UTC.
 2. **Folder keluaran (jalur lengkap)**: bawaannya folder `output` di dalam folder proyek.
 3. Pilih ikon **Tambah penerbangan** di kiri dan pilih satu atau beberapa folder penerbangan (atau ketik di **Folder penerbangan, satu jalur lengkap per baris** lalu pilih **Tambah**). Peringatan berawalan "Masalah:" berarti ada berkas yang tidak ada atau ganda.
-4. Buka **Trajektori** (ikon di kiri). Pindah halaman dengan **Lanjut** dan **Kembali**. Halaman **Sumber trajektori**:
-   - **EKF real-time dari berkas .sbg**: bawaan, hanya untuk melihat cepat, bukan untuk pekerjaan survei (sekitar 1,7 m RMSE tinggi pada satu penerbangan uji).
-   - **Trajektori sendiri (PPK dengan base station, lalu INS)**: pakai ini untuk survei.
-     Dengan trajektori ini, pada satu penerbangan uji terukur selisih tinggi tetap sekitar 0,2 m; penyebabnya belum diketahui. Karena itu tinggi untuk survei memerlukan titik kontrol (strip adjustment plus berkas GCP, bagian 8) dan titik cek yang independen.
-   - **Berkas SBET (trajektori yang sudah jadi)**: pilih berkas `.sbet` atau `.out` milik penerbangan ini, misalnya dari CloudStation atau POSPac. Aplikasi memperingatkan bila berkas mencakup kurang dari separuh penerbangan, dan menolak berkas yang tidak mencakupnya sama sekali. Satu berkas yang mencakup beberapa penerbangan (satu misi) boleh dipakai semuanya; bila tidak, isi tiap berkas lewat **Pengaturan untuk** penerbangan itu.
-5. Untuk trajektori sendiri, isi halaman **Base station** (bagian 6). Halaman **Payload / opsi PPK** memuat **SNR mask**: biarkan bawaan kecuali Anda tahu alasannya. Ia membuang sinyal satelit yang lemah, misalnya di bawah pohon. Halaman **Ringkasan** menunjukkan yang masih kurang dan apakah alat RTKLIB ditemukan; setelah pemrosesan ada **Buka laporan trajektori**. **Tutup**.
+4. Buat trajektori sendiri untuk pekerjaan survei: pilih penerbangan di panel kiri, lalu **Generate SBET (PPK + INS)** (ikon satelit di kiri). Tanpa langkah ini yang dipakai adalah EKF real-time dari berkas `.sbg`, hanya untuk melihat cepat (sekitar 1,7 m RMSE tinggi pada satu penerbangan uji).
+   - Halaman **1. Base**: isi base station (bagian 6).
+   - Halaman **2. Payload**: lever arm antena GNSS dibaca dari berkas `.ys`. Biarkan **SNR mask** bawaan kecuali Anda tahu alasannya; ia membuang sinyal satelit yang lemah, misalnya di bawah pohon.
+   - Halaman **3. Ekspor**: folder keluaran (bawaan `<proyek>\sbet\<nama penerbangan>`; hasil yang sudah ada tidak ditimpa) dan status alat RTKLIB. Bila penerbangan lain memakai base yang sama, centang **Buat juga untuk penerbangan lain dengan base yang sama**. Berkas observasi yang Anda pilih dipakai untuk semuanya; bila kolomnya kosong, tiap penerbangan memakai berkas di foldernya sendiri. Masalah dan peringatan tiap penerbangan tampil di bawah namanya.
+   - **Proses SBET**. Setelah selesai, kartu **SBET selesai** menawarkan **Buka laporan**, dan penerbangan memakai SBET itu. **Batal** pada wizard membuang isian.
+   - Dengan trajektori ini, pada satu penerbangan uji terukur selisih tinggi tetap sekitar 0,2 m; penyebabnya belum diketahui. Karena itu tinggi untuk survei memerlukan titik kontrol (strip adjustment plus berkas GCP, bagian 8) dan titik cek yang independen.
+5. Sudah punya SBET (misalnya dari CloudStation atau POSPac)? Pakai **Muat SBET...** (ikon di bawahnya, atau menu penerbangan) dan pilih berkas `.sbet` atau `.out`. Berkas yang mencakup kurang dari separuh penerbangan ditolak. **Pakai trajektori .sbg** di menu penerbangan kembali ke EKF.
 6. Bila perlu: **Strip adjustment** (bagian 8) dan **Pewarnaan** (bagian 9).
 7. Pilih **Proses** (bawah panel kiri; semua penerbangan yang belum selesai). Jendela progres menampilkan langkahnya; **Batalkan** menghentikan proses. Penerbangan yang sudah selesai dilewati lain kali.
 8. Klik penerbangan yang selesai untuk melihat point cloud di tampilan 3D. Angka-angkanya ada di **Hasil <nama>** (ikon di bawah penerbangan).
@@ -76,7 +77,7 @@ Begitu sebuah penerbangan dipilih, trajektorinya digambar di tampilan 3D, dibaca
 - Di bawah penerbangan di panel kiri ada jalur surveinya (J01, J02 ...) dan grup tertutup **Transit** (T01 ...: belokan dan transit). Klik satu jalur di sana atau di tampilan 3D untuk menampilkannya sendiri; klik lagi atau tekan Escape untuk menampilkan semua. Bila point cloud sudah dimuat, hanya titik jalur itu yang tersisa.
 - **Timeline** di bawah tampilan 3D punya penanda waktu merah: klik atau seret di sumbu waktu, atau pakai tombol panah (1 detik, 10 detik dengan Shift). Titik merah menunjukkan posisinya di trajektori. Tanpa jalur terpilih hanya sumbu waktu seluruh penerbangan yang tampil.
 - Kartu **Info penerbangan** di kanan atas berisi angka-angka penerbangan. Bilah di atas tengah berisi ikon tampak atas, perspektif, paskan, grid tanah, warna titik, dan ukuran titik; arahkan mouse untuk melihat namanya. Bilah di dasar jendela menunjukkan yang sedang dikerjakan program.
-- Setiap baris pohon punya menu (tombol titik tiga atau klik kanan). Menu penerbangan membuka folder hasilnya atau menghapusnya dari daftar. Menu proyek berisi **Buka folder proyek**, **Folder keluaran...**, dan **Tambah lewat jalur folder...**. Di kartu terakhir itu, **Pilih...** menambahkan folder ke daftar dan **Tambah** mengimpornya. Folder keluaran hanya berubah bila Anda menekan **Simpan**. Ikon di bawah penerbangan terpilih: proses lagi, hasil, hasil strip adjustment, dan buka folder hasil.
+- Setiap baris pohon punya menu (tombol titik tiga atau klik kanan). Menu penerbangan memuat SBET, kembali ke trajektori `.sbg`, membuka laporan trajektori, membuka folder hasilnya, atau menghapusnya dari daftar. Menu proyek berisi **Buka folder proyek**, **Folder keluaran...**, dan **Tambah lewat jalur folder...**. Di kartu terakhir itu, **Pilih...** menambahkan folder ke daftar dan **Tambah** mengimpornya. Folder keluaran hanya berubah bila Anda menekan **Simpan**. Ikon di bawah penerbangan terpilih: proses lagi, hasil, hasil strip adjustment, dan buka folder hasil.
 
 #### Memilih dan menyunting jalur
 
@@ -89,7 +90,7 @@ Trajektori yang digambar adalah solusi waktu nyata dari sensor, jadi hasil yang 
 
 Berkas kalibrasi dipilih di **Pengaturan** (ikon roda gigi) > **LiDAR** dan **Kamera**. Biasanya tidak perlu diubah: berkas di folder penerbangan (bertanda **Bawaan**) dipakai otomatis. Klik berkas di daftar, atau **Pilih berkas...**, untuk memakai yang lain; berkas itu berlaku untuk semua penerbangan proyek. Bila folder penerbangan memuat beberapa berkas, klik salah satu. Untuk mengganti nilai, buka **Ubah nilai secara manual (lanjutan)** dan pilih **Ketik nilai** atau berkas penimpaan YAML. Nilai LiDAR yang diketik menggantikan pemasangan semua beam; isi keenamnya atau kosongkan semua. Perubahan di Pengaturan baru berlaku setelah **Simpan**.
 
-Pengaturan berlaku untuk seluruh proyek. Di dalam dialog, **Pengaturan untuk** memberi satu penerbangan pengaturan trajektori atau pewarnaan sendiri. Setelah ada perubahan, muncul **Proses lagi: <nama>**; hasil lama tetap disimpan.
+Pengaturan berlaku untuk seluruh proyek. Di dalam dialog, **Pengaturan untuk** memberi satu penerbangan pengaturan pewarnaan sendiri. Pengaturan trajektori selalu milik tiap penerbangan (Generate SBET atau Muat SBET). Setelah ada perubahan, muncul **Proses lagi: <nama>**; hasil lama tetap disimpan.
 
 ### Penerbangan lama
 
@@ -103,18 +104,19 @@ Di samping daftar, halaman **LiDAR** dan **Kamera** menampilkan isi berkas terpi
 
 Nilai yang salah di sini menggeser seluruh hasil. Periksa setiap kolom.
 
-- **Lintang base** dan **Bujur base** (WGS84): derajat desimal, atau derajat, menit, detik. Lintang selatan dan bujur barat bernilai negatif, atau diakhiri huruf S atau B (huruf yang diterima: N/S/E/W atau U/S/T/B). Desimal memakai titik. Aplikasi menampilkan **Dibaca sebagai** di bawah kolom: periksa tandanya.
-- **Tinggi base (meter)** dan jenisnya:
+- **Lintang** dan **Bujur** (WGS84): derajat desimal, atau derajat, menit, detik. Lintang selatan dan bujur barat bernilai negatif, atau diakhiri huruf S atau B (huruf yang diterima: N/S/E/W atau U/S/T/B). Desimal memakai titik.
+- **Nama BM**: boleh dikosongkan, untuk catatan Anda; disimpan di proyek. Selama kosong, kolom menampilkan nama berkas base.
+- **Tinggi (meter)** dan jenisnya (pilih dari daftar):
   - **Tinggi elipsoid**: tinggi dari GNSS.
   - **Tinggi ortometrik**: tinggi dari muka laut rata-rata. Anda juga perlu geoid N: **Ambil geoid N dari berkas .sbg**, atau **Ketik geoid N** (tinggi elipsoid dikurangi tinggi ortometrik).
     Pakai N dari model geoid yang sama dengan yang dipakai membuat tinggi ortometrik Anda. Nilai di berkas `.sbg` adalah model bawaan sensor di area terbang: pakai hanya bila base berjarak paling jauh beberapa kilometer dari penerbangan.
 - Posisi yang dimaksud adalah **titik di tanah**.
-- **Tinggi antena**: jarak tegak dari titik di tanah ke antena. Pilih **Tinggi antena dari header RINEX**, atau **Ketik tinggi antena**. Isi 0 hanya bila koordinat Anda sudah di antena.
-- **Berkas observasi base**: kosongkan untuk memakai satu-satunya berkas di folder penerbangan. Halaman menampilkan berkas mana itu (atau bahwa tidak ada, atau lebih dari satu), tinggi antena dan nama stasiunnya, dan memberi peringatan bila observasinya tidak mencakup seluruh penerbangan.
-- **Datum koordinat base**: catatan untuk Anda, disimpan di proyek. Tidak ada transformasi; point cloud berada di datum koordinat yang Anda ketik.
+- **Tinggi antena**: jarak tegak dari titik di tanah ke antena. Selalu diketik. Isi 0 hanya bila koordinat Anda sudah di antena. Aplikasi membandingkannya dengan tinggi di header RINEX dan menyatakan sama atau berbeda; perbedaan hanya peringatan, dan tinggi yang Anda ketik yang dipakai. **Acuan tinggi antena** adalah ARP.
+- **Observasi base (RINEX)**: kosongkan untuk memakai satu-satunya berkas di folder penerbangan. Kolom menampilkan berkas mana itu. Baris di bawah jendela memberi peringatan bila tidak ada atau lebih dari satu, atau observasinya tidak mencakup seluruh penerbangan.
+- **Datum**: arahkan penunjuk ke pilihan untuk melihat artinya. Catatan untuk Anda, disimpan di proyek. Tidak ada transformasi; point cloud berada di datum koordinat yang Anda ketik.
 - Anda bisa menempel `lintang, bujur` atau `lintang, bujur, tinggi` di kolom lintang; bujur ikut diganti, begitu juga tinggi; bila tempelan tanpa tinggi, kolom tinggi dikosongkan supaya dua stasiun tidak tercampur.
 
-Posisi yang diketik dibandingkan dengan posisi perkiraan di header RINEX. Lintang atau bujur bertanda berlawanan menghentikan proses bila area terbang membenarkan kesalahannya; selain itu hanya peringatan. Jarak lebih dari 1 km, atau sama persis dengan posisi header, memberi peringatan. Baseline ke area terbang di atas 30 km ditandai merah.
+Posisi yang diketik dibandingkan dengan posisi perkiraan di header RINEX. Lintang atau bujur bertanda berlawanan menghentikan proses bila area terbang membenarkan kesalahannya; selain itu hanya peringatan. Jarak lebih dari 1 km, atau sama persis dengan posisi header, memberi peringatan. Peringatan tampil di kiri bawah jendela (yang terpenting dulu; arahkan penunjuk untuk melihat semua). Baseline ke area terbang tampil di samping bujur, merah bila di atas 30 km.
 
 Bila base lebih dari 100 km dari penerbangan, proses berhenti dan menyebut kesalahan yang mungkin (tanda lintang atau bujur, atau keduanya tertukar).
 
@@ -193,10 +195,10 @@ Di tampilan 3D, ikon di atas adalah **Tampak atas**, **Perspektif**, **Paskan**,
 | "Masalah: berkas .ys tidak ada" (atau `.sbg`, `.hesai`), atau "ada lebih dari satu berkas" | Folder penerbangan harus berisi tepat satu dari tiap jenis. |
 | "Program pemroses tidak ditemukan" | `rustation.exe` harus di samping `rustation-gui.exe`. Ekstrak ulang seluruh zip. |
 | Alat RTKLIB tidak ditemukan | Biarkan folder `rtklib` di samping program, dan kosongkan pengaturan folder RTKLIB. |
-| "Lengkapi pengaturan dulu" | Lihat halaman **Ringkasan** dan pesan di bawah kolom. |
+| "Lengkapi pengaturan dulu" | Lihat pesan yang menyertainya dan pesan di bawah kolom. |
 | Posisi base lebih dari 100 km dari penerbangan | Periksa tanda lintang dan bujur, dan apakah keduanya tertukar. |
-| Tinggi antena tidak ada di header RINEX | Pilih **Ketik tinggi antena**. |
-| Berkas observasi base tidak ada, atau lebih dari satu | Pilih berkasnya di **Berkas observasi base**. |
+| Tinggi antena tidak ada di header RINEX | Buka **Generate SBET** dan ketik tinggi antena. |
+| Berkas observasi base tidak ada, atau lebih dari satu | Pilih berkasnya di **Observasi base (RINEX)**. |
 | "baris pertama harus persis: ID X Y Z" | Perbaiki berkas GCP (bagian 7). |
 | Ortomosaik ditolak karena sistem koordinatnya | Ekspor ulang di zona UTM WGS84 keluaran (pesannya menyebut kedua kode EPSG). |
 | Pewarnaan foto berhenti karena jumlah event dan foto | Jumlah foto tidak cocok dengan event kamera di berkas `.sbg`. Periksa apakah ada foto yang dihapus atau ditambah. |
@@ -220,7 +222,7 @@ Di tampilan 3D, ikon di atas adalah **Tampak atas**, **Perspektif**, **Paskan**,
 
 `sbet` juga menulis `out_sbet_report.html` di samping `out.sbet`: pengaturan proses, persentase fix PPK, angka filter, dan grafik ketidakpastian taksiran, tanpa posisi atau nama berkas (teks laporan berbahasa Inggris). Angkanya adalah perkiraan filter sendiri, bukan akurasi terukur.
 
-Opsi `process` yang berguna: `--gcp <berkas>`, `--adjust`, `--strips`, `--zone <misalnya 48S>`, `--scan-angle <derajat>`, `--lines <berkas>` (jalur terbang sendiri, satu `<awal> <akhir>` per baris dalam detik GPS sejak 1980-01-06; hanya return di dalamnya yang ditulis; tidak bisa bersama `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (dengan `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <berkas.tif>`, `--progress`. Opsi `ppk` dan `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` dengan `--geoid-n <meter>|sbg`, `--base-ant-h <meter>|header`, `--snr-mask <dB-Hz>|off`. Beri tanda kutip pada jalur yang memuat spasi.
+Opsi `process` yang berguna: `--gcp <berkas>`, `--adjust`, `--strips`, `--zone <misalnya 48S>`, `--scan-angle <derajat>`, `--lines <berkas>` (jalur terbang sendiri, satu `<awal> <akhir>` per baris dalam detik GPS sejak 1980-01-06; hanya return di dalamnya yang ditulis; tidak bisa bersama `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (dengan `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <berkas.tif>`, `--progress`. Opsi `ppk` dan `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` dengan `--geoid-n <meter>|sbg`, `--base-ant-h <meter>|header`, `--snr-mask <dB-Hz>|off`; `sbet` juga `--progress`. Beri tanda kutip pada jalur yang memuat spasi.
 
 ## 13. Batasan yang diketahui
 

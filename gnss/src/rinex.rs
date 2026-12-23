@@ -49,6 +49,12 @@ fn parse_epoch(line: &[u8]) -> Option<GpsTime> {
     GpsTime::from_utc(&utc, 0).ok()
 }
 
+/// `2026/12/19 02:38:51` as GPST, as `rnx2rtkp` prints it while it solves.
+pub(crate) fn parse_stamp(text: &[u8]) -> Option<GpsTime> {
+    let text = std::str::from_utf8(text).ok()?;
+    parse_epoch(format!(">{}", text.replace(['/', ':'], " ")).as_bytes())
+}
+
 fn io_err(path: &Path) -> impl Fn(std::io::Error) -> GnssError + '_ {
     move |source| GnssError::Io {
         path: path.to_path_buf(),

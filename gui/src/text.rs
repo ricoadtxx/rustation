@@ -1,7 +1,8 @@
 //! Every user-visible string, in both languages (ADR-013).
 
 use crate::flights::Stamp;
-use crate::options::{Field, Problem};
+use crate::options::{self, Field, Problem, Values};
+use crate::station::{LOW_COVERAGE, SbetRefusal};
 use crate::strip_report::{Change, Item, Verdict};
 use crate::track::{Track, TrackSegment, seconds};
 use crate::viewer::SegmentKind;
@@ -243,10 +244,6 @@ texts! {
         "Penerbangan ini memakai pengaturan proyek.",
         "This flight uses the project's settings."
     ),
-    NoteBaseOff => (
-        "Base station hanya dipakai untuk trajektori sendiri (halaman Sumber trajektori).",
-        "The base station is only used for an own trajectory (Trajectory source page)."
-    ),
     ResultGone => (
         "Folder atau berkas hasil tidak ada lagi: sudah dipindah, diganti nama, atau dihapus.",
         "The result folder or file is gone: it was moved, renamed or deleted."
@@ -301,48 +298,78 @@ texts! {
         "There is no flight to process."
     ),
     Failure => ("Pemrosesan gagal. Rincian:", "Processing failed. Details:"),
-    Trajectory => ("Trajektori", "Trajectory"),
+    GenerateSbet => ("Generate SBET (PPK + INS)", "Generate SBET (PPK + INS)"),
+    LoadSbet => ("Muat SBET...", "Load SBET..."),
+    SbetTitle => ("GENERATE SBET", "GENERATE SBET"),
+    StepBase => ("Base", "Base"),
+    StepExport => ("Ekspor", "Export"),
+    LabelBaseObs => ("Observasi base (RINEX)", "Base observations (RINEX)"),
+    LabelLat => ("Lintang", "Latitude"),
+    LabelLon => ("Bujur", "Longitude"),
+    LabelHeight => ("Tinggi (meter)", "Height (metres)"),
+    LabelHeightType => ("Jenis tinggi", "Height type"),
+    LabelGeoid => ("Geoid N (meter)", "Geoid N (metres)"),
+    LabelDatum => ("Datum", "Datum"),
+    LabelAntenna => ("Tinggi antena (meter)", "Antenna height (metres)"),
+    LabelAntennaRef => ("Acuan tinggi antena", "Antenna height measured to"),
+    Arp => ("ARP (dari RINEX)", "ARP (from RINEX)"),
+    LabelBaseName => ("Nama BM", "Benchmark name"),
+    BaseNameExample => ("mis. BM_01", "e.g. BM_01"),
+    LabelLever => ("Lever arm antena GNSS", "GNSS antenna lever arm"),
+    LeverFromFlight => ("Dibaca dari berkas .ys penerbangan", "Read from the flight's .ys file"),
+    NoteLever => (
+        "Tidak perlu diisi. Penerbangan tanpa nilai ini di berkas .ys tidak bisa diolah.",
+        "Nothing to type. A flight whose .ys file lacks it cannot be computed."
+    ),
+    LabelSnr => ("SNR mask", "SNR mask"),
+    LabelReport => ("Laporan", "Report"),
+    ReportAlways => (
+        "Laporan HTML selalu ditulis di folder keluaran.",
+        "An HTML report is always written into the output folder."
+    ),
+    LabelRtklib => ("Alat PPK (RTKLIB)", "PPK tools (RTKLIB)"),
+    NoteSbetOutput => (
+        "Bila folder ini sudah ada, hasil ditulis ke folder baru di sampingnya (_2, _3).",
+        "When this folder exists, the result goes into a new folder beside it (_2, _3)."
+    ),
+    OutputNeeded => ("Folder keluaran belum diisi.", "Enter the output folder."),
+    AlsoOthers => (
+        "Buat juga untuk penerbangan lain dengan base yang sama",
+        "Also make it for the other flights with the same base"
+    ),
+    MakeSbet => ("Proses SBET", "Process SBET"),
+    SbetRunning => ("Membuat SBET", "Making the SBET"),
+    SbetDone => ("SBET selesai", "SBET made"),
+    SbetFailed => ("SBET gagal", "SBET failed"),
+    UsedAtProcess => ("Dipakai saat Proses.", "Used by Process."),
+    SbetRefused => ("SBET tidak dipakai", "SBET not used"),
+    UseSbg => ("Pakai trajektori .sbg", "Use the .sbg trajectory"),
+    SelectFlightFirst => ("pilih penerbangan dulu", "select a flight first"),
+    WhileRunning => ("sedang memproses", "a run is active"),
     Strips => ("Strip adjustment", "Strip adjustment"),
-    PagePayload => ("Sumber trajektori", "Trajectory source"),
-    PageBase => ("Base station", "Base station"),
-    PageSummary => ("Ringkasan", "Summary"),
+    StepPayload => ("Payload", "Payload"),
     PageGeneral => ("Umum", "General"),
     PageLidar => ("LiDAR", "LiDAR"),
     PageCamera => ("Kamera", "Camera"),
-    SourceEkf => ("EKF real-time dari berkas .sbg", "Real-time EKF from the .sbg file"),
-    SourceOwn => (
-        "Trajektori sendiri (PPK dengan base station, lalu INS)",
-        "Own trajectory (PPK with a base station, then INS)"
-    ),
-    NoteSource => (
-        "EKF adalah posisi yang dihitung alat saat terbang: hanya untuk melihat cepat, bukan untuk pekerjaan survei (terukur sekitar 1,7 m RMSE tinggi). Untuk survei pakai trajektori sendiri, yang butuh data base station.",
-        "The EKF is the position the unit computed in flight: for a quick look only, not for survey work (measured about 1.7 m height RMSE). For survey work use an own trajectory, which needs base station data."
-    ),
-    NoteCoordinate => (
-        "Derajat desimal (-7.5 atau 7.5 S) atau derajat menit detik (7 30 15.2 S). Huruf N/S/E/W atau U/S/T/B; desimal memakai titik.",
-        "Decimal degrees (-7.5 or 7.5 S) or degrees minutes seconds (7 30 15.2 S). Letters N/S/E/W or U/S/T/B; use a decimal point."
+    TipCoordinate => (
+        "Koordinat hasil pengukuran titik base. Derajat desimal (-7.5 atau 7.5 S) atau derajat menit detik (7 30 15.2 S). Huruf N/S/E/W atau U/S/T/B; desimal memakai titik.",
+        "The surveyed point of the base. Decimal degrees (-7.5 or 7.5 S) or degrees minutes seconds (7 30 15.2 S). Letters N/S/E/W or U/S/T/B; use a decimal point."
     ),
     HeightEllipsoid => ("Tinggi elipsoid", "Ellipsoid height"),
     HeightOrthometric => ("Tinggi ortometrik", "Orthometric height"),
-    NoteHeight => (
+    TipHeight => (
         "Elipsoid adalah tinggi dari GNSS; ortometrik adalah tinggi dari muka laut rata-rata (geoid).",
         "Ellipsoid height is what GNSS gives; orthometric height is measured from mean sea level (the geoid)."
     ),
     GeoidSbg => ("Ambil geoid N dari berkas .sbg", "Take the geoid N from the .sbg file"),
     GeoidTyped => ("Ketik geoid N", "Type the geoid N"),
-    NoteGeoid => (
+    TipGeoid => (
         "Geoid N adalah selisih tinggi elipsoid dikurangi tinggi ortometrik di lokasi itu.",
         "The geoid N is ellipsoid height minus orthometric height at that place."
     ),
-    AntennaHeader => ("Tinggi antena dari header RINEX", "Antenna height from the RINEX header"),
-    AntennaTyped => ("Ketik tinggi antena", "Type the antenna height"),
-    NoteAntenna => (
+    TipAntenna => (
         "Jarak tegak dari titik base di tanah ke antena; isi 0 bila koordinat base sudah di antena.",
         "Vertical distance from the ground mark to the antenna; type 0 if the base position is already at the antenna."
-    ),
-    NoteBaseObs => (
-        "Kosongkan untuk memakai satu-satunya berkas observasi RINEX di folder penerbangan.",
-        "Leave empty to use the only RINEX observation file in the flight folder."
     ),
     SnrDefault => ("SNR mask bawaan", "Default SNR mask"),
     SnrTyped => ("Ketik SNR mask", "Type an SNR mask"),
@@ -384,7 +411,6 @@ texts! {
         "The settings changed since this result was made."
     ),
     SettingsIncomplete => ("Lengkapi pengaturan dulu", "Complete the settings first"),
-    SettingsComplete => ("Pengaturan lengkap.", "The settings are complete."),
     StepTrajectory => ("Langkah: menghitung trajektori", "Step: computing the trajectory"),
     StepCloud => ("Langkah: membuat point cloud", "Step: making the point cloud"),
     Leftovers => (
@@ -523,56 +549,34 @@ texts! {
     ),
     Back => ("Kembali", "Back"),
     Next => ("Lanjut", "Next"),
-    PageOptions => ("Payload / opsi PPK", "Payload / PPK options"),
-    SourceFile => (
-        "Berkas SBET (trajektori yang sudah jadi)",
-        "SBET file (a finished trajectory)"
-    ),
-    NoteSbet => (
-        "Berkas SBET (.sbet atau .out) milik penerbangan ini, misalnya dari CloudStation atau POSPac. Berkas harus mencakup paling sedikit separuh penerbangan.",
-        "An SBET file (.sbet or .out) of this flight, for example from CloudStation or POSPac. It must cover at least half of the flight."
-    ),
-    NoteOwnOnly => (
-        "Halaman ini hanya berlaku untuk trajektori sendiri (halaman Sumber trajektori).",
-        "This page only applies to an own trajectory (Trajectory source page)."
-    ),
     FilterSbet => ("Berkas SBET", "SBET file"),
-    UseThisFile => ("Pakai berkas ini", "Use this file"),
     NoBaseHeader => (
         "Berkas observasi base tidak bisa dibaca.",
         "The base observation file cannot be read."
     ),
     NoAntennaHeader => (
-        "Header tidak memuat tinggi antena: pilih \"Ketik tinggi antena\".",
-        "The header holds no antenna height: choose \"Type the antenna height\"."
+        "Header RINEX tidak memuat tinggi antena.",
+        "The RINEX header holds no antenna height."
     ),
-    AntennaUsed => ("dipakai pemrosesan", "used by processing"),
-    AntennaNotUsed => (
-        "tidak dipakai: tinggi antena diketik",
-        "not used: the antenna height is typed"
-    ),
-    SpanCovers => (
-        "Observasi base mencakup seluruh penerbangan.",
-        "The base observations cover the whole flight."
-    ),
+    AntennaSame => ("Sama dengan header RINEX", "Same as the RINEX header"),
     SpanShort => (
         "Peringatan: observasi base tidak mencakup seluruh penerbangan.",
         "Warning: the base observations do not cover the whole flight."
     ),
     SpanUnknown => (
-        "Rentang waktu observasi base tidak diperiksa.",
-        "The time span of the base observations was not checked."
+        "Peringatan: rentang waktu observasi base tidak bisa diperiksa.",
+        "Warning: the time span of the base observations could not be checked."
     ),
-    HeaderNotChecked => (
-        "Posisi tidak dibandingkan dengan header RINEX (header tanpa posisi, atau lintang dan bujur belum diisi).",
-        "The position was not compared with the RINEX header (no position in the header, or latitude and longitude not typed yet)."
+    AntennaBeside => (
+        "Peringatan: header RINEX memuat offset antena ke timur/utara. SBET hanya memakai tinggi yang diketik.",
+        "Warning: the RINEX header has an east/north antenna offset. The SBET only uses the typed height."
     ),
     HeaderSame => (
         "Peringatan: posisi sama persis dengan posisi di header RINEX, yang biasanya hanya perkiraan. Pakai koordinat hasil pengukuran titik base.",
         "Warning: the position is exactly the one in the RINEX header, which is usually only approximate. Use the surveyed coordinates of the base point."
     ),
     DatumNone => ("Tidak disebutkan", "Not stated"),
-    NoteDatum => (
+    TipDatum => (
         "Hanya keterangan: koordinat dipakai seperti diketik, tanpa transformasi, dan point cloud mewarisi datum itu.",
         "Information only: the coordinates are used as typed, nothing is transformed, and the point cloud inherits that datum."
     ),
@@ -987,6 +991,14 @@ pub fn track_error(lang: Lang, e: &crate::track::TrackError) -> String {
     format!("{}: {why}", Text::TrackError.get(lang))
 }
 
+pub fn loading_track(lang: Lang, percent: u8) -> String {
+    format!("{} {percent}%", Text::LoadingTrack.get(lang))
+}
+
+pub fn checking_files(lang: Lang, percent: u8) -> String {
+    format!("{} {percent}%", Text::CheckingFiles.get(lang))
+}
+
 pub fn loading_cloud(lang: Lang, fraction: f32) -> String {
     format!("{} {:.0}%", Text::ViewerLoading.get(lang), fraction * 100.0)
 }
@@ -1016,11 +1028,95 @@ pub fn status_points(lang: Lang, epsg: Option<u32>, points: Option<(usize, u64)>
     parts.join("   ")
 }
 
+/// Which trajectory the settings `v` of a flight use. A file is named, without its folder.
+pub fn trajectory_name(lang: Lang, v: &Values) -> String {
+    match options::get(v, Field::Source) {
+        "file" => {
+            let path = std::path::Path::new(options::get(v, Field::SbetFile));
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            format!("SBET {name}")
+        }
+        "own" => lang
+            .pick("SBET (dihitung saat Proses)", "SBET (made when processing)")
+            .to_owned(),
+        _ => ".sbg (EKF)".to_owned(),
+    }
+}
+
+/// What a datum of the SBET wizard is.
+pub fn datum_about(lang: Lang, datum: &str) -> &'static str {
+    let (id, en) = match datum {
+        "WGS84 (G2139)" => (
+            "Realisasi WGS 84 saat ini; setara ITRF2014 pada tingkat sentimeter.",
+            "The current WGS 84 realisation; agrees with ITRF2014 to centimetres.",
+        ),
+        "ITRF2020" => (
+            "Kerangka global terbaru dari IERS; umum untuk CORS dan PPP terkini.",
+            "The newest global frame of the IERS; usual for current CORS and PPP.",
+        ),
+        "ITRF2014" | "ITRF2008" => (
+            "Kerangka global terdahulu; pakai bila koordinat titik base diterbitkan di sana.",
+            "An earlier global frame; choose it when the base point was published in it.",
+        ),
+        "SRGI2013" => (
+            "Sistem referensi resmi Indonesia (BIG), ITRF2008 epoch 2012.0.",
+            "The official Indonesian reference (BIG), ITRF2008 at epoch 2012.0.",
+        ),
+        "DGN95" => (
+            "Datum nasional Indonesia sebelum SRGI2013.",
+            "The Indonesian national datum before SRGI2013.",
+        ),
+        _ => ("Datum tidak dicatat.", "No datum is recorded."),
+    };
+    lang.pick(id, en)
+}
+
+/// Why a chosen SBET file is not used.
+pub fn sbet_refused(lang: Lang, name: &str, why: &SbetRefusal) -> String {
+    match why {
+        SbetRefusal::Unreadable => format!(
+            "{name}: {}",
+            lang.pick(
+                "bukan berkas SBET yang bisa dipakai.",
+                "not an SBET file that can be used."
+            )
+        ),
+        SbetRefusal::NoFlight => format!(
+            "{name}: {}",
+            lang.pick(
+                "tidak bisa dicocokkan, berkas .sbg penerbangan ini tidak terbaca.",
+                "cannot be checked, the .sbg file of this flight cannot be read."
+            )
+        ),
+        SbetRefusal::Coverage(share) => {
+            let percent = (share * 100.0).floor();
+            match lang {
+                Lang::Id => format!(
+                    "{name} hanya mencakup {percent}% waktu penerbangan ini (penerbangan lain?). Paling sedikit {}%.",
+                    LOW_COVERAGE * 100.0
+                ),
+                Lang::En => format!(
+                    "{name} covers only {percent}% of this flight's time (another flight?). At least {}% is needed.",
+                    LOW_COVERAGE * 100.0
+                ),
+            }
+        }
+    }
+}
+
+pub fn sbet_count(lang: Lang, made: usize, failed: usize) -> String {
+    match lang {
+        Lang::Id => format!("{made} SBET selesai, {failed} gagal."),
+        Lang::En => format!("{made} SBET made, {failed} failed."),
+    }
+}
+
 /// Rows of the info card, the title first. From the track and the report of the flight only:
 /// never coordinates, calibration values or serial numbers.
 pub fn info_rows(
     lang: Lang,
     name: &str,
+    trajectory: &str,
     track: Option<&Track>,
     report: &[String],
     shown: Option<usize>,
@@ -1065,13 +1161,12 @@ pub fn info_rows(
     if let Some(n) = shown {
         row("Titik tampil", "Points shown", grouped(lang, n as u64));
     }
-    if let Some(v) = value("trajectory") {
-        let v = match v {
-            "sbg" => "EKF real-time",
-            "sbet" => "SBET",
-            other => other,
-        };
-        row("Sumber trajektori", "Trajectory source", v.to_owned());
+    if !trajectory.is_empty() {
+        row(
+            "Sumber trajektori",
+            "Trajectory source",
+            trajectory.to_owned(),
+        );
     }
     if let Some(v) = value("calibration") {
         let v = match v {
@@ -1307,16 +1402,6 @@ pub fn confirm_remove(lang: Lang, name: &str) -> String {
     }
 }
 
-pub fn own_trajectory(lang: Lang, name: &str) -> String {
-    format!(
-        "{} {name}",
-        lang.pick(
-            "Pengaturan trajektori sendiri untuk",
-            "Own trajectory settings for"
-        )
-    )
-}
-
 pub fn own_colour(lang: Lang, name: &str) -> String {
     format!(
         "{} {name}",
@@ -1325,10 +1410,6 @@ pub fn own_colour(lang: Lang, name: &str) -> String {
             "Own colouring settings for"
         )
     )
-}
-
-pub fn read_as(lang: Lang, degrees: f64) -> String {
-    format!("{}: {degrees:.7}°", lang.pick("Dibaca sebagai", "Read as"))
 }
 
 pub fn not_deleted(lang: Lang, path: &str) -> String {
@@ -1381,6 +1462,7 @@ pub fn field_label(lang: Lang, field: Field) -> &'static str {
         SnrValue => ("SNR mask (dB-Hz)", "SNR mask (dB-Hz)"),
         SbetFile => ("Berkas SBET (jalur lengkap)", "SBET file (full path)"),
         Datum => ("Datum koordinat base", "Datum of the base position"),
+        BaseName => ("Nama BM", "Benchmark name"),
         CalibFolder => (
             "Berkas kalibrasi LiDAR (jalur lengkap, opsional)",
             "LiDAR calibration file (full path, optional)",
@@ -1634,25 +1716,20 @@ pub fn coverage(lang: Lang, share: f64, low: bool) -> String {
     format!("{all} {hint}")
 }
 
-pub fn auto_base(lang: Lang, path: &str) -> String {
+pub fn antenna_header(lang: Lang, metres: f64) -> String {
     format!(
-        "{}: {path}",
-        lang.pick("Akan dipakai otomatis", "Will be used automatically")
+        "{}: {metres:.4} m",
+        lang.pick("Tinggi antena di header", "Antenna height in the header")
     )
 }
 
-pub fn antenna_header(lang: Lang, metres: f64, used: Text) -> String {
+pub fn antenna_differs(lang: Lang, metres: f64) -> String {
     format!(
-        "{}: {metres:.4} m ({})",
-        lang.pick("Tinggi antena di header", "Antenna height in the header"),
-        used.get(lang)
-    )
-}
-
-pub fn marker(lang: Lang, name: &str) -> String {
-    format!(
-        "{}: {name}",
-        lang.pick("Nama stasiun (marker)", "Station name (marker)")
+        "{}: {metres:.4} m",
+        lang.pick(
+            "Berbeda dari header RINEX, yang menulis",
+            "Differs from the RINEX header, which says"
+        )
     )
 }
 
@@ -1808,7 +1885,6 @@ mod tests {
                 result_of(lang, "p"),
                 remove_flight(lang, "p"),
                 confirm_remove(lang, "p"),
-                own_trajectory(lang, "p"),
                 own_calibration_in_use(lang, "p"),
                 own_colour_in_use(lang, "p"),
                 project_folder(lang, "p"),
@@ -1820,7 +1896,6 @@ mod tests {
                 problem(lang, Problem::SharedPhotos),
                 problem(lang, Problem::Above(0.0)),
                 problem(lang, Problem::NoCameraCalib),
-                read_as(lang, 1.5),
                 result_kept(lang, "p"),
                 not_deleted(lang, "p"),
                 earlier_result(lang, "p"),
@@ -1849,9 +1924,8 @@ mod tests {
                 far_from_header(lang, 2000.0),
                 baseline(lang, 40_000.0, true),
                 coverage(lang, 0.4, true),
-                auto_base(lang, "p"),
-                antenna_header(lang, 1.0, Text::AntennaUsed),
-                marker(lang, "p"),
+                antenna_header(lang, 1.0),
+                antenna_differs(lang, 1.0),
                 export_done(lang, "p", 1),
                 export_failed(lang, "p", "q"),
                 export_same(lang, "p"),
@@ -1919,7 +1993,7 @@ mod tests {
         .map(str::to_owned)
         .into();
         for lang in [Lang::Id, Lang::En] {
-            let rows = info_rows(lang, "f", None, &report, Some(5), Some(2));
+            let rows = info_rows(lang, "f", "SBET a.sbet", None, &report, Some(5), Some(2));
             assert_eq!(rows[0].1, "f");
             let values: Vec<&str> = rows[1..].iter().map(|r| r.1.as_str()).collect();
             assert_eq!(
@@ -1927,7 +2001,7 @@ mod tests {
                 [
                     "10",
                     "5",
-                    "EKF real-time",
+                    "SBET a.sbet",
                     "0.080 \u{2192} 0.030 m",
                     "EPSG:32634",
                     "2"

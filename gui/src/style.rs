@@ -22,6 +22,8 @@ pub const RAISED: Color32 = rgb(0x1e, 0x1e, 0x1e);
 pub const SELECTED: Color32 = rgb(0x1f, 0x35, 0x57);
 /// Separators (decoration only).
 pub const BORDER: Color32 = rgb(0x30, 0x30, 0x30);
+/// Height of a progress bar.
+pub const PROGRESS_HEIGHT: f32 = 8.0;
 /// Input and button outlines.
 pub const FIELD_BORDER: Color32 = rgb(0x80, 0x80, 0x80);
 pub const TEXT: Color32 = rgb(0xed, 0xed, 0xed);
@@ -162,6 +164,12 @@ pub const SEARCH_WIDTH: f32 = 220.0;
 pub const EMPTY_ICON: f32 = 48.0;
 pub const EMPTY_TOP: f32 = 80.0;
 pub const BROWSE_WIDTH: f32 = 66.0;
+/// Columns of the SBET wizard: label, field, and the least width of the note beside them.
+pub const WIZARD_LABEL_WIDTH: f32 = 160.0;
+pub const WIZARD_FIELD_WIDTH: f32 = 260.0;
+pub const WIZARD_NOTE_MIN: f32 = 200.0;
+/// Room kept for a "Browse..." button in the field column, padding included.
+pub const WIZARD_BROWSE_SPACE: f32 = 92.0;
 /// Columns of the past flights table; name and projects share what is left.
 pub const PAST_CHECK_WIDTH: f32 = 24.0;
 pub const PAST_DATE_WIDTH: f32 = 130.0;
@@ -316,6 +324,45 @@ pub fn danger_button(ui: &mut Ui, label: &str) -> Response {
     .inner
 }
 
+/// Left and right end, as shares of the width, of the part that slides through a bar without a
+/// known progress, `time` in seconds. It enters at the left and leaves at the right.
+fn sweep(time: f64) -> (f32, f32) {
+    const PART: f64 = 0.3;
+    const PERIOD_S: f64 = 1.6;
+    let left = (time / PERIOD_S).rem_euclid(1.0) * (1.0 + PART) - PART;
+    (left.max(0.0) as f32, (left + PART).min(1.0) as f32)
+}
+
+/// A thin progress bar with its state below it: the percentage, or `working` while the bar slides
+/// because the progress (0 to 100) is not known.
+pub fn progress(ui: &mut Ui, percent: Option<f32>, working: &str) {
+    let size = vec2(ui.available_width(), PROGRESS_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::ProgressIndicator, true, working);
+        info.value = percent.map(|p| f64::from(p.floor()));
+        info
+    });
+    let (from, to) = match percent {
+        Some(p) => (0.0, (p / 100.0).clamp(0.0, 1.0)),
+        None => {
+            ui.request_repaint();
+            sweep(ui.input(|i| i.time))
+        }
+    };
+    let part = egui::Rect::from_x_y_ranges(
+        rect.left() + from * rect.width()..=rect.left() + to * rect.width(),
+        rect.y_range(),
+    );
+    let radius = PROGRESS_HEIGHT / 2.0;
+    ui.painter().rect_filled(rect, radius, BORDER);
+    ui.painter().rect_filled(part, radius, ACCENT);
+    match percent {
+        Some(p) => ui.label(format!("{p:.0}%")),
+        None => ui.label(working),
+    };
+}
+
 /// The frame of a dialog or of the progress card.
 pub fn dialog_frame(radius: u8, margin: Margin) -> egui::Frame {
     egui::Frame::new()
@@ -366,6 +413,7 @@ pub enum Icon {
     Interrupted,
     Line,
     Snap,
+    Satellite,
 }
 
 /// Draws `icon` to fill the square `area`.
@@ -613,6 +661,26 @@ fn icon_shapes(icon: Icon, area: egui::Rect, color: Color32) -> Vec<Shape> {
             line(&[(11.0, 14.0), (11.0, 3.0)]),
             line(&[(7.0, 7.0), (11.0, 3.0), (15.0, 7.0)]),
         ],
+        // a satellite: its body and two panels, and the signal below
+        Icon::Satellite => vec![
+            line(&[
+                (8.5, 8.0),
+                (11.0, 5.5),
+                (15.5, 10.0),
+                (13.0, 12.5),
+                (8.5, 8.0),
+            ]),
+            line(&[(9.0, 7.5), (5.5, 4.0), (2.5, 7.0), (6.0, 10.5), (8.5, 8.0)]),
+            line(&[
+                (15.0, 10.5),
+                (19.5, 15.0),
+                (16.5, 18.0),
+                (13.0, 14.5),
+                (13.0, 12.5),
+            ]),
+            line(&[(3.0, 14.5), (4.5, 17.5), (7.5, 19.0)]),
+            line(&[(6.0, 13.5), (6.8, 15.2), (8.5, 16.0)]),
+        ],
         Icon::Trajectory => vec![
             line(&[(5.0, 17.0), (9.0, 8.0), (13.0, 14.0), (17.0, 5.0)]),
             dot(4.0, 18.0, 2.0),
@@ -666,6 +734,17 @@ mod tests {
     fn contrast(a: Color32, b: Color32) -> f64 {
         let (a, b) = (luminance(a), luminance(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn the_sliding_part_stays_inside_and_moves() {
+        let parts: Vec<_> = (0..200).map(|i| sweep(f64::from(i) * 0.05)).collect();
+        assert!(
+            parts
+                .iter()
+                .all(|(a, b)| (0.0..=1.0).contains(a) && a <= b && *b <= 1.0)
+        );
+        assert!(parts.iter().any(|p| p.1 < 0.2) && parts.iter().any(|p| p.0 > 0.8));
     }
 
     #[test]

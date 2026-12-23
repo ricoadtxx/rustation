@@ -7,15 +7,19 @@
 
 use crate::options::{self, Field, Problem, Values, parse_coordinate};
 use crate::project::path_key;
+use crate::tolerance::ANTENNA_SAME_M;
+use crate::track::Wanted;
 use rustation_geo::wgs84::{Geodetic, ecef_to_geodetic};
 use rustation_geo::{Ecef, Vec3, trajectory_from_sbg};
 use rustation_gnss::{Rtklib, find_base_obs, obs_header, obs_span};
 use rustation_ins::{read_sbet, sbet_trajectory};
 use rustation_time::GpsTime;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU8;
 use std::time::SystemTime;
 
 /// An SBET file that covers less of the flight than this gets a warning. It may be right: ground
@@ -26,7 +30,7 @@ pub const LOW_COVERAGE: f64 = 0.5;
 const HEADER_FAR_M: f64 = 1000.0;
 /// PPK baselines longer than this get a warning, metres.
 pub const LONG_BASELINE_M: f64 = 30_000.0;
-/// Decimals of a coordinate as the form shows it (`text::read_as`).
+/// A typed position that matches the header to this many decimals is the header's.
 const SHOWN_DECIMALS: usize = 7;
 
 type Span = (GpsTime, GpsTime);
@@ -51,6 +55,8 @@ pub struct Area {
 #[derive(Clone)]
 pub struct BaseFile {
     pub antenna_height_m: Option<f64>,
+    /// The header also has the antenna beside the mark. Only a height can be typed.
+    pub antenna_beside: bool,
     pub marker: Option<String>,
     /// Approximate position of the header: latitude, longitude, radians.
     position: Option<(f64, f64)>,
@@ -87,6 +93,8 @@ pub struct Looks {
     pub rtklib: Option<bool>,
     /// By result file path, so that a changed flight list never pairs a flight with another's.
     pub outputs: BTreeMap<PathBuf, Output>,
+    /// The SBET files in use that have a report beside them.
+    pub sbet_reports: BTreeSet<PathBuf>,
 }
 
 impl Looks {
@@ -109,9 +117,12 @@ fn sbg_of(folder: &Path) -> Option<PathBuf> {
     found.next().is_none().then_some(first)
 }
 
-fn read_area(sbg: &Path) -> Option<Area> {
-    let file = BufReader::new(File::open(sbg).ok()?);
-    let (trajectory, _) = trajectory_from_sbg(file).ok()?;
+/// `percent` shows the reading of this file, number `at` of `of`.
+fn read_area(sbg: &Path, percent: &Arc<AtomicU8>, at: usize, of: usize) -> Option<Area> {
+    let file = File::open(sbg).ok()?;
+    let size = file.metadata().map_or(0, |m| m.len());
+    let file = Wanted::new(file, Arc::downgrade(percent), size, at, of);
+    let (trajectory, _) = trajectory_from_sbg(BufReader::new(file)).ok()?;
     let samples = trajectory.samples();
     let mut sum = [0.0; 3];
     for s in samples {
@@ -135,6 +146,9 @@ fn read_base(path: &Path) -> Option<BaseFile> {
     let header = obs_header(path).ok()?;
     Some(BaseFile {
         antenna_height_m: header.antenna_enu_m.map(|enu| enu[2]),
+        antenna_beside: header
+            .antenna_enu_m
+            .is_some_and(|[e, n, _]| e.hypot(n) > ANTENNA_SAME_M),
         marker: header.marker,
         position: header.approx_ecef_m.map(|p| {
             let g = geodetic(p);
@@ -162,6 +176,22 @@ fn cached<T: Clone, S: PartialEq>(
     (now, value)
 }
 
+/// The report `sbet` writes beside its file.
+pub fn report_of(sbet: &Path) -> PathBuf {
+    let mut name = sbet.file_stem().unwrap_or_default().to_os_string();
+    name.push("_sbet_report.html");
+    sbet.with_file_name(name)
+}
+
+/// How much of the flight its SBET file in use covers, when that is below [`LOW_COVERAGE`].
+pub fn low_coverage(v: &Values, folder: &Path, looks: &Looks) -> Option<f64> {
+    if options::get(v, Field::Source) != "file" {
+        return None;
+    }
+    let coverage = station(v, folder, looks)?.coverage;
+    coverage.filter(|share| *share < LOW_COVERAGE)
+}
+
 /// Reads what the settings of each flight (folder and effective options) need. It can block and
 /// take seconds: not for the UI thread.
 pub fn look(
@@ -169,6 +199,18 @@ pub fn look(
     results: &[Option<PathBuf>],
     rtklib: &str,
     old: &Looks,
+) -> Looks {
+    look_counted(flights, results, rtklib, old, &Arc::default())
+}
+
+/// [`look`] that stores in `percent` how much of the flights' `.sbg` files, the long part, is
+/// behind it.
+pub fn look_counted(
+    flights: &[(PathBuf, Values)],
+    results: &[Option<PathBuf>],
+    rtklib: &str,
+    old: &Looks,
+    percent: &Arc<AtomicU8>,
 ) -> Looks {
     let mut looks = Looks {
         // the rule of the pipeline, which gets the typed folder as `RUSTATION_RTKLIB`
@@ -181,31 +223,34 @@ pub fn look(
     };
     for cloud in results.iter().flatten() {
         let output = {
-            let report = cloud.file_stem().map(|name| {
-                let mut report = name.to_os_string();
-                report.push("_sbet_report.html");
-                cloud.with_file_name(report)
-            });
+            let report = report_of(cloud);
             Output {
                 cloud: std::fs::metadata(cloud)
                     .ok()
                     .filter(|m| m.is_file())
                     .map(|m| (cloud.clone(), m.len())),
-                report: report.filter(|r| r.is_file()),
+                report: Some(report).filter(|r| r.is_file()),
             }
         };
         looks.outputs.insert(cloud.clone(), output);
     }
-    for (folder, v) in flights {
+    for (at, (folder, v)) in flights.iter().enumerate() {
         let source = options::get(v, Field::Source);
         if source != "own" && source != "file" {
             continue;
+        }
+        if source == "file" {
+            let sbet = PathBuf::from(options::get(v, Field::SbetFile));
+            if report_of(&sbet).is_file() {
+                looks.sbet_reports.insert(sbet);
+            }
         }
         let sbg = sbg_of(folder);
         let sbg_stamp = sbg.as_deref().map(stamp).unwrap_or_default();
         let (_, area) = *looks.areas.entry(folder.clone()).or_insert_with(|| {
             cached(old.areas.get(folder), sbg_stamp, || {
-                sbg.as_deref().and_then(read_area)
+                sbg.as_deref()
+                    .and_then(|sbg| read_area(sbg, percent, at, flights.len()))
             })
         });
         if source == "file" {
@@ -449,6 +494,34 @@ pub fn station(v: &Values, folder: &Path, looks: &Looks) -> Option<Station> {
     Some(found)
 }
 
+/// Why a chosen SBET file is not used.
+#[derive(Debug, PartialEq)]
+pub enum SbetRefusal {
+    Unreadable,
+    /// The flight's `.sbg` cannot be read, so there is nothing to compare with.
+    NoFlight,
+    /// The share of the flight it covers, below [`LOW_COVERAGE`].
+    Coverage(f64),
+}
+
+/// Checks the SBET file a user wants the flight in `folder` to use. It reads both: not for the UI
+/// thread.
+pub fn check_sbet_file(folder: &Path, sbet: &str) -> Result<(), SbetRefusal> {
+    let v = Values::from([
+        (Field::Source, "file".to_owned()),
+        (Field::SbetFile, sbet.to_owned()),
+    ]);
+    let flights = [(folder.to_owned(), v.clone())];
+    let looks = look(&flights, &[], "", &Looks::default());
+    let found = station(&v, folder, &looks).unwrap_or_default();
+    match found.coverage {
+        Some(share) if share >= LOW_COVERAGE => Ok(()),
+        Some(share) => Err(SbetRefusal::Coverage(share)),
+        None if !found.problems.is_empty() => Err(SbetRefusal::Unreadable),
+        None => Err(SbetRefusal::NoFlight),
+    }
+}
+
 /// Whether two paths name the same file, also through links.
 pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     path_key(a) == path_key(b)
@@ -563,6 +636,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn loading_refuses_a_file_that_covers_little_of_the_flight() {
+        let root = temp("station-load");
+        std::fs::write(root.join("a.sbg"), sbg()).unwrap();
+        let file = root.join("t.sbet");
+        let path = file.to_str().unwrap();
+        // the flight is four seconds long
+        std::fs::write(&file, sbet(SOW - 10.0, 30)).unwrap();
+        assert_eq!(check_sbet_file(&root, path), Ok(()));
+        // the same file in use: no warning and, without a report beside it, none to open
+        let v = values(&[(Field::Source, "file"), (Field::SbetFile, path)]);
+        let looked = || look(&[(root.clone(), v.clone())], &[], "", &Looks::default());
+        let looks = looked();
+        assert_eq!(low_coverage(&v, &root, &looks), None);
+        assert!(looks.sbet_reports.is_empty());
+        std::fs::write(report_of(&file), "r").unwrap();
+        assert!(looked().sbet_reports.contains(&file));
+        std::fs::write(&file, sbet(SOW + 3.0, 30)).unwrap();
+        assert!(low_coverage(&v, &root, &looked()).is_some());
+        assert!(matches!(
+            check_sbet_file(&root, path),
+            Err(SbetRefusal::Coverage(s)) if s < LOW_COVERAGE
+        ));
+        std::fs::write(&file, [1, 2, 3]).unwrap();
+        assert_eq!(check_sbet_file(&root, path), Err(SbetRefusal::Unreadable));
+        std::fs::remove_file(root.join("a.sbg")).unwrap();
+        assert_eq!(check_sbet_file(&root, path), Err(SbetRefusal::NoFlight));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn the_base_station_is_checked_against_header_and_flight() {
         let root = temp("station-base");
         std::fs::write(root.join("a.sbg"), sbg()).unwrap();
@@ -589,6 +692,7 @@ pub(crate) mod tests {
         assert!(matches!(base.auto, Some(AutoBase::One(_))));
         let file = base.file.unwrap();
         assert_eq!(file.antenna_height_m, Some(1.5));
+        assert!(!file.antenna_beside);
         assert_eq!(file.marker.as_deref(), Some("STATION 1"));
         assert_eq!(base.covers, Some(true));
         assert!(base.position.checked && base.position.same && base.position.far_m.is_none());

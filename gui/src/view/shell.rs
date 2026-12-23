@@ -32,8 +32,42 @@ impl App {
             self.pick = Some(Pick::Import);
             ctx.request_repaint();
         }
+        // both act on the selected flight
+        let selected = self.selected.filter(|_| open);
+        let why = if self.busy() {
+            Some(Text::WhileRunning)
+        } else if self.loading_sbet.is_some() {
+            Some(Text::CheckingFiles)
+        } else if selected.is_none() {
+            Some(Text::SelectFlightFirst)
+        } else {
+            None
+        };
+        let named = |name: Text| match why {
+            Some(why) => format!("{}: {}", name.get(lang), why.get(lang)),
+            None => name.get(lang).to_owned(),
+        };
+        let response = ui
+            .add_enabled_ui(why.is_none(), |ui| {
+                let active = dialog == Some(Kind::Sbet);
+                style::rail_button(ui, Icon::Satellite, &named(Text::GenerateSbet), active)
+            })
+            .inner;
+        if response.clicked() {
+            self.open_dialog(Kind::Sbet, response.id);
+        }
+        let response = ui
+            .add_enabled_ui(why.is_none(), |ui| {
+                style::rail_button(ui, Icon::Trajectory, &named(Text::LoadSbet), false)
+            })
+            .inner;
+        if response.clicked()
+            && let Some(i) = selected
+        {
+            self.pick = Some(Pick::LoadSbet(i));
+            ctx.request_repaint();
+        }
         for (icon, name, kind) in [
-            (Icon::Trajectory, Text::Trajectory, Kind::Trajectory),
             (Icon::Strips, Text::Strips, Kind::Strips),
             (Icon::Palette, Text::Colour, Kind::Colour),
         ] {
@@ -65,7 +99,7 @@ impl App {
             let (i, n) = batch.position();
             text::processing_of(lang, i, n, batch.progress())
         } else if self.tracks.loading() {
-            Text::LoadingTrack.get(lang).to_owned()
+            text::loading_track(lang, self.tracks.overall())
         } else if let Some(fraction) = loading_cloud {
             text::loading_cloud(lang, fraction)
         } else if let Some(said) = self.said(ui.ctx()) {
@@ -190,25 +224,23 @@ impl App {
                     });
                     return;
                 }
-                ui.label(RichText::new(Text::Processing.get(lang)).size(style::FONT_DIALOG));
+                let title = if batch.is_sbet() {
+                    Text::SbetRunning
+                } else {
+                    Text::Processing
+                };
+                ui.label(RichText::new(title.get(lang)).size(style::FONT_DIALOG));
                 let (i, n) = batch.position();
                 ui.label(text::flight_of(lang, i, n));
                 if let (Some(k), Some(p)) = (batch.flight(), &self.project) {
                     ui.strong(&p.flights[k].name);
                 }
                 match batch.step() {
+                    _ if batch.is_sbet() => ui.label(Text::StepTrajectory.get(lang)),
                     (1, 2) => ui.label(Text::StepTrajectory.get(lang)),
                     _ => ui.label(Text::StepCloud.get(lang)),
                 };
-                ui.add(
-                    match batch.progress() {
-                        Some(p) => egui::ProgressBar::new(p / 100.0).show_percentage(),
-                        None => egui::ProgressBar::new(0.0)
-                            .animate(true)
-                            .text(Text::Working.get(lang)),
-                    }
-                    .fill(style::ACCENT),
-                );
+                style::progress(ui, batch.progress(), Text::Working.get(lang));
                 ui.label(text::elapsed(lang, batch.elapsed().as_secs()));
                 if batch.cancelling() {
                     ui.label(Text::Cancelling.get(lang));
