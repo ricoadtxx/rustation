@@ -83,6 +83,9 @@ pub struct PosSummary {
     pub t0: Option<GpsTime>,
     /// Last epoch.
     pub t1: Option<GpsTime>,
+    /// Set by `rnx2rtkp` only: `false` when the previous status file could not be removed, so
+    /// the one at `stat_path` may be stale and must not be read.
+    pub status_fresh: bool,
 }
 
 /// Fields of a data line: week, tow, lat, lon, h, Q, ns, sdn, sde, sdu (sdne, sdeu, sdun follow and
@@ -165,6 +168,7 @@ pub fn summarize(epochs: &[PosEpoch]) -> PosSummary {
         by_quality,
         t0: epochs.iter().map(|e| e.t).min_by_key(|t| t.as_ns()),
         t1: epochs.iter().map(|e| e.t).max_by_key(|t| t.as_ns()),
+        status_fresh: false,
     }
 }
 

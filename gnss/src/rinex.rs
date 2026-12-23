@@ -24,7 +24,7 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 }
 
 /// `> 2026 12 19 02 37 26.3930000  0 47` read as GPST (convbin writes the GPS time system).
-fn parse_epoch(line: &[u8]) -> Option<GpsTime> {
+pub(crate) fn parse_epoch(line: &[u8]) -> Option<GpsTime> {
     let text = std::str::from_utf8(line.get(1..)?).ok()?;
     let mut it = text.split_whitespace();
     let year = it.next()?.parse().ok()?;
@@ -55,7 +55,7 @@ pub(crate) fn parse_stamp(text: &[u8]) -> Option<GpsTime> {
     parse_epoch(format!(">{}", text.replace(['/', ':'], " ")).as_bytes())
 }
 
-fn io_err(path: &Path) -> impl Fn(std::io::Error) -> GnssError + '_ {
+pub(crate) fn io_err(path: &Path) -> impl Fn(std::io::Error) -> GnssError + '_ {
     move |source| GnssError::Io {
         path: path.to_path_buf(),
         source,

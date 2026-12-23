@@ -128,7 +128,7 @@ const FIXED: &[(&str, &str)] = &[
     ("out-solstatic", "all"),
     ("out-nmeaintv1", "0"),
     ("out-nmeaintv2", "0"),
-    ("out-outstat", "off"),
+    ("out-outstat", "residual"),
     ("stats-eratio1", "300"),
     ("stats-eratio2", "300"),
     ("stats-eratio5", "300"),
@@ -260,6 +260,7 @@ mod tests {
             ("ant2-antdele", "0"),
             ("out-solformat", "llh"),
             ("out-timesys", "gpst"),
+            ("out-outstat", "residual"),
             ("out-timeform", "tow"),
         ] {
             assert_eq!(value(&c, k), Some(v), "key {k}");

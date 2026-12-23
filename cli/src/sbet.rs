@@ -18,8 +18,9 @@ use rustation_parse::ys::YsHeader;
 
 use crate::CliError;
 use crate::info::{fail, find_one, open, usage};
-use crate::ppk::{line_stats, parse_args, solve, stage};
+use crate::ppk::{line_stats, parse_args, solve, stage, work_dir};
 use crate::process::Progress;
+use crate::satellite_report::SatData;
 use crate::sbet_report::{
     Base, Exported, Line, Obs, SbetReport, nav_rows, sigma_row, write_report,
 };
@@ -264,6 +265,12 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
             "smrmsg, 10 little-endian 64-bit floats (80 bytes) per smoother epoch: time and estimated standard deviations of position, velocity and attitude.",
         )?,
     ];
+    let sats = SatData::read(
+        &work_dir(a.out)?.join("solution.pos"),
+        solved.status_fresh,
+        &solved.obs,
+        sm.nav.first().zip(sm.nav.last()).map(|(a, b)| (a.t, b.t)),
+    );
     let pdf = write_report(&SbetReport {
         name: out_stem,
         leap_s: solved.leap_s,
@@ -297,6 +304,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         updates: [fw.stats.used, fw.stats.rejected, fw.stats.forced],
         mean_nis: fw.mean_nis(),
         files: &files,
+        sats: &sats,
     });
     std::fs::write(&report_path, pdf).map_err(|e| fail(format!("cannot write the report: {e}")))?;
     report(stage::REPORT);
