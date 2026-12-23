@@ -222,8 +222,6 @@ pub fn mask_path(path: &str) -> String {
 pub struct Page {
     /// Picked in this dialog, and the stored paths: they stay in the list.
     pub extra: Vec<PathBuf>,
-    /// The row shown without a project, which stores nothing.
-    pub looked: Option<usize>,
     asked: Option<Sources>,
     reading: Option<Receiver<Vec<File>>>,
     /// `Some(None)`: the reading thread died.

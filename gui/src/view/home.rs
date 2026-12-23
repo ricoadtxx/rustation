@@ -367,7 +367,7 @@ impl App {
                     } else {
                         Vec::new()
                     };
-                    self.show_project(Ok(project));
+                    self.start_project(project);
                     if !add.is_empty() {
                         self.import(add);
                     }

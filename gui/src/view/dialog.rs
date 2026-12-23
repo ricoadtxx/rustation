@@ -123,6 +123,7 @@ pub(crate) fn parts(ui: &mut egui::Ui, size: egui::Vec2, listed: bool) -> [egui:
 pub struct Before {
     lang: Lang,
     rtklib: String,
+    calibration: Values,
     /// The project's options and each flight's own calibration.
     project: Option<(Values, Vec<Option<Own>>)>,
 }
@@ -172,6 +173,7 @@ impl App {
             self.before = Some(Before {
                 lang: self.settings.lang,
                 rtklib: self.settings.rtklib.clone(),
+                calibration: self.settings.calibration.clone(),
                 project: self.project.as_ref().map(|p| {
                     let own = p.flights.iter().map(|f| f.calib.clone()).collect();
                     (p.options.clone(), own)
@@ -192,6 +194,7 @@ impl App {
         };
         self.settings.lang = before.lang;
         self.settings.rtklib = before.rtklib;
+        self.settings.calibration = before.calibration;
         if let (Some(project), Some((options, own))) = (&mut self.project, before.project) {
             project.options = options;
             for (flight, calib) in project.flights.iter_mut().zip(own) {
@@ -599,6 +602,42 @@ mod tests {
         let project = saved();
         assert_eq!(project.options.len(), 2);
         assert!(project.flights[0].calib.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_calibration_chosen_at_home_is_kept_and_starts_new_projects() {
+        let dir = std::env::temp_dir().join(format!("rustation-home-calib-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.yaml");
+        let mut app = App {
+            settings_path: Some(path.clone()),
+            ..Default::default()
+        };
+        let from = egui::Id::unique("from");
+        let file = dir.join("a.profile");
+        let choose = |app: &mut App| {
+            app.open_dialog(Kind::Settings, from);
+            app.store_calibration(Field::CalibFolder, Some(file.clone()));
+        };
+        choose(&mut app);
+        app.close_dialog();
+        assert!(app.settings.calibration.is_empty(), "not without Save");
+
+        choose(&mut app);
+        // what the Save button does
+        app.before = None;
+        app.close_dialog();
+        // the application starts again
+        app.settings = rustation_gui::settings::Settings::load(&path).unwrap();
+        let project = dir.join("p");
+        app.start_project(Project::create(&project, "p").unwrap());
+        let wanted = Values::from([(Field::CalibFolder, file.to_str().unwrap().to_owned())]);
+        assert_eq!(Project::open(&project).unwrap().options, wanted);
+
+        // a choice in the project stays there
+        app.store_calibration(Field::CalibFolder, None);
+        assert_eq!(app.settings.calibration, wanted);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

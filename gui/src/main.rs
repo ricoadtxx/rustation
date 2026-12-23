@@ -317,6 +317,13 @@ impl App {
         }
     }
 
+    /// Shows a project just made, with the calibration files chosen for new ones.
+    fn start_project(&mut self, mut project: Project) {
+        project.options.extend(self.settings.calibration.clone());
+        self.show_project(Ok(project));
+        self.save_project();
+    }
+
     fn import(&mut self, folders: Vec<PathBuf>) {
         let lang = self.settings.lang;
         let Some(project) = &mut self.project else {
