@@ -74,6 +74,8 @@ Setiap proyek disimpan sebagai `<nama proyek>.rstn` di folder proyek. Berkas itu
 
 Begitu sebuah penerbangan dipilih, trajektorinya digambar di tampilan 3D, dibaca dari berkas `.sbg`. Tidak perlu memproses dulu. Trajektori penerbangan lain di zona UTM yang sama tampil sebagai garis redup.
 
+Penerbangan yang areanya lebih dari 1 km dari penerbangan lain di proyek diberi peringatan beserta jaraknya: mungkin folder dari lokasi lain ikut terpilih. Bila ukuran kelompoknya sama, misalnya hanya ada dua penerbangan, semuanya diberi peringatan karena aplikasi tidak tahu mana yang benar. Penerbangan di zona UTM lain juga diberi tanda. Keduanya hanya peringatan; penerbangan tetap bisa diproses.
+
 - Di bawah penerbangan di panel kiri ada jalur surveinya (J01, J02 ...) dan grup tertutup **Transit** (T01 ...: belokan dan transit). Klik satu jalur di sana atau di tampilan 3D untuk menampilkannya sendiri; klik lagi atau tekan Escape untuk menampilkan semua. Bila point cloud sudah dimuat, hanya titik jalur itu yang tersisa.
 - **Timeline** di bawah tampilan 3D punya penanda waktu merah: klik atau seret di sumbu waktu, atau pakai tombol panah (1 detik, 10 detik dengan Shift). Titik merah menunjukkan posisinya di trajektori. Tanpa jalur terpilih hanya sumbu waktu seluruh penerbangan yang tampil.
 - Kartu **Info penerbangan** di kanan atas berisi angka-angka penerbangan. Bilah di atas tengah berisi ikon tampak atas, perspektif, paskan, grid tanah, warna titik, dan ukuran titik; arahkan mouse untuk melihat namanya. Bilah di dasar jendela menunjukkan yang sedang dikerjakan program.
@@ -190,7 +192,7 @@ Angka di **Hasil** (nama angka berbahasa Inggris):
 
 Setelah setiap proses dengan berkas GCP, periksa `gcp_used` dan, dengan strip adjustment, `adjust_gcp_used`: keduanya harus di atas 0 dan sama dengan jumlah titik di berkas. GCP yang titik di sekitarnya terlalu sedikit dilewati tanpa galat. Angka 0 biasanya berarti zona UTM salah, kolom X dan Y tertukar, atau titik di luar area terbang; dengan `adjust_gcp_used: 0` tinggi **tidak** diikat ke GCP mana pun.
 
-Tampilan 3D menampilkan hasil semua penerbangan proyek yang selesai, bersama-sama. Batas 5 juta titik yang ditampilkan dibagi di antara mereka. Penerbangan di zona UTM yang berbeda dari penerbangan terpilih tidak ikut tampil. Perbedaan tinggi antar penerbangan tidak dikoreksi. Saat satu jalur ditampilkan sendiri, penerbangan lain disembunyikan.
+Tampilan 3D menampilkan hasil semua penerbangan proyek yang selesai, bersama-sama. Batas 5 juta titik yang ditampilkan dibagi di antara mereka. Penerbangan di zona UTM yang berbeda dari penerbangan terpilih tidak ikut tampil. Perbedaan tinggi antar penerbangan hanya dikoreksi oleh strip adjustment. Saat satu jalur ditampilkan sendiri, penerbangan lain disembunyikan.
 
 Di tampilan 3D, ikon di atas adalah **Tampak atas**, **Perspektif**, **Paskan**, dan **Grid tanah**, diikuti menu warna titik (tinggi, intensitas, jalur terbang, nomor return, atau RGB) dan menu ukuran titik (otomatis, 1 px, atau 2 px). Klik satu jalur untuk menampilkannya sendiri; **Tampilkan semua** di timeline mengembalikan.
 

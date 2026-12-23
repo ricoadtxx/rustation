@@ -463,6 +463,10 @@ texts! {
         "\"Jalankan\" memproses semuanya lagi. Penerbangan yang tidak bertampalan disesuaikan sendiri.",
         "\"Run\" processes all of them again. A flight that overlaps no other is adjusted on its own."
     ),
+    OtherZone => (
+        "Zona UTM berbeda, tidak tampil bersama penerbangan lain.",
+        "In another UTM zone: not shown together with the other flights."
+    ),
     OpenJointReport => ("Buka laporan gabungan", "Open combined report"),
     PhaseCollect => (
         "Langkah: mengumpulkan data strip",
@@ -1786,6 +1790,18 @@ pub fn far_from_header(lang: Lang, metres: f64) -> String {
     match lang {
         Lang::Id => format!("Peringatan: {km:.1} km dari posisi di header RINEX."),
         Lang::En => format!("Warning: {km:.1} km from the position in the RINEX header."),
+    }
+}
+
+pub fn flight_apart(lang: Lang, metres: f64) -> String {
+    let km = metres / 1000.0;
+    match lang {
+        Lang::Id => {
+            format!("Terpisah {km:.1} km dari penerbangan lain. Periksa apakah folder ini benar.")
+        }
+        Lang::En => {
+            format!("{km:.1} km apart from the other flights. Check that this is the right folder.")
+        }
     }
 }
 

@@ -15,6 +15,7 @@ use rustation_time::GpsTime;
 
 use crate::edits::{self, Edit};
 use crate::job::Wake;
+use crate::tolerance::FLIGHTS_APART_M;
 use crate::viewer::WakeOnDrop;
 
 /// Spacing of the polyline: fine enough that turns stay smooth.
@@ -48,12 +49,82 @@ pub struct TrackSegment {
 #[derive(Clone)]
 pub struct Track {
     pub epsg: u32,
+    pub area: Area,
     /// Strictly increasing in time; holds every segment boundary.
     pub points: Arc<Vec<TrackPoint>>,
     /// The segments as detected.
     pub auto: Arc<Vec<TrackSegment>>,
     /// The segments shown: [`Self::auto`] with the user's edits, index for index.
     pub segments: Vec<TrackSegment>,
+}
+
+/// The latitudes and longitudes flown over, radians: least and largest. A position, so no `Debug`.
+#[derive(Clone, Copy)]
+pub struct Area {
+    lat: [f64; 2],
+    lon: [f64; 2],
+}
+
+impl Area {
+    /// About how far the nearest edges are apart, metres; 0 when they overlap.
+    fn gap_m(&self, o: &Self) -> f64 {
+        const EARTH_M: f64 = 6.371e6;
+        let gap = |a: [f64; 2], b: [f64; 2]| (b[0] - a[1]).max(a[0] - b[1]).max(0.0);
+        let lat = (self.lat[0] + o.lat[0]) / 2.0;
+        let (n, e) = (gap(self.lat, o.lat), gap(self.lon, o.lon) * lat.cos());
+        EARTH_M * n.hypot(e)
+    }
+}
+
+/// Why a flight may not belong to the others of its project.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Apart {
+    /// Metres to the nearest flight that is not beside it.
+    pub far_m: Option<f64>,
+    pub other_zone: bool,
+}
+
+/// Compares the flights whose track is known. Those beside each other (up to
+/// [`FLIGHTS_APART_M`]) form a group, and every flight outside the largest group is far; of equally
+/// large groups none is the right one, so all are. The same goes for UTM zones.
+pub fn apart(tracks: &[Option<Arc<Track>>]) -> Vec<Apart> {
+    let known: Vec<(usize, &Track)> = (tracks.iter().enumerate())
+        .filter_map(|(i, t)| Some((i, t.as_deref()?)))
+        .collect();
+    let gap = |a: usize, b: usize| known[a].1.area.gap_m(&known[b].1.area);
+    let mut group: Vec<usize> = (0..known.len()).collect();
+    for a in 0..known.len() {
+        for b in 0..a {
+            if group[a] != group[b] && gap(a, b) <= FLIGHTS_APART_M {
+                let (from, to) = (group[a], group[b]);
+                group
+                    .iter_mut()
+                    .filter(|g| **g == from)
+                    .for_each(|g| *g = to);
+            }
+        }
+    }
+    let zones: Vec<u32> = known.iter().map(|k| k.1.epsg).collect();
+    let mut out = vec![Apart::default(); tracks.len()];
+    for (k, &(i, _)) in known.iter().enumerate() {
+        let others = (0..known.len()).filter(|&o| group[o] != group[k]);
+        out[i] = Apart {
+            far_m: (!main_group(&group, k))
+                .then(|| others.map(|o| gap(k, o)).fold(f64::INFINITY, f64::min)),
+            other_zone: !main_group(&zones, k),
+        };
+    }
+    out
+}
+
+/// Whether item `k` is in the one largest set of equal items.
+fn main_group<T: Ord + Copy>(items: &[T], k: usize) -> bool {
+    let mut sizes = BTreeMap::new();
+    for item in items {
+        *sizes.entry(*item).or_insert(0) += 1;
+    }
+    let own = sizes.remove(&items[k]);
+    sizes.values().all(|&n| Some(n) < own)
 }
 
 impl std::fmt::Debug for Track {
@@ -107,12 +178,20 @@ impl Track {
         let mut bounds: Vec<GpsTime> = segments.iter().map(|s| s.t1).collect();
         bounds.sort_unstable();
         let mut points: Vec<TrackPoint> = Vec::new();
+        let mut area = Area {
+            lat: [f64::INFINITY, f64::NEG_INFINITY],
+            lon: [f64::INFINITY, f64::NEG_INFINITY],
+        };
         for s in traj.samples() {
             let due = points
                 .last()
                 .is_none_or(|p| s.t.as_ns() - p.t.as_ns() >= DECIMATE_NS);
             if due || s.t == t1 || bounds.binary_search(&s.t).is_ok() {
-                let p = utm.forward(&ecef_to_geodetic(&s.position));
+                let g = ecef_to_geodetic(&s.position);
+                for (range, v) in [(&mut area.lat, g.lat_rad), (&mut area.lon, g.lon_rad)] {
+                    *range = [range[0].min(v), range[1].max(v)];
+                }
+                let p = utm.forward(&g);
                 points.push(TrackPoint {
                     t: s.t,
                     pos: [p.easting_m, p.northing_m, p.h_m],
@@ -121,6 +200,7 @@ impl Track {
         }
         let mut track = Self {
             epsg: utm.epsg(),
+            area,
             points: Arc::new(points),
             auto: Arc::default(),
             segments: Vec::new(),
@@ -170,6 +250,7 @@ impl Track {
         });
         Some(Self {
             epsg,
+            area: self.area,
             points: Arc::new(points.collect()),
             auto: Arc::clone(&self.auto),
             segments: self.segments.clone(),
@@ -635,6 +716,34 @@ pub(crate) mod tests {
             assert!(distance(a.pos, b.pos) < 1e-6);
         }
         assert!(track.in_zone(32634).is_none() && track.in_zone(4326).is_none());
+    }
+
+    #[test]
+    fn flights_away_from_the_others_are_found() {
+        // 600 m flown north, moved by `km` to the north
+        let at = |km: f64| {
+            let mut t = two_lines();
+            t.area.lat = t.area.lat.map(|v| v + km * 1000.0 / 6.371e6);
+            Some(Arc::new(t))
+        };
+        let far = |tracks: &[Option<Arc<Track>>]| -> Vec<Option<i32>> {
+            let km = |a: &Apart| a.far_m.map(|m| (m / 100.0).round() as i32);
+            apart(tracks).iter().map(km).collect()
+        };
+        assert!(far(&[]).is_empty());
+        assert_eq!(far(&[at(0.0)]), [None]);
+        // a chain of neighbours is one site; an unread track is not judged
+        assert_eq!(far(&[at(0.0), None, at(1.2), at(2.4)]), [None; 4]);
+        // 12 km less the 300 m of the flight itself
+        assert_eq!(far(&[at(0.0), at(1.0), at(13.0)]), [None, None, Some(117)]);
+        assert_eq!(far(&[at(0.0), at(12.0)]), [Some(117), Some(117)]);
+
+        let mut other = two_lines().in_zone(32633).unwrap();
+        other.area.lat = two_lines().area.lat;
+        let found = apart(&[at(0.0), at(0.0), Some(Arc::new(other))]);
+        let zones: Vec<_> = found.iter().map(|a| a.other_zone).collect();
+        assert_eq!(zones, [false, false, true]);
+        assert!(found.iter().all(|a| a.far_m.is_none()));
     }
 
     #[test]

@@ -804,8 +804,12 @@ impl Batch {
 
     /// What a joint run is doing; `None` for a flight on its own.
     pub fn phase(&self) -> Option<Phase> {
-        self.joint.as_ref()?;
-        Some(match &self.active.as_ref()?.0 {
+        let active = &self.active.as_ref()?.0;
+        // the joint run is over once its work folder is being removed
+        if self.joint.is_none() && !matches!(active, Active::Clean(..)) {
+            return None;
+        }
+        Some(match active {
             Active::Flight(c) if c.job.apply.is_some() => Phase::Collect,
             Active::Flight(_) => Phase::Write,
             Active::Solve => Phase::Adjust,
