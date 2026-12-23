@@ -14,6 +14,8 @@ pub mod settings;
 pub mod station;
 pub mod strip_report;
 pub mod style;
+#[cfg(test)]
+mod testfiles;
 pub mod text;
 pub mod tolerance;
 pub mod track;

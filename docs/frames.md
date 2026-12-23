@@ -79,14 +79,14 @@ Di (0°, 0°): N = +Z, E = +Y, D = −X (tes `r_ne_columns_at_a_known_point`). T
 Pose untuk georeferensi berasal dari EKF real-time di `.sbg` (`geo::trajectory`), bukan dari PPK. Satu sampel = pasangan EKF_NAV dan EKF_EULER dengan waktu perangkat identik (pada kedua penerbangan 100% berpasangan, 50 Hz).
 
 - **Waktu:** waktu perangkat di-unwrap dengan satu `DeviceClock`, lalu dipetakan ke GPST oleh `ClockModel::fit` (sama seperti `rustation info`).
-- **Filter mode:** hanya sampel dengan `solution_status & 0xF == 4` pada KEDUA pesan. Arti nilai 4 (navigasi penuh) [asumsi dari dokumentasi SBG; halaman manual belum dikutip]. Pada sample1 85213 dari 85535 pasangan diterima, pada sample2 99403 dari 99779; sisanya mode 1 sampai 2 saat start-up.
+- **Filter mode:** hanya sampel dengan `solution_status & 0xF == 4` pada KEDUA pesan. Arti nilai 4 (navigasi penuh) [asumsi dari dokumentasi SBG; halaman manual belum dikutip]. Pada sample1 85213 dari 85535 pasangan diterima, pada sample6 99403 dari 99779; sisanya mode 1 sampai 2 saat start-up.
 - **Posisi:** lintang, bujur, dan tinggi ellipsoid (lihat bagian Posisi) diubah ke ECEF.
 - **Interpolasi:** posisi linear di ECEF, sikap dengan slerp (jalur terpendek, sehingga yaw 179° ke −179° melewati 180°). `R_ne` dihitung dari posisi hasil interpolasi. Tepat di waktu sampel, hasilnya sampel itu.
 - **Celah:** bila dua sampel pengapit berjarak lebih dari `MAX_GAP_NS` = 50 ms (toleransi disetujui pemilik, 2026-12-21; langkah EKF 20 ms), atau waktu di luar rentang, `pose` mengembalikan `None`.
 
 Pengukuran sekali (tes data `geo/tests/trajectory_data.rs`, bukan jaminan):
 
-| | sample1 | sample2 |
+| | sample1 | sample6 |
 |---|---|---|
 | Selisih kecepatan: (Δposisi ECEF / Δt, diputar ke NED di titik tengah) dikurangi rata-rata kecepatan NED EKF; median | 0,0022 m/s | 0,0021 m/s |
 | persentil ke-90 | 0,038 m/s | 0,024 m/s |
@@ -119,7 +119,7 @@ h(x) = r_imu + C_eb l_b      →   H = [I, 0, −[C l_b]×, 0, 0]
 Tanda `F` diuji terhadap propagasi nonlinear (`transition_matrix_matches_the_nonlinear_propagation`).
 
 - **Lever arm `l_b`** dari `.ys`: IMU ke antena, frame badan FRD. [asumsi] sampai langkah 4d.
-- **Frame IMU = frame badan EKF SBG:** [konsisten data 4a]. Sudut antara rata-rata gaya spesifik pada jendela 5 s yang tenang (gyro rata-rata < 1 °/s, norma gaya ≈ g) dan `R_bn · (0, 0, −1)` dari sikap EKF: median 0,96° (sample1, 189 jendela) dan 1,26° (sample2, 124 jendela), maksimum 4,6° dan 4,3°; batas tes 2° pada median. Salah pemetaan sumbu memberi puluhan derajat. Sisa ~1° berasal dari percepatan nyata (angin, manuver) pada jendela yang dipilih, bukan dari kesalahan sumbu; belum dipisahkan.
+- **Frame IMU = frame badan EKF SBG:** [konsisten data 4a]. Sudut antara rata-rata gaya spesifik pada jendela 5 s yang tenang (gyro rata-rata < 1 °/s, norma gaya ≈ g) dan `R_bn · (0, 0, −1)` dari sikap EKF: median 0,96° (sample1, 189 jendela) dan 1,26° (sample6, 124 jendela), maksimum 4,6° dan 4,3°; batas tes 2° pada median. Salah pemetaan sumbu memberi puluhan derajat. Sisa ~1° berasal dari percepatan nyata (angin, manuver) pada jendela yang dipilih, bukan dari kesalahan sumbu; belum dipisahkan.
 
 ## Smoother RTS (ins, langkah 4b)
 
@@ -132,7 +132,7 @@ s_k   = A_k (s_{k+1} + dx_{k+1})             galat terhaluskan relatif prior k+1
 P_k^s = P_k+ + A_k (P_{k+1}^s − P_{k+1}-) A_kᵀ
 ```
 
-Koreksi `s` diterapkan seperti pembaruan filter (`r += δr`, `C = exp([ψ]×) C`, dst.). Filter maju juga menulis catatan *node* periodik tiap `RTS_NODE_S` = 0,2 s bila tidak ada pembaruan (`dx = 0`, `P- = P+`, Φ terakumulasi), sehingga RTS melewati celah GNSS dengan titik rapat. Pada laju IMU, koreksi untuk sampel di `[t_k, t_{k+1})` (catatan berurutan, paling jauh 0,2 s) diinterpolasi linear antara `s_k` (relatif nominal sesudah `k`) dan `s_{k+1} + dx_{k+1}` (relatif prior `k+1`, ujung rantai nominal yang sama). Sampel sebelum epoch pertama memakai `s_0 + dx_0`; sampel dari epoch terakhir tidak berubah. [shortcut: interpolasi linear antar node, bukan propagasi terhaluskan; tingkatkan bila 4d menunjukkan galat di antara node.] Memori: sekitar 5,8 KB per catatan (sample1 8516 catatan = 47 MiB, sample2 9932 = 55 MiB).
+Koreksi `s` diterapkan seperti pembaruan filter (`r += δr`, `C = exp([ψ]×) C`, dst.). Filter maju juga menulis catatan *node* periodik tiap `RTS_NODE_S` = 0,2 s bila tidak ada pembaruan (`dx = 0`, `P- = P+`, Φ terakumulasi), sehingga RTS melewati celah GNSS dengan titik rapat. Pada laju IMU, koreksi untuk sampel di `[t_k, t_{k+1})` (catatan berurutan, paling jauh 0,2 s) diinterpolasi linear antara `s_k` (relatif nominal sesudah `k`) dan `s_{k+1} + dx_{k+1}` (relatif prior `k+1`, ujung rantai nominal yang sama). Sampel sebelum epoch pertama memakai `s_0 + dx_0`; sampel dari epoch terakhir tidak berubah. [shortcut: interpolasi linear antar node, bukan propagasi terhaluskan; tingkatkan bila 4d menunjukkan galat di antara node.] Memori: sekitar 5,8 KB per catatan (sample1 8516 catatan = 47 MiB, sample6 9932 = 55 MiB).
 
 **Sigma di NED:** posisi dan kecepatan diputar dengan `R_neᵀ`. Galat sikap `ψ` (ECEF) menjadi rotasi galat badan `ε_b = C_ebᵀ ψ` (dari `C_benar = (I+[ψ]×)C = C(I+[ε_b]×)`), lalu sudut Euler ZYX: `[dφ, dθ, dψ] = T ε_b`, `T = [[1, sinφ tanθ, cosφ tanθ], [0, cosφ, −sinφ], [0, sinφ/cosθ, cosφ/cosθ]]`. Diuji: rotasi murni di sekitar bawah-lokal menjadi galat heading murni.
 

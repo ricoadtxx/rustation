@@ -1672,6 +1672,10 @@ pub fn problem(lang: Lang, problem: Problem) -> String {
             "folder penerbangan memuat lebih dari satu berkas observasi RINEX; pilih salah satu",
             "the flight folder holds more than one RINEX observation file; choose one",
         ),
+        Problem::ManySharedBaseObs => (
+            "lebih dari satu berkas observasi RINEX dari penerbangan lain cocok; pilih salah satu",
+            "more than one RINEX observation file of the other flights fits; choose one",
+        ),
         Problem::LatSign(true) => (
             "seharusnya negatif (selatan) menurut header RINEX",
             "should be negative (south) according to the RINEX header",
@@ -1749,6 +1753,17 @@ pub fn coverage(lang: Lang, share: f64, low: bool) -> String {
         "Check the file: points outside that time are not written.",
     );
     format!("{all} {hint}")
+}
+
+/// The base file a flight takes from the folder of another one.
+pub fn shared_base(lang: Lang, file: &str, folder: &str) -> String {
+    format!(
+        "{}: {file} (folder {folder})",
+        lang.pick(
+            "Berkas base dari penerbangan lain",
+            "Base file from another flight"
+        )
+    )
 }
 
 pub fn antenna_header(lang: Lang, metres: f64) -> String {
@@ -1969,6 +1984,8 @@ mod tests {
                 problem(lang, Problem::LatSign(true)),
                 problem(lang, Problem::LonSign(false)),
                 problem(lang, Problem::ManyBaseObs),
+                problem(lang, Problem::ManySharedBaseObs),
+                shared_base(lang, "f", "d"),
             ]
             .into_iter()
             .chain(Field::ALL.iter().map(|&f| field_label(lang, f).to_owned()))
