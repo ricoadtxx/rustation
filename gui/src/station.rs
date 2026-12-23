@@ -64,12 +64,16 @@ pub struct BaseFile {
     span: Option<Span>,
 }
 
-/// The base file the pipeline would take when none is chosen.
+/// The base file taken when none is chosen.
 #[derive(Clone, PartialEq, Eq)]
 pub enum AutoBase {
     One(String),
     None,
     Many,
+    /// The folder has none; exactly one file of another flight fits this one.
+    Shared(String),
+    /// The folder has none; several files of the other flights fit.
+    ManyShared,
 }
 
 /// The result of a flight on disk.
@@ -158,6 +162,57 @@ fn read_base(path: &Path) -> Option<BaseFile> {
     })
 }
 
+fn read_base_cached<'a>(
+    bases: &'a mut BTreeMap<String, (Stamp, Option<BaseFile>)>,
+    old: &Looks,
+    path: String,
+) -> Option<&'a BaseFile> {
+    let entry = bases.entry(path).or_insert_with_key(|path| {
+        let now = stamp(Path::new(path));
+        cached(old.bases.get(path), now, || read_base(Path::new(path)))
+    });
+    entry.1.as_ref()
+}
+
+fn covers(file: Span, flight: Span) -> bool {
+    file.0 <= flight.0 && file.1 >= flight.1
+}
+
+/// The base file of the `others` folders that observed the whole flight from within
+/// [`LONG_BASELINE_M`], when there is exactly one.
+fn shared_base(
+    area: Area,
+    others: &[PathBuf],
+    bases: &mut BTreeMap<String, (Stamp, Option<BaseFile>)>,
+    old: &Looks,
+) -> AutoBase {
+    let centre = geodetic(area.centre);
+    let centre = (centre.lat_rad, centre.lon_rad);
+    let mut usable: Vec<String> = Vec::new();
+    for path in others
+        .iter()
+        .flat_map(|folder| find_base_obs(folder).unwrap_or_default())
+    {
+        let Ok(path) = path.into_os_string().into_string() else {
+            continue;
+        };
+        let fits = read_base_cached(bases, old, path.clone()).is_some_and(|b| {
+            b.span.is_some_and(|span| covers(span, area.span))
+                && b.position
+                    .is_some_and(|p| distance_m(p, centre) <= LONG_BASELINE_M)
+        });
+        let new = |u: &String| !same_file(Path::new(u), Path::new(&path));
+        if fits && usable.iter().all(new) {
+            usable.push(path);
+        }
+    }
+    match usable.pop() {
+        Some(one) if usable.is_empty() => AutoBase::Shared(one),
+        Some(_) => AutoBase::ManyShared,
+        None => AutoBase::None,
+    }
+}
+
 /// The span the pipeline would give the file (`process --trajectory`).
 fn read_sbet_span(path: &Path, near: GpsTime) -> Option<Span> {
     let records = read_sbet(BufReader::new(File::open(path).ok()?)).ok()?;
@@ -212,17 +267,19 @@ pub fn look(
     rtklib: &str,
     old: &Looks,
 ) -> Looks {
-    look_counted(flights, results, rtklib, old, &Arc::default())
+    look_counted(flights, results, rtklib, old, &Arc::default(), &[])
 }
 
 /// [`look`] that stores in `percent` how much of the flights' `.sbg` files, the long part, is
-/// behind it.
+/// behind it. A flight whose folder has no base file may take one from the `others` folders; give
+/// them only when the found path is passed on to the pipeline.
 pub fn look_counted(
     flights: &[(PathBuf, Values)],
     results: &[Option<PathBuf>],
     rtklib: &str,
     old: &Looks,
     percent: &Arc<AtomicU8>,
+    others: &[PathBuf],
 ) -> Looks {
     let mut looks = Looks {
         // the rule of the pipeline, which gets the typed folder as `RUSTATION_RTKLIB`
@@ -288,20 +345,19 @@ pub fn look_counted(
                     .into_string()
                     .map_or(AutoBase::None, AutoBase::One),
                 (Some(_), Some(_)) => AutoBase::Many,
-                _ => AutoBase::None,
+                _ => area.map_or(AutoBase::None, |area| {
+                    shared_base(area, others, &mut looks.bases, old)
+                }),
             };
             looks.auto.insert(folder.clone(), auto.clone());
             match auto {
-                AutoBase::One(path) => path,
+                AutoBase::One(path) | AutoBase::Shared(path) => path,
                 _ => continue,
             }
         } else {
             typed.to_owned()
         };
-        looks.bases.entry(path).or_insert_with_key(|path| {
-            let now = stamp(Path::new(path));
-            cached(old.bases.get(path), now, || read_base(Path::new(path)))
-        });
+        read_base_cached(&mut looks.bases, old, path);
     }
     looks
 }
@@ -462,13 +518,19 @@ pub fn station(v: &Values, folder: &Path, looks: &Looks) -> Option<Station> {
     };
     let path = match &auto {
         None => Some(typed.to_owned()),
-        Some(AutoBase::One(path)) => Some(path.clone()),
+        Some(AutoBase::One(path) | AutoBase::Shared(path)) => Some(path.clone()),
         Some(AutoBase::None) => {
             found.problems.push((Field::BaseObs, Problem::NoBaseObs));
             None
         }
         Some(AutoBase::Many) => {
             found.problems.push((Field::BaseObs, Problem::ManyBaseObs));
+            None
+        }
+        Some(AutoBase::ManyShared) => {
+            found
+                .problems
+                .push((Field::BaseObs, Problem::ManySharedBaseObs));
             None
         }
     };
@@ -492,7 +554,7 @@ pub fn station(v: &Values, folder: &Path, looks: &Looks) -> Option<Station> {
         .as_ref()
         .and_then(|f| f.span)
         .zip(area)
-        .map(|((first, last), area)| first <= area.span.0 && last >= area.span.1);
+        .map(|(span, area)| covers(span, area.span));
     let baseline_m = typed
         .zip(centre)
         .map(|(typed, centre)| distance_m((typed.0.to_radians(), typed.1.to_radians()), centre));
@@ -544,46 +606,7 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
 pub(crate) mod tests {
     use super::*;
     use crate::project::tests::temp;
-    use rustation_parse::sbg::{MSG_EKF_EULER, MSG_EKF_NAV, MSG_UTC_TIME, crc16};
-
-    /// A `.sbg` of four seconds at a made-up place (10 N, 20 E), 2026-01-05 00:00 UTC.
-    fn sbg() -> Vec<u8> {
-        let frame = |msg: u8, payload: &[u8]| {
-            let mut f = vec![0xFF, 0x5A, msg, 0];
-            f.extend((payload.len() as u16).to_le_bytes());
-            f.extend(payload);
-            f.extend(crc16(&f[2..]).to_le_bytes());
-            f.push(0x33);
-            f
-        };
-        let mut out = Vec::new();
-        for s in 0..5u32 {
-            let us = (s * 1_000_000).to_le_bytes();
-            let mut utc = us.to_vec();
-            // clock valid, UTC accurate, a time reference
-            utc.extend(0x00a7u16.to_le_bytes());
-            utc.extend(2026u16.to_le_bytes());
-            utc.extend([1, 5, 0, 0, s as u8]);
-            utc.extend(0u32.to_le_bytes());
-            utc.extend(((86_400 + 18 + s) * 1000).to_le_bytes());
-            utc.extend([0; 12]);
-            out.extend(frame(MSG_UTC_TIME, &utc));
-            let mut nav = us.to_vec();
-            nav.extend([0; 24]);
-            for v in [10.0f64, 20.0, 100.0] {
-                nav.extend(v.to_le_bytes());
-            }
-            nav.extend([0; 16]);
-            // full navigation mode
-            nav.extend(4u32.to_le_bytes());
-            out.extend(frame(MSG_EKF_NAV, &nav));
-            let mut euler = us.to_vec();
-            euler.extend([0; 24]);
-            euler.extend(4u32.to_le_bytes());
-            out.extend(frame(MSG_EKF_EULER, &euler));
-        }
-        out
-    }
+    use crate::testfiles::{rinex, sbg};
 
     fn sbet(from_sow: f64, seconds: u32) -> Vec<u8> {
         (0..=seconds)
@@ -593,20 +616,6 @@ pub(crate) mod tests {
                 x.into_iter().flat_map(f64::to_le_bytes).collect::<Vec<_>>()
             })
             .collect()
-    }
-
-    fn rinex(ecef: [f64; 3]) -> String {
-        let line = |body: String, label: &str| format!("{body:<60}{label}\n");
-        let xyz = ecef.map(|v| format!("{v:14.4}")).concat();
-        line("STATION 1".into(), "MARKER NAME")
-            + &line(xyz, "APPROX POSITION XYZ")
-            + &line(
-                format!("{:14.4}{:14.4}{:14.4}", 1.5, 0.0, 0.0),
-                "ANTENNA: DELTA H/E/N",
-            )
-            + &line(String::new(), "END OF HEADER")
-            + "> 2026 01 04 00 00  0.0000000  0  0\n"
-            + "> 2026 01 06 00 00  0.0000000  0  0\n"
     }
 
     fn values(list: &[(Field, &str)]) -> Values {
@@ -734,6 +743,62 @@ pub(crate) mod tests {
 
     fn rad(lat: f64, lon: f64) -> (f64, f64) {
         (lat.to_radians(), lon.to_radians())
+    }
+
+    #[test]
+    fn a_flight_without_a_base_file_takes_the_one_that_fits_of_another() {
+        let root = temp("station-shared");
+        let [own, a, b] = ["own", "a", "b"].map(|n| root.join(n));
+        for folder in [&own, &a, &b] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(own.join("f.sbg"), sbg()).unwrap();
+        let at = |lat: f64| {
+            let p = Geodetic {
+                lat_rad: lat.to_radians(),
+                lon_rad: 20f64.to_radians(),
+                h_m: 0.0,
+            }
+            .to_ecef();
+            rinex([p.x(), p.y(), p.z()])
+        };
+        let v = values(&[(Field::Source, "own")]);
+        let others = [own.clone(), a.clone(), b.clone()];
+        let looked = |others: &[PathBuf]| {
+            let flights = [(own.clone(), v.clone())];
+            let old = Looks::default();
+            let looks = look_counted(&flights, &[], "", &old, &Arc::default(), others);
+            station(&v, &own, &looks).unwrap()
+        };
+        let auto = |got: &Station| got.base.as_ref().unwrap().auto.clone();
+        let refused = |text: &str| {
+            std::fs::write(a.join("x.26o"), text).unwrap();
+            let got = looked(&others);
+            assert!(got.problems == [(Field::BaseObs, Problem::NoBaseObs)]);
+        };
+        refused("");
+        // observations that end before the flight does
+        refused(&at(10.0).replace("> 2026 01 06", "> 2026 01 05"));
+        // about 111 km away
+        refused(&at(11.0));
+        refused(&rinex([0.0; 3]));
+
+        std::fs::write(a.join("x.26o"), at(10.0)).unwrap();
+        let file = a.join("x.26o").to_str().unwrap().to_owned();
+        // the same folder twice is still one file
+        let got = looked(&[a.clone(), a.clone()]);
+        assert!(got.problems.is_empty() && auto(&got) == Some(AutoBase::Shared(file)));
+        assert_eq!(got.base.unwrap().covers, Some(true));
+        // without the other folders, as for Process, it blocks
+        assert!(looked(&[]).problems == [(Field::BaseObs, Problem::NoBaseObs)]);
+
+        std::fs::write(b.join("y.26o"), at(10.0)).unwrap();
+        let got = looked(&others);
+        assert!(got.problems == [(Field::BaseObs, Problem::ManySharedBaseObs)]);
+
+        std::fs::write(own.join("z.obs"), at(10.0)).unwrap();
+        assert!(matches!(auto(&looked(&others)), Some(AutoBase::One(_))));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -17,7 +17,7 @@ Unit sensor: serial disamarkan (`<serial>`). Serial pemindai dianggap sensitif d
 | `calibration/LiDAR/<serial>_Onboard_calibration.profile` | 4165 | Kalibrasi LiDAR (mounting, lever arm, boresight per beam) |
 | `calibration/Camera/<serial>_Embedded_calibration.camera` | 728 | Kalibrasi kamera bawaan |
 
-Berlaku untuk kedua penerbangan (`sample1` dan `sample2`).
+Berlaku untuk kedua penerbangan (`sample1` dan `sample6`).
 
 ## Penerbangan `sample1`
 
@@ -82,7 +82,9 @@ Dibaca 2026-12-22 atas izin pemilik. Serial dan boresight per beam (nilai kalibr
 - `koordinat_base.txt`: posisi resmi base (marker di tanah), tab-separated, 3 baris: `Latitude:`, `Longitude:` (derajat desimal), `Tinggi (geodetic):` (tinggi ellipsoid, m). Sama persis dengan posisi base di laporan SBET. `APPROX POSITION` header RINEX meleset 2,18 m darinya.
 - `GCP ELLIPSOID.txt`: 5 GCP, tab-separated, header `ID X Y Z`; X = easting, Y = northing UTM (zona proyek 50S), Z = tinggi ellipsoid (m).
 
-## Penerbangan `sample2`
+## Penerbangan `sample6`
+
+Dokumen, ADR, dan log sesi yang ditulis sebelum 2026-12-23 menyebut penerbangan ini `sample2`.
 
 - Tanggal: 2026-12-19 (dari nama berkas `YS-20261219-023708`; zona waktu belum dikonfirmasi).
 - Medan: hutan.
@@ -105,6 +107,22 @@ Dibaca 2026-12-22 atas izin pemilik. Serial dan boresight per beam (nilai kalibr
 
 Angka acuan CloudStation: tidak ada (tanpa SBET, GCP, dan laporan strip adjustment; keputusan pemilik 2026-12-22). Posisi base resmi: `koordinat_base.txt` (format sama dengan sample1, tetapi baris ketiga `Tinggi (orthometric):` = tinggi orthometrik, m). Tes mengubahnya ke tinggi ellipsoid dengan undulasi geoid median EKF_NAV dari `.sbg` (model geoid internal SBG).
 
+## Penerbangan `sample2`, `sample3`, `sample4`
+
+Tanggal 2026-11-18, satu area survei. Medan: `TODO` pemilik. Satu RINEX base untuk ketiganya, `0174322a.26o` (navigasi `.26p`, meteorologi `.26m`), tersimpan di `sample2` dan mencakup waktu ketiga penerbangan. Angka acuan: tidak ada.
+
+### Penerbangan `sample2`
+
+`YS-20261118-051117`
+
+### Penerbangan `sample3`
+
+`YS-20261118-055842`
+
+### Penerbangan `sample4`
+
+`YS-20261118-064704`
+
 ## GCP
 
 Belum ada berkas GCP di `data/`: `TODO` pemilik.
@@ -112,4 +130,4 @@ Belum ada berkas GCP di `data/`: `TODO` pemilik.
 ## Celah terhadap kebutuhan ROADMAP Tahap 0
 
 - Angka acuan CloudStation belum ada untuk kedua penerbangan.
-- Contoh di AGENTS.md §9 memakai jalur `hutan/<berkas>`, sedangkan folder di sini bernama `sample1` dan `sample2`. Pemilik perlu memutuskan: ganti nama folder, atau sesuaikan contoh di AGENTS.md.
+- Contoh di AGENTS.md §9 memakai jalur `hutan/<berkas>`, sedangkan folder di sini bernama `sample1`, `sample2`, dan seterusnya. Pemilik perlu memutuskan: ganti nama folder, atau sesuaikan contoh di AGENTS.md.

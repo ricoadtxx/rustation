@@ -175,6 +175,6 @@ fn sample1() {
 }
 
 #[test]
-fn sample2() {
-    flight("sample2", "YS-20261219-023708.sbg", "BM1_3531.26O");
+fn sample6() {
+    flight("sample6", "YS-20261219-023708.sbg", "BM1_3531.26O");
 }

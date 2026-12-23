@@ -15,6 +15,7 @@ use rustation_gui::station::{
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
 use rustation_gui::tolerance::ANTENNA_SAME_M;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -206,6 +207,7 @@ impl Wizard {
             .map(|t| (t.folder.clone(), v.clone()))
             .collect();
         let (old, rtklib) = (self.looks.clone(), rtklib.to_owned());
+        let folders: Vec<_> = self.flights.iter().map(|t| t.folder.clone()).collect();
         let (send, receive) = channel();
         ctx.request_repaint_after(REPAINT);
         let ctx = ctx.clone();
@@ -215,7 +217,7 @@ impl Wizard {
             let files = options::paths(&v)
                 .map(|(f, p)| ((f, p.to_owned()), options::check_path(f, p)))
                 .collect();
-            let looks = station::look_counted(&flights, &[], &rtklib, &old, &percent);
+            let looks = station::look_counted(&flights, &[], &rtklib, &old, &percent, &folders);
             let _ = send.send((looks, files));
             ctx.request_repaint();
         });
@@ -230,6 +232,22 @@ impl Wizard {
 
     fn station(&self, t: &Target) -> Option<Station> {
         station::station(&self.values, &t.folder, &self.looks)
+    }
+
+    /// The file of another flight that `t` takes, when no file is typed.
+    fn shared(&self, t: &Target) -> Option<String> {
+        match self.station(t)?.base?.auto? {
+            AutoBase::Shared(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    /// The flights of the run that take such a file, by project index.
+    fn shared_files(&self) -> BTreeMap<usize, String> {
+        self.chosen()
+            .iter()
+            .filter_map(|t| Some((t.index, self.shared(t)?)))
+            .collect()
     }
 
     /// The first thing that keeps page `page` from being used.
@@ -535,7 +553,10 @@ fn warnings(lang: Lang, found: &Station) -> Notes {
         return notes;
     };
     // without a file to read, what is wrong is said with the problems
-    let chosen = !matches!(base.auto, Some(AutoBase::None | AutoBase::Many));
+    let chosen = !matches!(
+        base.auto,
+        Some(AutoBase::None | AutoBase::Many | AutoBase::ManyShared)
+    );
     if base.file.is_none() && chosen {
         notes.push((Text::NoBaseHeader.get(lang).to_owned(), style::WARN));
     }
@@ -587,12 +608,31 @@ fn antenna_note(lang: Lang, header: Option<f64>, typed: &str) -> (String, Color3
     }
 }
 
-/// What is wrong or doubtful for one flight, for the list on the last page.
+/// The file name and the folder name of a base file.
+fn file_and_folder(path: &str) -> (String, String) {
+    let path = Path::new(path);
+    let name = |n: Option<&std::ffi::OsStr>| n.unwrap_or_default().to_string_lossy().into_owned();
+    let folder = path.parent().and_then(Path::file_name);
+    (name(path.file_name()), name(folder))
+}
+
+fn shared_note(lang: Lang, path: &str) -> (String, Color32) {
+    let (file, folder) = file_and_folder(path);
+    (text::shared_base(lang, &file, &folder), style::MUTED)
+}
+
+/// What is wrong or doubtful for one flight, for the list on the last page, after the file it
+/// takes from another one.
 fn flight_notes(lang: Lang, w: &Wizard, t: &Target) -> Notes {
     let Some(found) = w.station(t) else {
         return vec![w.checking(lang)];
     };
-    let mut notes = warnings(lang, &found);
+    let mut notes: Notes = w
+        .shared(t)
+        .map(|path| shared_note(lang, &path))
+        .into_iter()
+        .collect();
+    notes.extend(warnings(lang, &found));
     if let Some(base) = &found.base {
         let long = baseline_note(lang, base).filter(|n| n.1 != style::MUTED);
         notes.extend(long);
@@ -608,18 +648,23 @@ fn base_page(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, pick: &mut Option<Pi
     let found = w.station(&w.flights[0]);
     let base = found.as_ref().and_then(|s| s.base.as_ref());
     // shown in the empty field, never stored: each flight takes the file of its own folder
-    let auto = match base.and_then(|b| b.auto.as_ref()) {
+    let (mut hint, mut notes) = (String::new(), Notes::new());
+    match base.and_then(|b| b.auto.as_ref()) {
         // only the name: it is in the flight folder, and a whole path would be cut off
-        Some(AutoBase::One(path)) => Path::new(path).file_name().and_then(|n| n.to_str()),
-        _ => None,
-    };
+        Some(AutoBase::One(path)) => hint = file_and_folder(path).0,
+        Some(AutoBase::Shared(path)) => {
+            let (file, folder) = file_and_folder(path);
+            hint = format!("{file} ({folder})");
+            notes.push(shared_note(lang, path));
+        }
+        _ => {}
+    }
 
     let label = Text::LabelBaseObs.get(lang);
-    long_row(ui, label, &Notes::new(), |ui, id| {
+    long_row(ui, label, &notes, |ui, id| {
         let mut s = w.values.get(&Field::BaseObs).cloned().unwrap_or_default();
         let mut changed = false;
-        let hint = auto.unwrap_or_default();
-        if path_row(ui, lang, label, &mut s, hint, id, &mut changed) {
+        if path_row(ui, lang, label, &mut s, &hint, id, &mut changed) {
             *pick = Some(Pick::SbetBase);
         }
         if changed {
@@ -632,7 +677,7 @@ fn base_page(ui: &mut egui::Ui, lang: Lang, w: &mut Wizard, pick: &mut Option<Pi
     let typed_base = w.base().to_owned();
     let file = match (options::get(&w.values, Field::BaseObs), base) {
         ("", Some(base)) => match &base.auto {
-            Some(AutoBase::One(path)) => path.clone(),
+            Some(AutoBase::One(path) | AutoBase::Shared(path)) => path.clone(),
             _ => String::new(),
         },
         _ => typed_base,
@@ -943,13 +988,23 @@ impl App {
         let Some((spawn, wake)) = self.pipeline(ctx) else {
             return false;
         };
+        self.start_sbet(w, spawn, wake)
+    }
+
+    fn start_sbet(&mut self, w: &Wizard, spawn: Spawner, wake: Wake) -> bool {
         let Some(project) = &mut self.project else {
             return false;
         };
-        project.keep_base(w.flights[0].index, &w.values);
+        let shared = w.shared_files();
+        let mut own = w.values.clone();
+        if let Some(file) = shared.get(&w.flights[0].index) {
+            own.insert(Field::BaseObs, file.clone());
+        }
+        project.keep_base(w.flights[0].index, &own);
         self.stale = true;
         self.card = None;
-        self.batch = Some(Batch::sbet(w.targets(), w.values.clone(), spawn, wake));
+        let batch = Batch::sbet(w.targets(), w.values.clone(), spawn, wake);
+        self.batch = Some(batch.with_base_files(shared));
         self.save_project();
         true
     }
@@ -1041,7 +1096,12 @@ pub struct Loaded {
 }
 
 #[cfg(test)]
+#[path = "../testfiles.rs"]
+mod testfiles;
+
+#[cfg(test)]
 mod tests {
+    use super::testfiles;
     use super::*;
     use crate::view::dialog::Kind;
     use std::time::{Duration, Instant};
@@ -1232,6 +1292,77 @@ mod tests {
             listed.contains("\nb\n") && listed.contains(&why),
             "{listed}"
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_flight_without_a_base_file_takes_and_shows_that_of_another() {
+        let (root, p) = project("shared-base");
+        // the position of the synthetic flight
+        let at = rustation_geo::wgs84::Geodetic {
+            lat_rad: 10f64.to_radians(),
+            lon_rad: 20f64.to_radians(),
+            h_m: 0.0,
+        }
+        .to_ecef();
+        let text = testfiles::rinex([at.x(), at.y(), at.z()]);
+        for f in &p.flights {
+            std::fs::write(f.folder.join("a.sbg"), testfiles::sbg()).unwrap();
+        }
+        let other = &p.flights[1].folder;
+        let file = other.join("base.26o");
+        std::fs::write(&file, text).unwrap();
+        let file = file.to_str().unwrap().to_owned();
+
+        let mut w = Wizard::new(&p, 0).unwrap();
+        w.others = true;
+        for (f, v) in [
+            (Field::Lat, "10"),
+            (Field::Lon, "20"),
+            (Field::Height, "5"),
+            (Field::AntennaH, "1.5"),
+        ] {
+            w.values.insert(f, v.to_owned());
+        }
+        looked(&mut w);
+        assert!(w.finish(Lang::En), "{:?}", w.message);
+        assert_eq!(w.base(), "");
+        let note = text::shared_base(Lang::En, "base.26o", "b");
+        assert!(said(&mut w, 0).contains(&note));
+        assert!(said(&mut w, 2).contains(&note));
+        assert_eq!(w.shared_files(), BTreeMap::from([(0, file.clone())]));
+
+        let mut app = App {
+            project: Some(Project::open(&p.dir).unwrap()),
+            ..Default::default()
+        };
+        let passed = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = passed.clone();
+        let spawn: Spawner = Box::new(move |args| {
+            seen.borrow_mut().push(args.to_vec());
+            std::process::Command::new("rustation-no-such-program")
+        });
+        assert!(app.start_sbet(&w, spawn, Arc::new(|| {})));
+        let project = app.project.as_mut().unwrap();
+        let batch = app.batch.as_mut().unwrap();
+        let start = Instant::now();
+        while !batch.is_finished() {
+            batch.tick(project).unwrap();
+            assert!(start.elapsed() < Duration::from_secs(30));
+        }
+        let based: Vec<_> = passed
+            .borrow()
+            .iter()
+            .filter_map(|args| {
+                let at = args.iter().position(|a| a == "--base-obs")?;
+                args.get(at + 1).cloned()
+            })
+            .collect();
+        // the flight that has the file in its own folder keeps finding it there, unnamed
+        assert_eq!(based.len(), 1, "{}", passed.borrow().len());
+        assert_eq!(based[0], std::ffi::OsString::from(&file));
+        assert_eq!(passed.borrow().len(), 2);
+        assert_eq!(options::get(&project.sbet_prefill(0), Field::BaseObs), file);
         std::fs::remove_dir_all(root).unwrap();
     }
 

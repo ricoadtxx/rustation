@@ -255,8 +255,8 @@ fn sample1() {
 }
 
 #[test]
-fn sample2() {
-    flight("sample2", "YS-20261219-023708.sbg", false);
+fn sample6() {
+    flight("sample6", "YS-20261219-023708.sbg", false);
 }
 
 /// Value `idx` of the MANIFEST table row `| <label> | a / b / c / d / e |` (decimal comma).

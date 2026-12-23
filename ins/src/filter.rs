@@ -38,7 +38,7 @@ const NS_PER_S: f64 = 1e9;
 const INIT_HALF_NS: i64 = 500_000_000;
 
 /// Filter parameters. Every default is `asumsi`, tuned from the normalised innovation squared (NIS,
-/// mean 3 for a consistent 3-DOF filter) on sample1 and sample2 (2026-12-22): the two noise
+/// mean 3 for a consistent 3-DOF filter) on sample1 and sample6 (2026-12-22): the two noise
 /// densities are the smallest round values for which both flights stay stable with at most 1 %
 /// of the epochs rejected. Below `gyro_arw` 5e-4 the filter loses the track (the vibration and the
 /// missing coning compensation act as extra attitude noise); mean NIS stays at about 1 (2026-12-22, after the covariance-term fix and the gate reset).
