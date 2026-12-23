@@ -195,6 +195,8 @@ pub enum Problem {
     /// No base file is chosen and the flight folder has none, or more than one.
     NoBaseObs,
     ManyBaseObs,
+    /// The flight folder has none and several files of the other flights fit.
+    ManySharedBaseObs,
     /// The typed latitude is on the other side of the equator than the RINEX header says; `true`
     /// when it should be south.
     LatSign(bool),

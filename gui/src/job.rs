@@ -1,6 +1,6 @@
 //! Runs the pipeline as child processes, one flight at a time.
 
-use crate::options::{self, Values};
+use crate::options::{self, Field, Values};
 use crate::project::{
     CUT, Flight, OUTPUT, Project, State, UNFINISHED, check_flight, cut, view_name,
 };
@@ -501,6 +501,8 @@ pub type SbetOutcome = (String, Result<PathBuf, Vec<String>>);
 /// What an SBET run makes: one base station for every queued flight, each into its own folder.
 struct SbetPlan {
     values: Values,
+    /// By project flight index, in place of the base file of `values`.
+    base_files: BTreeMap<usize, String>,
     folders: BTreeMap<usize, PathBuf>,
 }
 
@@ -565,9 +567,18 @@ impl Batch {
         let mut batch = Self::of(queue, spawn, wake);
         batch.sbet = Some(SbetPlan {
             values,
+            base_files: BTreeMap::new(),
             folders: flights.into_iter().collect(),
         });
         batch
+    }
+
+    /// The flights of an SBET run that take a base file of their own instead of the run's.
+    pub fn with_base_files(mut self, files: BTreeMap<usize, String>) -> Self {
+        if let Some(plan) = &mut self.sbet {
+            plan.base_files = files;
+        }
+        self
     }
 
     /// Whether this run makes SBETs and nothing else.
@@ -737,7 +748,15 @@ impl Batch {
         let flight = &project.flights[i];
         let job = self.sbet.as_ref().and_then(|p| {
             let folder = p.folders.get(&i)?;
-            Some(Job::sbet(flight, folder, p.values.clone()))
+            let mut values = p.values.clone();
+            if let Some(file) = p.base_files.get(&i) {
+                values.insert(Field::BaseObs, file.clone());
+            }
+            // only passed on: stored, the wizard would later take it as typed, for every flight
+            Some(Job::sbet(flight, folder, values).map(|job| Job {
+                values: p.values.clone(),
+                ..job
+            }))
         });
         match job {
             Some(Ok(job)) => self.run(project, i, job),
@@ -1172,6 +1191,18 @@ mod tests {
         // only the flights asked for
         assert!(p.flights[1].trajectory.is_none());
         assert_eq!(Project::open(&p.dir).unwrap().flights, p.flights);
+    }
+
+    #[test]
+    fn a_base_file_given_to_a_flight_is_not_stored() {
+        let mut p = setup("sbet-base-file", 2);
+        let file = p.dir.join("base.26o").to_str().unwrap().to_owned();
+        let files = BTreeMap::from([(1, file)]);
+        let mut batch = sbet_batch(&p, &[0, 1], "ok").with_base_files(files);
+        until(&mut batch, &mut p, Batch::is_finished);
+        assert_eq!(options::get(&p.sbet_prefill(0), Field::BaseObs), "");
+        assert!(batch.outcomes.iter().all(|o| o.1.is_ok()));
+        assert_eq!(options::get(&p.sbet_prefill(1), Field::BaseObs), "");
     }
 
     #[test]
