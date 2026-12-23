@@ -267,7 +267,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let pdf = write_report(&SbetReport {
         name: out_stem,
         leap_s: solved.leap_s,
-        imu: &imu.iter().map(|s| s.t).collect::<Vec<_>>(),
+        imu: &imu,
         rover,
         base: Base {
             name: a.base_name,
