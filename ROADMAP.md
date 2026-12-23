@@ -41,6 +41,7 @@ Added during v0.1:
 - [x] Two strip adjustment methods, Robust (default) and Precise.
 - [x] Removal of isolated points.
 - [x] All flights of a project together in the 3D view, and several flights exported as one file.
+- [x] "Run" in the colouring dialog processes every flight of the project that needs it.
 - [x] Base observation file shared between flights of one project.
 - [x] Warnings for a flight far from the others, in another UTM zone, or with a confusing name.
 - [x] Project files (`.rstn`) that open with a double click.
@@ -83,7 +84,6 @@ Refinements that v0.1 deliberately leaves out:
 - [ ] Occlusion (z-buffer), bilinear interpolation, blending between photos.
 - [ ] Large orthomosaics read per window.
 - [ ] Coloring speed: measure in v0.1, set a target (`TODO`).
-- [ ] "Run" in the colouring dialog processes every flight of the project that needs it, not one flight at a time.
 
 Exit criteria:
 - Open: color difference against CloudStation is measured before and after, and improves (`TODO`: threshold).
