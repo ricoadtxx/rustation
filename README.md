@@ -12,7 +12,7 @@ User guide: [English](docs/user/guide.md), [Indonesian](docs/user/panduan.md).
 - Readers for `.sbg`, `.hesai` (triple return), `.ys`, `.profile` and `.camera` files
 - PPK through RTKLIB-EX, own INS filter with RTS smoother, SBET and smrmsg output
 - Georeferencing to LAS 1.4 (point format 6) or LAZ in UTM WGS84 with ellipsoid heights, from the real-time EKF or the own trajectory
-- Strip adjustment, ground control point check and height tie, HTML report
+- Strip adjustment, ground control point check and height tie, PDF report
 - `rustation` command line
 - Colouring from aerial photos or a GeoTIFF orthomosaic (LAS point format 7)
 - Desktop app (Indonesian and English): projects, several flights with resume, trajectory, calibration and colour settings, 3D viewer with a line timeline

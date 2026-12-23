@@ -15,7 +15,7 @@ use rustation_camera::{
 use rustation_geo::tolerance::{GCP_RADIUS_M, STRIP_CELL_M};
 use rustation_geo::wgs84::ecef_to_geodetic;
 use rustation_geo::{
-    Adjustment, Ecef, GcpResidual, GcpTally, Georeferencer, QUBE640_AXIS_MAP, StripReport,
+    Adjustment, Ecef, GcpResidual, GcpTally, Georeferencer, LineDz, QUBE640_AXIS_MAP, StripReport,
     StripTally, SurveyLine, TieCollector, TiePoint, Trajectory, Utm, Vec3, read_gcp, survey_lines,
     trajectory_from_sbg,
 };
@@ -28,6 +28,7 @@ use rustation_time::{GpsTime, UtcDateTime};
 
 use crate::info::{applied, fail, find_one, load_overrides, open, read_text, usage};
 use crate::report::write_report;
+use crate::sbet::check_replaceable;
 use crate::{CliError, adjust_file, lines_file};
 
 const NS_PER_S: f64 = 1e9;
@@ -301,6 +302,14 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
                 .map_err(|e| fail(format!("adjust file: {e}")))
         })
         .transpose()?;
+    // Before the long work: the old reports are removed later, and a viewer may hold one open.
+    let old_reports = [
+        beside(a.out, "strip_report.pdf"),
+        beside(a.out, "report.html"),
+    ];
+    for old in &old_reports {
+        check_replaceable(old)?;
+    }
 
     let sbg = find_one(a.flight, "sbg", "flight folder")?
         .ok_or_else(|| fail("no *.sbg file in the flight folder"))?;
@@ -430,7 +439,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         before = Some((k.strip.take(), k.gcp.take()));
         let adj = ties.solve().map_err(|e| fail(e.to_string()))?;
         // Written now: a failure in pass 2 must not lose the solution.
-        write_beside(a.out, "adjust.txt", &adjust_file::format(&adj, &inputs))?;
+        write_beside(a.out, "adjust.txt", adjust_file::format(&adj, &inputs))?;
         adjustment = Some(adj);
     }
     let g = match adjustment.as_ref().or(saved.as_ref()) {
@@ -438,11 +447,13 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         None => g,
     };
     // A report of an earlier run would describe the cloud that is about to be replaced.
-    match std::fs::remove_file(beside(a.out, "report.html")) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            return Err(fail(format!("cannot replace the old report: {e}")));
+    for old in &old_reports {
+        match std::fs::remove_file(old) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(fail(format!("cannot replace the old report: {e}")));
+            }
+            _ => {}
         }
-        _ => {}
     }
     let mut sinks = new_sinks(true, false);
     sinks.color = color.take();
@@ -558,14 +569,25 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
             if a.color {
                 run.push(("camera calibration", camera_calibration));
             }
-            let html = write_report(
+            // the strips of the processed window, under their numbers in the whole flight
+            let strips: Vec<u16> = (1..=u16::MAX)
+                .zip(&lines)
+                .filter(|(_, l)| {
+                    let (t0, t1) = (l.t0.as_ns(), l.t1.as_ns());
+                    windows.iter().any(|w| t0 <= w.1 && w.0 <= t1)
+                })
+                .map(|(id, _)| id)
+                .collect();
+            let pdf = write_report(
+                &a.out.file_stem().unwrap_or_default().to_string_lossy(),
                 &run,
+                &strips,
                 b,
                 after,
                 gcp_before.as_deref().zip(gcp.as_deref()),
                 adj,
             );
-            report = write_beside(a.out, "report.html", &html);
+            report = write_beside(a.out, "strip_report.pdf", pdf);
         }
     }
     if let Some(r) = &gcp {
@@ -897,8 +919,8 @@ fn beside(out: &Path, suffix: &str) -> PathBuf {
     out.with_file_name(format!("{stem}_{suffix}"))
 }
 
-fn write_beside(out: &Path, suffix: &str, text: &str) -> Result<(), CliError> {
-    std::fs::write(beside(out, suffix), text)
+fn write_beside(out: &Path, suffix: &str, content: impl AsRef<[u8]>) -> Result<(), CliError> {
+    std::fs::write(beside(out, suffix), content)
         .map_err(|e| fail(format!("cannot write {suffix}: {e}")))
 }
 
@@ -919,7 +941,7 @@ fn line_id_at(lines: &[SurveyLine], t: GpsTime) -> u16 {
 }
 
 /// (GCPs used, mean dz, RMSE) over the GCPs that have a median; `None` with none.
-pub(crate) fn gcp_stats(res: &[GcpResidual]) -> Option<(usize, f64, f64)> {
+fn gcp_stats(res: &[GcpResidual]) -> Option<(usize, f64, f64)> {
     let medians: Vec<f64> = res.iter().filter_map(|r| r.dz_median_m).collect();
     if medians.is_empty() {
         return None;
@@ -967,7 +989,13 @@ fn strip_summary(r: &StripReport, prefix: &str) -> String {
             s.push_str(&format!("{prefix}_{k}_dz_m: {v:.3}\n"));
         }
     }
-    for &(line, pairs, rmse) in &r.per_line {
+    for &LineDz {
+        line,
+        pairs,
+        rmse_m: rmse,
+        ..
+    } in &r.per_line
+    {
         s.push_str(&format!(
             "{prefix} line {line}: pairs {pairs} rmse_m {rmse:.3}\n"
         ));

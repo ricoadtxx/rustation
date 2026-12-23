@@ -21,6 +21,27 @@ impl Welford {
     }
 }
 
+/// The dz of all pairs that involve one line, metres. `std_abs_m`: population, of |dz|.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LineDz {
+    pub line: u16,
+    pub pairs: usize,
+    pub mean_abs_m: f64,
+    pub std_abs_m: f64,
+    pub rmse_m: f64,
+}
+
+/// Mean and population standard deviation of |dz|, RMSE of dz; `None` without values.
+pub fn dz_stats(dz: &[f64]) -> Option<(f64, f64, f64)> {
+    let n = dz.len() as f64;
+    (!dz.is_empty()).then(|| {
+        let mean = dz.iter().map(|d| d.abs()).sum::<f64>() / n;
+        let var = dz.iter().map(|d| (d.abs() - mean).powi(2)).sum::<f64>() / n;
+        let rmse = (dz.iter().map(|d| d * d).sum::<f64>() / n).sqrt();
+        (mean, var.sqrt(), rmse)
+    })
+}
+
 /// Summary of the dz between lines over all cells they share.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StripReport {
@@ -30,8 +51,8 @@ pub struct StripReport {
     pub mean_abs_m: Option<f64>,
     pub std_abs_m: Option<f64>,
     pub rmse_m: Option<f64>,
-    /// (line id, pairs involving the line, RMSE of those dz), by line id.
-    pub per_line: Vec<(u16, usize, f64)>,
+    /// By line id; only lines with pairs.
+    pub per_line: Vec<LineDz>,
 }
 
 /// Collects heights per (cell, line) while a cloud is written.
@@ -84,25 +105,26 @@ impl StripTally {
                 }
             }
         }
-        let mut per: BTreeMap<u16, (usize, f64)> = BTreeMap::new();
+        let mut per: BTreeMap<u16, Vec<f64>> = BTreeMap::new();
         for &(la, lb, d) in &dz {
             for l in [la, lb] {
-                let e = per.entry(l).or_default();
-                e.0 += 1;
-                e.1 += d * d;
+                per.entry(l).or_default().push(d);
             }
         }
         let per_line = per
-            .into_iter()
-            .map(|(l, (n, s))| (l, n, (s / n as f64).sqrt()))
+            .iter()
+            .filter_map(|(&line, d)| {
+                let (mean_abs_m, std_abs_m, rmse_m) = dz_stats(d)?;
+                Some(LineDz {
+                    line,
+                    pairs: d.len(),
+                    mean_abs_m,
+                    std_abs_m,
+                    rmse_m,
+                })
+            })
             .collect();
-        let n = dz.len() as f64;
-        let stats = (!dz.is_empty()).then(|| {
-            let mean = dz.iter().map(|p| p.2.abs()).sum::<f64>() / n;
-            let var = dz.iter().map(|p| (p.2.abs() - mean).powi(2)).sum::<f64>() / n;
-            let rmse = (dz.iter().map(|p| p.2 * p.2).sum::<f64>() / n).sqrt();
-            (mean, var.sqrt(), rmse)
-        });
+        let stats = dz_stats(&dz.iter().map(|p| p.2).collect::<Vec<_>>());
         StripReport {
             pairs: dz.len(),
             mean_abs_m: stats.map(|s| s.0),
@@ -149,7 +171,30 @@ mod tests {
         assert!((r.mean_abs_m.unwrap() - 0.10).abs() < EXAMPLE_M);
         assert!(r.std_abs_m.unwrap() < EXAMPLE_M);
         assert_eq!(r.per_line.len(), 2);
-        assert_eq!((r.per_line[0].0, r.per_line[0].1), (1, 20));
+        let first = r.per_line[0];
+        assert_eq!((first.line, first.pairs), (1, 20));
+        assert!((first.mean_abs_m - 0.10).abs() < EXAMPLE_M && first.std_abs_m < EXAMPLE_M);
+        assert!((first.rmse_m - 0.10).abs() < EXAMPLE_M);
+    }
+
+    #[test]
+    fn line_statistics_differ_per_line() {
+        // line 2 is 0.1 above line 1 in one cell; line 3 is 0.3 above line 1 in another
+        let mut t = StripTally::new(STRIP_CELL_M);
+        for (x, line, z) in [
+            (0.0, 1, 10.0),
+            (0.0, 2, 10.1),
+            (1.0, 1, 10.0),
+            (1.0, 3, 10.3),
+        ] {
+            fill(&mut t, x, line, z, 0.01, STRIP_MIN_POINTS);
+        }
+        let r = t.finish();
+        let near = |a: f64, b: f64| (a - b).abs() < EXAMPLE_M;
+        let one = r.per_line[0];
+        assert!(one.pairs == 2 && near(one.mean_abs_m, 0.2) && near(one.std_abs_m, 0.1));
+        assert!(near(one.rmse_m, 0.05f64.sqrt()));
+        assert!(near(r.per_line[2].rmse_m, 0.3) && near(r.per_line[2].std_abs_m, 0.0));
     }
 
     #[test]

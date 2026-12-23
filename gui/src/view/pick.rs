@@ -245,9 +245,15 @@ impl App {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default();
+        // an earlier version wrote HTML
+        let (kind, extension) = if from.extension().is_some_and(|e| e == "html") {
+            ("HTML", "html")
+        } else {
+            ("PDF", "pdf")
+        };
         let to = dialog(frame, "")
             .set_file_name(name)
-            .add_filter("HTML", &["html"])
+            .add_filter(kind, &[extension])
             .save_file();
         let Some(to) = to else {
             return;
