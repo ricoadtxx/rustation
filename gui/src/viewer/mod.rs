@@ -1211,7 +1211,7 @@ fn line_color(number: u16) -> Color32 {
 }
 
 /// Every survey line has its colour, faint when a run would leave it out; the rest is grey.
-fn track_stroke(segment: Option<&TrackSegment>, processed: bool) -> Stroke {
+pub fn track_stroke(segment: Option<&TrackSegment>, processed: bool) -> Stroke {
     match segment.filter(|s| s.kind == TrackKind::Survey && s.number > 0) {
         Some(s) if processed => Stroke::new(style::TRACK_WIDTH, line_color(s.number)),
         Some(s) => {

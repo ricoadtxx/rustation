@@ -15,7 +15,7 @@ use rustation_gui::station;
 use rustation_gui::style::{self, Icon};
 use rustation_gui::text::{self, Lang, Text};
 use rustation_gui::track::{self, Apart, Load, Track, TrackSegment};
-use rustation_gui::viewer::{Viewer, Wanted};
+use rustation_gui::viewer::{Viewer, Wanted, track_stroke};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -80,21 +80,29 @@ fn segment_menu(
 }
 
 /// The survey lines of the selected flight, and its turns and transits in a group.
-fn lines(ui: &mut egui::Ui, lang: Lang, track: &Track, active: Option<usize>) -> Option<Action> {
+/// With `adjust` a run takes other lines, see [`edits::processed`].
+fn lines(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    track: &Track,
+    adjust: bool,
+    active: Option<usize>,
+) -> Option<Action> {
     let mut out = None;
+    let taken = edits::processed(track, adjust);
     let row = |ui: &mut egui::Ui, level, i: usize, s: &TrackSegment, out: &mut Option<Action>| {
         ui.push_id(("segment", i), |ui| {
             let name = text::track_name(s.kind, s.number);
             let (mut spoken, mut tip) = (name.clone(), text::track_tip(s));
             let mut shown = RichText::new(&name);
-            let mut color = style::ACCENT_TEXT;
+            // the colour of the line in the 3D view
+            let mut color = track_stroke(Some(s), taken.iter().any(|t| t.0 == i)).color;
             if s.kind != SegmentKind::Survey {
                 shown = shown.color(style::MUTED);
                 color = style::MUTED;
             }
             if s.edited {
                 shown = shown.italics().color(style::EDITED);
-                color = style::EDITED;
                 spoken = format!("{spoken}, {}", Text::Edited.get(lang));
                 tip = format!("{tip} \u{b7} {}", Text::Edited.get(lang));
             }
@@ -591,7 +599,7 @@ impl App {
                 if selected {
                     match (&tracks[i], self.tracks.get(&f.folder)) {
                         (Some(t), _) => {
-                            let asked = lines(ui, lang, t, active);
+                            let asked = lines(ui, lang, t, project.adjusts(i), active);
                             action = action.or(asked);
                         }
                         (None, Some(Load::Failed(_))) => {}
