@@ -104,6 +104,17 @@ fn flight(sample: &str, stem: &str) {
     assert!(out.status.success());
     assert_eq!(bytes, fs::read(&b).expect("read second laz"));
 
+    // isolated points: counted on their own line, the rest is written as before
+    assert!(!so.contains("outliers_removed"));
+    let out = process(dir, calib, &b, &["--remove-outliers"]);
+    assert!(out.status.success());
+    let clean = String::from_utf8(out.stdout).expect("utf-8 output");
+    let removed = count(&clean, "outliers_removed");
+    assert_eq!(count(&clean, "points_written") + removed, written);
+    assert!(removed * 100 < written, "1% or more removed");
+    assert!(clean.contains(&format!("outliers_removed: {removed}\npoints_written: ")));
+    println!("{sample}: outliers_removed={removed}");
+
     // a narrow scan-angle window keeps fewer points
     let out = process(dir, calib, &b, &["--scan-angle", "30"]);
     assert!(out.status.success());

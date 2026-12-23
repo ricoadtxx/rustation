@@ -12,12 +12,12 @@ use rustation_camera::{
     CameraModel, CameraMount, Colorizer, DEFAULT_PHOTO_LATENCY_S, Orthomosaic, PrincipalPoint,
     QUBE640_BORESIGHT, QUBE640_CAMERA_AXIS_MAP, photo_times, sort_photos,
 };
-use rustation_geo::tolerance::{GCP_RADIUS_M, STRIP_CELL_M};
+use rustation_geo::tolerance::{GCP_RADIUS_M, OUTLIER_CELL_M, OUTLIER_MAX_OTHERS, STRIP_CELL_M};
 use rustation_geo::wgs84::ecef_to_geodetic;
 use rustation_geo::{
-    Adjustment, Ecef, GcpResidual, GcpTally, Georeferencer, LineDz, QUBE640_AXIS_MAP, StripReport,
-    StripTally, SurveyLine, TieCollector, TiePoint, Trajectory, Utm, Vec3, read_gcp, survey_lines,
-    trajectory_from_sbg,
+    Adjustment, Ecef, GcpResidual, GcpTally, Georeferencer, LineDz, PointDensity, QUBE640_AXIS_MAP,
+    StripReport, StripTally, SurveyLine, TieCollector, TiePoint, Trajectory, Utm, Vec3, read_gcp,
+    survey_lines, trajectory_from_sbg,
 };
 use rustation_ins::read_sbet;
 use rustation_lasio::{Options, Point, SCALE_M, Writer};
@@ -79,6 +79,7 @@ struct Args<'a> {
     camera_calib: Option<&'a Path>,
     photo_latency_s: Option<f64>,
     ortho: Option<&'a Path>,
+    remove_outliers: bool,
     progress: bool,
 }
 
@@ -90,6 +91,7 @@ struct Counts {
     outside_window: u64,
     scan_angle_dropped: u64,
     outside_trajectory: u64,
+    outliers_removed: u64,
     points_written: u64,
 }
 
@@ -120,7 +122,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     let (mut zone, mut scan, mut from_s, mut to_s) = (None, None, None, None);
     let (mut trajectory, mut gcp, mut strips, mut adjust) = (None, None, false, false);
     let mut apply = None;
-    let (mut color, mut progress) = (false, false);
+    let (mut color, mut progress, mut remove_outliers) = (false, false, false);
     let (mut photos, mut camera_calib, mut latency) = (None, None, None);
     let mut ortho = None;
     let mut lines = None;
@@ -144,11 +146,11 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
             }
             continue;
         }
-        if a == "--color" || a == "--progress" {
-            let flag = if a == "--color" {
-                &mut color
-            } else {
-                &mut progress
+        if a == "--color" || a == "--progress" || a == "--remove-outliers" {
+            let flag = match a.as_str() {
+                "--color" => &mut color,
+                "--progress" => &mut progress,
+                _ => &mut remove_outliers,
             };
             if std::mem::replace(flag, true) {
                 return Err(usage(format!("{a} given twice")));
@@ -245,6 +247,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         camera_calib,
         photo_latency_s: latency,
         ortho,
+        remove_outliers,
         progress,
     })
 }
@@ -418,12 +421,13 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         // processed window: the trajectory cut by --from/--to or by the manual lines
         span: [lo.max(t0.as_ns()), hi.min(t1.as_ns())],
     };
-    let passes = if a.adjust { 2 } else { 1 };
+    let passes = 1 + i64::from(a.adjust) + i64::from(a.remove_outliers);
     let mut progress = a.progress.then(|| Progress::new(passes));
     let new_sinks = |write: bool, ties: bool| Sinks {
         gcp: gcps.as_deref().map(|g| GcpTally::new(g, GCP_RADIUS_M)),
         strip: a.strips.then(|| StripTally::new(STRIP_CELL_M)),
         ties: ties.then(|| TieCollector::new(gcps.as_deref().unwrap_or(&[]))),
+        density: None,
         writer: None,
         write,
         color: None,
@@ -455,7 +459,22 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
             _ => {}
         }
     }
+    // Counted on the heights as they will be written, so after the corrections.
+    let mut density = None;
+    if a.remove_outliers {
+        let mut k = Sinks {
+            gcp: None,
+            strip: None,
+            density: Some(PointDensity::new(OUTLIER_CELL_M)),
+            ..new_sinks(false, false)
+        };
+        let adj = adjustment.as_ref().or(saved.as_ref());
+        let pass = i64::from(a.adjust);
+        scan_pass(&scan, &g, adj, &mut k, progress.as_mut().map(|p| (p, pass)))?;
+        density = k.density.take();
+    }
     let mut sinks = new_sinks(true, false);
+    sinks.density = density;
     sinks.color = color.take();
     let scanned = scan_pass(
         &scan,
@@ -469,7 +488,13 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     // The writer is closed when this returns, on success and on error.
     let cloud = scanned.and_then(|n| {
         let written = writer
-            .ok_or_else(|| fail("no return lies inside the trajectory and the time window"))?
+            .ok_or_else(|| {
+                fail(if n.outliers_removed > 0 {
+                    "every return inside the trajectory and the time window is an isolated point (--remove-outliers)"
+                } else {
+                    "no return lies inside the trajectory and the time window"
+                })
+            })?
             .finish()
             .map_err(|e| fail(e.to_string()))?;
         if written.points != n.points_written {
@@ -491,7 +516,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         _ => "none",
     };
     let mut out = format!(
-        "trajectory: {}\ncalibration: {calibration}\noverrides: {overrides}\nadjust: {adjust}\nlines: {}\nlines_source: {lines_source}\npackets: {}\npackets_bad_utc: {}\nreturns: {}\noutside_window: {}\nscan_angle_dropped: {}\noutside_trajectory: {}\npoints_written: {}\ncrs: EPSG:{}\nseconds: {:.1}\n",
+        "trajectory: {}\ncalibration: {calibration}\noverrides: {overrides}\nadjust: {adjust}\nlines: {}\nlines_source: {lines_source}\npackets: {}\npackets_bad_utc: {}\nreturns: {}\noutside_window: {}\nscan_angle_dropped: {}\noutside_trajectory: {}\n{}points_written: {}\ncrs: EPSG:{}\nseconds: {:.1}\n",
         trajectory,
         lines.len(),
         n.packets,
@@ -500,6 +525,11 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         n.outside_window,
         n.scan_angle_dropped,
         n.outside_trajectory,
+        if a.remove_outliers {
+            format!("outliers_removed: {}\n", n.outliers_removed)
+        } else {
+            String::new()
+        },
         n.points_written,
         utm.epsg(),
         start.elapsed().as_secs_f64()
@@ -728,6 +758,8 @@ struct Sinks {
     gcp: Option<GcpTally>,
     strip: Option<StripTally>,
     ties: Option<TieCollector>,
+    /// Filled by a pass that does not write; the writing pass drops the isolated points.
+    density: Option<PointDensity>,
     writer: Option<Writer>,
     /// Create and fill the LAS/LAZ.
     write: bool,
@@ -808,6 +840,16 @@ fn scan_pass(
             let tau = line.map_or(0.0, |l| l.tau(r.time));
             if let Some(adj) = adj {
                 u.h_m += adj.height_m(line_id, tau);
+            }
+            if let Some(d) = &mut k.density {
+                if !k.write {
+                    d.add(u.easting_m, u.northing_m, u.h_m);
+                    continue;
+                }
+                if d.is_isolated(u.easting_m, u.northing_m, u.h_m, OUTLIER_MAX_OTHERS) {
+                    n.outliers_removed += 1;
+                    continue;
+                }
             }
             let single = r.number_of_returns == 1;
             if let Some(t) = &mut k.gcp {

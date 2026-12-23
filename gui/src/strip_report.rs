@@ -81,6 +81,7 @@ pub enum Item {
     Pairs,
     StdAbs,
     Points,
+    Outliers,
     Iterations,
     Lines,
     Observations,
@@ -144,6 +145,7 @@ pub fn rows(report: &[String]) -> Vec<Row> {
         rows.push(row(Item::LinePairs(k), pairs_before, pairs));
     }
     for (item, key) in [
+        (Item::Outliers, "outliers_removed"),
         (Item::Points, "points_written"),
         (Item::Iterations, "adjust_iterations"),
         (Item::Lines, "adjust_lines"),

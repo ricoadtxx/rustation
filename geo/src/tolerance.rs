@@ -118,3 +118,10 @@ pub const STRIP_PRIOR_B_M: f64 = 0.2;
 /// Weight of the pseudo-observation "sum of the line height offsets is 0" (the gauge of the
 /// relative adjustment). Method constant: large against `1 / STRIP_OBS_SIGMA_M^2` = 400.
 pub const STRIP_GAUGE_WEIGHT: f64 = 1e6;
+
+/// Side of the cubic cells of the isolated-point filter (`outliers::PointDensity`), metres.
+pub const OUTLIER_CELL_M: f64 = 2.0;
+
+/// A point is isolated when the 3 x 3 x 3 cells around it hold at most this many other points
+/// (about 0.02% of a sample flight, mostly far below the ground or above the surface).
+pub const OUTLIER_MAX_OTHERS: u32 = 5;

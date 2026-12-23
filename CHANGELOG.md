@@ -4,6 +4,9 @@ User-visible changes. The "Unreleased" section is filled with every change and m
 
 ## Unreleased
 
+### Added
+- Isolated LiDAR points are removed from the cloud. In the desktop application this is on by default (**Settings** > **General** > "Remove outlier points when processing", per project), so the 3D view and the export are clean; flights processed earlier are marked "Process again". On the command line it is opt-in: `rustation process --remove-outliers`. Dense false clusters stay, and processing reads the raw file once more. A project processed with this version cannot be opened by an earlier one.
+
 ### Changed
 - PPK now rejects a carrier phase observation only when its residual exceeds 5 m instead of 2 m (`pos2-rejionno`). Fixed epochs of the sample flights rise from 99.5% and 97.2% to 100%, and the trajectory agrees better with the IMU. SBET files made again differ slightly from earlier ones.
 - `rustation process --adjust` saves its report as a PDF, `<out_stem>_strip_report.pdf`, instead of `<out_stem>_report.html`, with the same sections with and without GCPs: main measures, project summary, strip misadjustment (all strips and per strip, before and after), ground control points (all, per strip, per GCP) and terms. No correction values. An old report that cannot be replaced, such as a PDF open in a viewer, now stops `process` before the long work. The desktop application opens and saves the PDF, and still offers the HTML report of an earlier version.

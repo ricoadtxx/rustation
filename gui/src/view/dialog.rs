@@ -6,7 +6,7 @@ use crate::view::pick::{Pick, path_field};
 use crate::view::{Form, processing, sbet, strips};
 use eframe::egui::{self, RichText};
 use rustation_gui::calib_view;
-use rustation_gui::options::{Group, Values};
+use rustation_gui::options::{self, Field, Group, Values};
 use rustation_gui::project::{Flight, Own};
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
@@ -403,6 +403,29 @@ impl App {
             self.pick = Some(Pick::Rtklib);
             ui.ctx().request_repaint();
         }
+        self.outliers(ui);
+    }
+
+    /// An option of the open project, saved like the others: only with "Save".
+    fn outliers(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.lang;
+        ui.add_space(style::PANEL_GAP);
+        let mut on = self
+            .project
+            .as_ref()
+            .is_none_or(|p| options::removes_outliers(&p.options));
+        let label = text::field_label(lang, Field::RemoveOutliers);
+        let response = ui
+            .add_enabled(self.project.is_some(), egui::Checkbox::new(&mut on, label))
+            .on_disabled_hover_text(Text::OpenProjectFirst.get(lang));
+        if response.changed()
+            && let Some(project) = &mut self.project
+        {
+            options::set_remove_outliers(&mut project.options, on);
+            self.stale = true;
+            self.save_project();
+        }
+        ui.small(Text::RemoveOutliersHint.get(lang));
     }
 }
 
@@ -431,7 +454,6 @@ fn choose_scope(ui: &mut egui::Ui, lang: Lang, flights: &[Flight], scope: &mut O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustation_gui::options::Field;
     use rustation_gui::project::Project;
 
     #[test]
@@ -455,6 +477,7 @@ mod tests {
             app.settings.rtklib = "r".into();
             let project = app.project.as_mut().unwrap();
             project.options.insert(Field::CalibFolder, "c".into());
+            options::set_remove_outliers(&mut project.options, false);
             project.flights[0].calib = None;
             app.save_project();
         };
@@ -479,7 +502,7 @@ mod tests {
         app.close_dialog();
         assert_eq!(app.settings.lang, Lang::En);
         let project = saved();
-        assert_eq!(project.options.len(), 1);
+        assert_eq!(project.options.len(), 2);
         assert!(project.flights[0].calib.is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }

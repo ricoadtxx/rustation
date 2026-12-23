@@ -1639,6 +1639,7 @@ mod tests {
                     "--trajectory".as_ref(),
                     sbet.as_ref(),
                     "--adjust".as_ref(),
+                    "--remove-outliers".as_ref(),
                     "--overrides".as_ref(),
                     yaml.as_ref(),
                     "--progress".as_ref(),
