@@ -85,53 +85,156 @@ impl StripTally {
         self.cells.entry(key).or_default().add(z_m);
     }
 
-    pub fn finish(self) -> StripReport {
-        // Sorted by (cell, line): HashMap order is random, and the sums below must be bit-identical.
-        let mut valid: Vec<((i64, i64, u16), f64)> = self
+    /// The valid cell means, sorted by (cell, line).
+    pub fn cells(self) -> Vec<CellHeight> {
+        let mut valid: Vec<CellHeight> = self
             .cells
             .into_iter()
             .filter(|(_, w)| {
                 w.n >= STRIP_MIN_POINTS && (w.m2 / (w.n - 1) as f64).sqrt() <= STRIP_MAX_CELL_STD_M
             })
-            .map(|(k, w)| (k, w.mean))
-            .collect();
-        valid.sort_by_key(|(k, _)| *k);
-        // (line a, line b, dz) per pair, in sorted order.
-        let mut dz: Vec<(u16, u16, f64)> = Vec::new();
-        for cell in valid.chunk_by(|a, b| (a.0.0, a.0.1) == (b.0.0, b.0.1)) {
-            for (i, ((_, _, la), ma)) in cell.iter().enumerate() {
-                for ((_, _, lb), mb) in &cell[i + 1..] {
-                    dz.push((*la, *lb, ma - mb));
-                }
-            }
-        }
-        let mut per: BTreeMap<u16, Vec<f64>> = BTreeMap::new();
-        for &(la, lb, d) in &dz {
-            for l in [la, lb] {
-                per.entry(l).or_default().push(d);
-            }
-        }
-        let per_line = per
-            .iter()
-            .filter_map(|(&line, d)| {
-                let (mean_abs_m, std_abs_m, rmse_m) = dz_stats(d)?;
-                Some(LineDz {
-                    line,
-                    pairs: d.len(),
-                    mean_abs_m,
-                    std_abs_m,
-                    rmse_m,
-                })
+            .map(|((ix, iy, line), w)| CellHeight {
+                ix,
+                iy,
+                line,
+                mean_m: w.mean,
             })
             .collect();
-        let stats = dz_stats(&dz.iter().map(|p| p.2).collect::<Vec<_>>());
-        StripReport {
+        // HashMap order is random, and the sums of the report must be bit-identical.
+        valid.sort_by_key(|c| (c.ix, c.iy, c.line));
+        valid
+    }
+
+    pub fn finish(self) -> StripReport {
+        strip_report(&self.cells())
+    }
+}
+
+/// Mean height of one valid (cell, line); a position, so there is no `Debug`.
+#[derive(Clone, Copy)]
+pub struct CellHeight {
+    pub ix: i64,
+    pub iy: i64,
+    pub line: u16,
+    pub mean_m: f64,
+}
+
+/// dz statistics of a set of line pairs, as in `StripReport`; `None` with no pairs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PairStats {
+    pub pairs: usize,
+    pub mean_abs_m: Option<f64>,
+    pub std_abs_m: Option<f64>,
+    pub rmse_m: Option<f64>,
+}
+
+impl PairStats {
+    fn of(dz: impl Iterator<Item = f64>) -> Self {
+        let dz: Vec<f64> = dz.collect();
+        let stats = dz_stats(&dz);
+        Self {
             pairs: dz.len(),
             mean_abs_m: stats.map(|s| s.0),
             std_abs_m: stats.map(|s| s.1),
             rmse_m: stats.map(|s| s.2),
-            per_line,
         }
+    }
+}
+
+/// The dz between flights `a < b`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlightPair {
+    pub a: usize,
+    pub b: usize,
+    pub stats: PairStats,
+}
+
+/// Summary of the dz between lines of several flights over all cells they share.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlightsReport {
+    /// Every pair of lines that share a cell.
+    pub all: PairStats,
+    /// Both lines of the same flight.
+    pub within: PairStats,
+    /// Lines of different flights.
+    pub between: PairStats,
+    /// Every pair of flights, also those that share nothing.
+    pub per_pair: Vec<FlightPair>,
+    /// Per flight, by line id: the pairs within and between flights that involve the line.
+    pub per_line: Vec<Vec<LineDz>>,
+}
+
+/// The report of one flight from its `StripTally::cells`, the same as `StripTally::finish`.
+pub fn strip_report(cells: &[CellHeight]) -> StripReport {
+    let r = report(&[cells]);
+    StripReport {
+        pairs: r.all.pairs,
+        mean_abs_m: r.all.mean_abs_m,
+        std_abs_m: r.all.std_abs_m,
+        rmse_m: r.all.rmse_m,
+        per_line: r.per_line.into_iter().flatten().collect(),
+    }
+}
+
+/// The report over the cells of several flights (one `StripTally::cells` each, same UTM zone).
+pub fn flights_report(flights: &[Vec<CellHeight>]) -> FlightsReport {
+    report(&flights.iter().map(Vec::as_slice).collect::<Vec<_>>())
+}
+
+/// (flight index, line id).
+type Line = (usize, u16);
+
+fn report(flights: &[&[CellHeight]]) -> FlightsReport {
+    let mut all: Vec<(usize, CellHeight)> = flights
+        .iter()
+        .enumerate()
+        .flat_map(|(f, v)| v.iter().map(move |&c| (f, c)))
+        .collect();
+    all.sort_by_key(|&(f, c)| (c.ix, c.iy, f, c.line));
+    // (line a, line b, dz) per pair, a line as (flight, line id), in sorted order.
+    let mut dz: Vec<(Line, Line, f64)> = Vec::new();
+    for cell in all.chunk_by(|a, b| (a.1.ix, a.1.iy) == (b.1.ix, b.1.iy)) {
+        for (i, (fa, a)) in cell.iter().enumerate() {
+            for (fb, b) in &cell[i + 1..] {
+                dz.push(((*fa, a.line), (*fb, b.line), a.mean_m - b.mean_m));
+            }
+        }
+    }
+    let mut per: BTreeMap<(usize, u16), Vec<f64>> = BTreeMap::new();
+    for &(a, b, d) in &dz {
+        for l in [a, b] {
+            per.entry(l).or_default().push(d);
+        }
+    }
+    let mut per_line = vec![Vec::new(); flights.len()];
+    for (&(f, line), d) in &per {
+        if let Some((mean_abs_m, std_abs_m, rmse_m)) = dz_stats(d) {
+            per_line[f].push(LineDz {
+                line,
+                pairs: d.len(),
+                mean_abs_m,
+                std_abs_m,
+                rmse_m,
+            });
+        }
+    }
+    let of = |keep: &dyn Fn(usize, usize) -> bool| {
+        PairStats::of(dz.iter().filter(|p| keep(p.0.0, p.1.0)).map(|p| p.2))
+    };
+    let n = flights.len();
+    FlightsReport {
+        all: of(&|_, _| true),
+        within: of(&|a, b| a == b),
+        between: of(&|a, b| a != b),
+        per_pair: (0..n)
+            .flat_map(|a| (a + 1..n).map(move |b| (a, b)))
+            .map(|(a, b)| FlightPair {
+                a,
+                b,
+                stats: of(&|x, y| (x, y) == (a, b)),
+            })
+            .collect(),
+        per_line,
     }
 }
 
@@ -139,6 +242,7 @@ impl StripTally {
 mod tests {
     use super::*;
     use crate::tolerance::{EXAMPLE_M, STRIP_CELL_M};
+    use proptest::prelude::*;
 
     /// `n` points in cell (x, 0) of `line`, heights `z` plus a +-`spread` alternation.
     fn fill(t: &mut StripTally, x: f64, line: u16, z: f64, spread: f64, n: usize) {
@@ -200,6 +304,84 @@ mod tests {
     #[test]
     fn order_does_not_matter() {
         assert_eq!(two_lines(false), two_lines(true));
+    }
+
+    fn cell(ix: i64, line: u16, mean_m: f64) -> CellHeight {
+        CellHeight {
+            ix,
+            iy: 0,
+            line,
+            mean_m,
+        }
+    }
+
+    #[test]
+    fn flights_report_splits_within_and_between() {
+        let r = flights_report(&[
+            vec![cell(0, 1, 10.0), cell(0, 2, 10.1), cell(1, 1, 10.0)],
+            vec![cell(0, 1, 10.3)],
+            vec![cell(9, 1, 10.0)],
+        ]);
+        let near = |a: Option<f64>, b: f64| (a.unwrap() - b).abs() < EXAMPLE_M;
+        // Pairs in cell 0: -0.1 within flight 0; -0.3 and -0.2 between flights 0 and 1.
+        assert_eq!((r.all.pairs, r.within.pairs, r.between.pairs), (3, 1, 2));
+        assert!(near(r.all.mean_abs_m, 0.2) && near(r.within.rmse_m, 0.1));
+        assert!(near(r.between.mean_abs_m, 0.25) && near(r.between.std_abs_m, 0.05));
+        assert!(near(r.between.rmse_m, 0.065f64.sqrt()));
+        let pairs: Vec<_> = r
+            .per_pair
+            .iter()
+            .map(|p| (p.a, p.b, p.stats.pairs))
+            .collect();
+        assert_eq!(pairs, [(0, 1, 2), (0, 2, 0), (1, 2, 0)]);
+        assert_eq!(r.per_pair[0].stats, r.between);
+        assert!(r.per_pair[1].stats.rmse_m.is_none());
+        let lines: Vec<Vec<_>> = r
+            .per_line
+            .iter()
+            .map(|f| f.iter().map(|l| (l.line, l.pairs)).collect())
+            .collect();
+        assert_eq!(lines, [vec![(1, 2), (2, 2)], vec![(1, 2)], vec![]]);
+    }
+
+    #[test]
+    fn report_from_cells_equals_finish() {
+        let tally = || {
+            let mut t = StripTally::new(STRIP_CELL_M);
+            for (x, line, z) in [(0.0, 1, 10.0), (0.0, 2, 10.1), (1.0, 1, 10.0)] {
+                fill(&mut t, x, line, z, 0.01, STRIP_MIN_POINTS);
+            }
+            t.add(1.5, 0.5, f64::NAN, 2);
+            t
+        };
+        let cells = tally().cells();
+        assert_eq!(cells.len(), 3);
+        assert_eq!(strip_report(&cells), tally().finish());
+    }
+
+    proptest! {
+        #[test]
+        fn flights_report_counts_add_up(
+            flights in prop::collection::vec(
+                prop::collection::vec((-2i64..2, 0u16..3, any::<f64>()), 0..12),
+                0..4,
+            )
+        ) {
+            let flights: Vec<Vec<CellHeight>> = flights
+                .into_iter()
+                .map(|f| f.into_iter().map(|(x, l, z)| cell(x, l, z)).collect())
+                .collect();
+            let r = flights_report(&flights);
+            prop_assert_eq!(r.all.pairs, r.within.pairs + r.between.pairs);
+            prop_assert_eq!(
+                r.between.pairs,
+                r.per_pair.iter().map(|p| p.stats.pairs).sum::<usize>()
+            );
+            prop_assert_eq!(
+                2 * r.all.pairs,
+                r.per_line.iter().flatten().map(|l| l.pairs).sum::<usize>()
+            );
+        }
     }
 
     #[test]

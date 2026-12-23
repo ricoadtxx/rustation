@@ -97,6 +97,11 @@ pub const STRIP_TIE_STRIDE: i64 = 4;
 /// (`STRIP_MIN_POINTS` is 5), small enough to bound memory.
 pub const STRIP_TIE_MAX_POINTS: usize = 8;
 
+/// Fewest tie cells with a valid line mean in both flights that connect two flights in a joint strip
+/// adjustment. Assumption (`asumsi`): with fewer, the offset between the flights rests on too few
+/// places.
+pub const STRIP_MIN_FLIGHT_CELLS: usize = 30;
+
 /// Huber reweighting passes after the first plain solve of the strip adjustment. Assumption (`asumsi`).
 pub const STRIP_ADJUST_ITERATIONS: usize = 3;
 

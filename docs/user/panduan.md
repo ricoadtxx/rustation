@@ -150,6 +150,8 @@ Pilih penerbangan, lalu buka **Strip adjustment**.
 
 Setelah selesai, ikon **Hasil strip adjustment: <nama>** muncul di bawah penerbangan. Dialognya menampilkan angka sebelum dan sesudah, tabel per jalur, dan tombol untuk membuka atau menyimpan laporan PDF. Hasil dari versi lama punya laporan HTML, yang tetap bisa dibuka. Susunan laporan sama dengan atau tanpa GCP: ukuran utama, ringkasan proyek, selisih antar strip (keseluruhan dan per strip, sebelum dan sesudah), titik kontrol, dan istilah (teks laporan berbahasa Inggris). Laporan tidak mencetak nilai koreksi.
 
+**Beberapa penerbangan.** Bila proyek berisi dua penerbangan atau lebih, aplikasi menyelesaikan strip adjustment-nya bersama secara otomatis; tidak ada yang perlu dipilih. Menjalankan salah satunya memproses semuanya lagi, karena koreksinya ikut berubah. Dialog strip adjustment menampilkan daftar penerbangannya. Penerbangan yang tidak bertampalan dengan yang lain, atau berada di zona UTM lain, disesuaikan sendiri dan hanya punya laporannya sendiri. Laporan gabungan ditulis ke folder `<keluaran>\<nama proyek>_strip_adjustment` dan bisa dibuka dari dialog hasil. Penerbangan yang tidak bisa disesuaikan ditandai gagal beserta alasannya; yang lain tetap selesai. Menambah atau menghapus penerbangan menandai hasil lama usang.
+
 ## 9. Pewarnaan
 
 Buka **Pewarnaan**, pilih **Sumber warna point cloud**, lalu klik **Jalankan**. Penerbangan yang sedang tampil (atau yang dipilih di **Pengaturan untuk**) diproses ulang dengan warna, lalu tampil berwarna di 3D. Penerbangan lain memakai pilihan ini saat diproses berikutnya.
@@ -237,6 +239,15 @@ Bila dua penerbangan atau lebih dicentang, **Gabungkan jadi satu berkas** menuli
 Laporan juga punya halaman per satelit: jumlah satelit yang terlacak, dipakai, dan fixed (semua, lalu per konstelasi); untuk rover dan base station: pseudorange, fase pembawa, kekuatan sinyal, dan Doppler tiap satelit; elevasi, azimut, dan DOP (dihitung dengan satu jam penerima). RTKLIB hanya mencatat satelit yang lolos pemeriksaan L1, sehingga satelit yang dipakai lewat L2 saja (L1 lemah) tidak muncul: jumlah dipakai dan fixed bisa terlalu rendah dan DOP terlalu tinggi. Berkas yang tidak terbaca, misalnya RINEX 2 base, hanya menghilangkan bagiannya. Bersama koordinat base, grafik ini dapat mengungkap lokasi penerbangan, jadi perlakukan laporan seperti data penerbangan.
 
 Opsi `process` yang berguna: `--gcp <berkas>`, `--adjust`, `--strips`, `--zone <misalnya 48S>`, `--scan-angle <derajat>`, `--remove-outliers` (tidak menulis titik terpencil; di aplikasi ini menyala secara bawaan), `--lines <berkas>` (jalur terbang sendiri, satu `<awal> <akhir>` per baris dalam detik GPS sejak 1980-01-06; hanya return di dalamnya yang ditulis; tidak bisa bersama `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (dengan `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <berkas.tif>`, `--progress`. Opsi `ppk` dan `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` dengan `--geoid-n <meter>|sbg`, `--base-ant-h <meter>|header`, `--snr-mask <dB-Hz>|off`; `sbet` juga `--progress`. Beri tanda kutip pada jalur yang memuat spasi.
+
+Strip adjustment atas beberapa penerbangan yang bertampalan memakai empat langkah dengan satu folder kerja. Pakai berkas `--gcp` dan opsi yang sama untuk semua penerbangan, dan beri berkas satu penerbangan `<nama>` yang sama.
+
+1. Untuk tiap penerbangan: `rustation process <penerbangan> --ties <kerja>\<nama>.ties`.
+2. `rustation adjust <kerja>` menulis `<kerja>\<nama>_adjust.txt` untuk tiap penerbangan yang dapat disesuaikan.
+3. Untuk tiap penerbangan itu: `rustation process <penerbangan> -o <keluaran.laz> --apply-adjust <kerja>\<nama>_adjust.txt --before <kerja>\<nama>.ties --ties <kerja>\<nama>.after.ties`.
+4. `rustation adjust-report <kerja> --name <proyek>` menulis laporan gabungan di folder kerja.
+
+Berkas `.ties` bersifat sementara dan memuat posisi: jangan dibagikan.
 
 ## 13. Batasan yang diketahui
 

@@ -249,6 +249,9 @@ pub struct Flight {
     pub edits: Vec<Edit>,
     /// The `--lines` rows the last finished result was made from; `None` if it had none.
     pub used_lines: Option<Vec<String>>,
+    /// The flights the last finished result was adjusted together with, itself included; empty
+    /// for a flight on its own.
+    pub used_with: Vec<String>,
     /// Not saved: the rows of the next run. `None` lets the pipeline detect the lines.
     pub lines: Option<Vec<String>>,
 }
@@ -291,6 +294,18 @@ pub struct Project {
     pub selected: Option<String>,
     /// Not saved: set by [`Project::save`] when it had to write another file than before.
     pub moved: Option<PathBuf>,
+}
+
+/// The indices with the same GCP list as `i`, if there are two or more. `None` does not take
+/// part; different GCP lists cannot be solved together.
+fn partition(gcp: &[Option<String>], i: usize) -> Vec<usize> {
+    let Some(Some(own)) = gcp.get(i) else {
+        return Vec::new();
+    };
+    let same: Vec<usize> = (0..gcp.len())
+        .filter(|&j| gcp[j].as_ref() == Some(own))
+        .collect();
+    if same.len() < 2 { Vec::new() } else { same }
 }
 
 fn valid_name(name: &str) -> bool {
@@ -611,6 +626,12 @@ impl Project {
                             .ok_or_else(|| bad("flights.used_lines"))?,
                     ),
                 },
+                used_with: match yaml::get(f, "used_with") {
+                    None => Vec::new(),
+                    Some(_) => {
+                        yaml::string_list(f, "used_with").ok_or_else(|| bad("flights.used_with"))?
+                    }
+                },
                 lines: None,
                 folder,
             });
@@ -710,6 +731,9 @@ impl Project {
             }
             if let Some(rows) = &f.used_lines {
                 yaml::put(&mut h, "used_lines", yaml::strings(rows));
+            }
+            if !f.used_with.is_empty() {
+                yaml::put(&mut h, "used_with", yaml::strings(&f.used_with));
             }
             Yaml::Hash(h)
         });
@@ -811,13 +835,44 @@ impl Project {
         options::get(&self.effective(i), Field::Adjust) == "yes"
     }
 
-    /// A finished flight whose result was made with other options.
+    /// The flights whose strips are adjusted together with those of flight `i`, itself included;
+    /// empty when it runs on its own. From what is known of the folders, without reading them.
+    pub fn joint(&self, i: usize) -> Vec<usize> {
+        self.joint_with(i, false, &[])
+    }
+
+    /// [`Project::joint`] as it would be with strip adjustment switched on.
+    pub fn joint_on(&self, i: usize) -> Vec<usize> {
+        self.joint_with(i, true, &[])
+    }
+
+    /// Flights named in `known` take part also when their folder cannot be read now.
+    fn joint_with(&self, i: usize, on: bool, known: &[String]) -> Vec<usize> {
+        let gcp: Vec<Option<String>> = (0..self.flights.len())
+            .map(|j| {
+                let values = self.effective(j);
+                let f = &self.flights[j];
+                let takes_part = (f.issues.is_empty() || known.contains(&f.name))
+                    && (on || options::get(&values, Field::Adjust) == "yes");
+                takes_part.then(|| options::get(&values, Field::Gcp).to_owned())
+            })
+            .collect();
+        partition(&gcp, i)
+    }
+
+    /// A finished flight whose result was made with other options, or adjusted together with
+    /// other flights than it would be now.
     pub fn outdated(&self, i: usize) -> bool {
         self.flights.get(i).is_some_and(|f| {
             let mut used = options::canonical(&f.used);
             used.entry(Field::RemoveOutliers)
                 .or_insert_with(|| "no".into());
-            f.state == State::Done && used != self.effective(i)
+            let with = || {
+                let joint = self.joint_with(i, false, &f.used_with);
+                joint.into_iter().map(|j| &self.flights[j].name)
+            };
+            f.state == State::Done
+                && (used != self.effective(i) || (self.adjusts(i) && !with().eq(&f.used_with)))
         })
     }
 
@@ -934,6 +989,7 @@ impl Project {
             issues: check_flight(folder),
             edits: Vec::new(),
             used_lines: None,
+            used_with: Vec::new(),
             lines: None,
         });
         Ok(())
@@ -1526,6 +1582,49 @@ pub(crate) mod tests {
         }
         std::fs::write(&file, [0xff, 0xfe, 0x00]).unwrap();
         assert!(Project::open(&root).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn different_gcp_lists_are_solved_apart() {
+        let gcp = |s: &str| Some(s.to_owned());
+        let lists = [gcp("a"), gcp("b"), gcp("a"), None, gcp("c")];
+        assert_eq!(partition(&lists, 0), [0, 2]);
+        assert_eq!(partition(&lists, 2), [0, 2]);
+        for alone in [1, 3, 4, 9] {
+            assert!(partition(&lists, alone).is_empty());
+        }
+    }
+
+    #[test]
+    fn another_set_of_flights_makes_an_adjusted_result_old() {
+        let root = temp("joint-outdated");
+        let mut p = Project::create(&root, "p").unwrap();
+        options::set_adjust(&mut p.options, true);
+        p.add_flight(&flight(&root, "a")).unwrap();
+        p.flights[0].state = State::Done;
+        p.flights[0].used = p.effective(0);
+        assert!(!p.outdated(0));
+        p.save().unwrap();
+        // a file without the key, as from earlier versions
+        assert!(
+            Project::open(&root).unwrap().flights[0]
+                .used_with
+                .is_empty()
+        );
+        p.add_flight(&flight(&root, "b")).unwrap();
+        assert_eq!(p.joint(0), [0, 1]);
+        assert!(p.outdated(0));
+        p.flights[0].used_with = vec!["a".into(), "b".into()];
+        assert!(!p.outdated(0));
+        p.save().unwrap();
+        assert_eq!(Project::open(&root).unwrap(), p);
+        // a drive that is not there now changes no result
+        std::fs::remove_dir_all(root.join("b")).unwrap();
+        let away = Project::open(&root).unwrap();
+        assert!(!away.flights[1].issues.is_empty() && !away.outdated(0));
+        p.flights.remove(1);
+        assert!(p.outdated(0));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

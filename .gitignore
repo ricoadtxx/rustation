@@ -12,3 +12,5 @@ rustation-project.yaml
 # SBET reports hold the base station coordinates
 *_sbet_report.pdf
 *_strip_report.pdf
+# Work files of a strip adjustment over several flights: they hold positions
+*.ties

@@ -7,6 +7,7 @@ use crate::view::pick::{Pick, path_field};
 use eframe::egui::{self, Color32, RichText, Role, WidgetInfo};
 use rustation_geo::SegmentKind;
 use rustation_gui::edits;
+use rustation_gui::job::JOINT_REPORT;
 use rustation_gui::open;
 use rustation_gui::options::{self, Field, Problem, get};
 use rustation_gui::station::pdf_or_html;
@@ -83,6 +84,7 @@ enum Action {
     Save,
     Run,
     Open,
+    OpenJoint,
     SaveAs,
     Folder,
 }
@@ -97,6 +99,26 @@ impl App {
             result.with_file_name(format!("{name}_strip_report.pdf")),
             result.with_file_name(format!("{name}_report.html")),
         ))
+    }
+
+    /// The combined report of the flights that were solved together with flight `i`.
+    fn joint_report_file(&self, i: usize) -> Option<PathBuf> {
+        let report = &self.project.as_ref()?.flights.get(i)?.report;
+        let path = strip_report::value(report, JOINT_REPORT.trim_end_matches(": "));
+        path.map(PathBuf::from)
+    }
+
+    fn open_strip_report(&mut self, report: &Path) {
+        // the program wants the system's separators, and says nothing of a lost file
+        let report: PathBuf = report.components().collect();
+        let opened = if report.is_file() {
+            open::path(&report)
+        } else {
+            Err(std::io::ErrorKind::NotFound.into())
+        };
+        if let Err(e) = opened {
+            self.notice = Some((Text::ReportError, format!("{}: {e}", report.display())));
+        }
     }
 
     /// The two dialogs about strip adjustment: a body that scrolls, and buttons below it.
@@ -145,6 +167,7 @@ impl App {
                     }
                     if result {
                         let file = dialog.flight.and_then(|i| self.report_file(i));
+                        let joint = dialog.flight.and_then(|i| self.joint_report_file(i));
                         for (name, does) in [
                             (Text::OpenResultFolder, Action::Folder),
                             (Text::SaveReportAs, Action::SaveAs),
@@ -154,6 +177,12 @@ impl App {
                             if ui.add_enabled(file.is_some(), button).clicked() {
                                 action = Some(does);
                             }
+                        }
+                        let name = Text::OpenJointReport.get(lang);
+                        if joint.is_some()
+                            && style::small_button(ui, style::Icon::Report, name).clicked()
+                        {
+                            action = Some(Action::OpenJoint);
                         }
                     } else {
                         if ui.button(Text::Save.get(lang)).clicked() {
@@ -194,16 +223,10 @@ impl App {
                     self.pending = flight.map(Some);
                 }
             }
-            (Action::Open, _, Some(report)) => {
-                // the program wants the system's separators, and says nothing of a lost file
-                let report: PathBuf = report.components().collect();
-                let opened = if report.is_file() {
-                    open::path(&report)
-                } else {
-                    Err(std::io::ErrorKind::NotFound.into())
-                };
-                if let Err(e) = opened {
-                    self.notice = Some((Text::ReportError, format!("{}: {e}", report.display())));
+            (Action::Open, _, Some(report)) => self.open_strip_report(&report),
+            (Action::OpenJoint, Some(i), _) => {
+                if let Some(report) = self.joint_report_file(i) {
+                    self.open_strip_report(&report);
                 }
             }
             (Action::SaveAs, Some(i), _) => self.pick = Some(Pick::SaveReport(i)),
@@ -251,6 +274,22 @@ impl App {
                     *on = false;
                 }
             });
+        }
+
+        if let Some((project, i)) = self.project.as_ref().zip(i) {
+            // what "Run" would take, which switches the adjustment on
+            let together = if *on { project.joint_on(i) } else { Vec::new() };
+            if together.is_empty() {
+                ui.small(Text::RunsThisOnly.get(lang));
+            } else {
+                card(ui, |ui| {
+                    ui.label(Text::SolvedTogether.get(lang));
+                    for j in together {
+                        ui.label(&project.flights[j].name);
+                    }
+                    ui.small(Text::RunsAllAgain.get(lang));
+                });
+            }
         }
 
         let lines = i.and_then(|i| self.lines_card(ui, i, &folder));
@@ -450,6 +489,9 @@ impl App {
         }
         ui.label(RichText::new(Text::StripResult.get(lang)).size(style::FONT_DIALOG));
         ui.strong(&f.name);
+        if let Some(n) = strip_report::value(&f.report, "adjust_flights").filter(|&n| n != "1") {
+            ui.label(text::solved_together(lang, n));
+        }
 
         let summary = strip_report::summary(&f.report);
         ui.horizontal_wrapped(|ui| {
@@ -528,6 +570,7 @@ fn tile(ui: &mut egui::Ui, lang: Lang, title: Text, change: Change) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustation_gui::project::Project;
 
     fn read(count: &mut Count, path: &str) -> Option<Result<usize, Problem>> {
         count.poll(path, || {});
@@ -553,5 +596,66 @@ mod tests {
         count.typing();
         assert_eq!(read(&mut count, path), None);
         std::fs::remove_file(file).unwrap();
+    }
+
+    /// What the dialog says, as a screen reader gets it.
+    fn said(app: &mut App, kind: Kind) -> Vec<String> {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.open_dialog(kind, egui::Id::NULL);
+        let mut nodes = Vec::new();
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    style::WINDOW_SIZE,
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.dialog(ui.ctx()));
+            out.textures_delta.clear();
+            if let Some(update) = out.platform_output.accesskit_update {
+                nodes = update.nodes;
+            }
+        }
+        let texts = nodes.iter().filter_map(|(_, n)| n.value().or(n.label()));
+        texts.map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn the_dialogs_name_the_flights_solved_together_and_offer_their_report() {
+        let root = std::env::temp_dir().join(format!("rustation-joint-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut project = Project::create(&root.join("p"), "p").unwrap();
+        for name in ["first", "second"] {
+            let folder = root.join(name);
+            std::fs::create_dir(&folder).unwrap();
+            for ext in ["sbg", "hesai", "ys"] {
+                std::fs::write(folder.join(format!("a.{ext}")), "").unwrap();
+            }
+            project.add_flight(&folder).unwrap();
+        }
+        let mut app = App {
+            project: Some(project),
+            selected: Some(0),
+            ..Default::default()
+        };
+        let together = Text::SolvedTogether.get(Lang::default());
+        let button = Text::OpenJointReport.get(Lang::default());
+        let has = |texts: &[String], s: &str| texts.iter().any(|t| t == s);
+        let off = said(&mut app, Kind::Strips);
+        assert!(!has(&off, together) && !has(&off, "second"));
+        options::set_adjust(&mut app.project.as_mut().unwrap().options, true);
+        let on = said(&mut app, Kind::Strips);
+        assert!(has(&on, together) && has(&on, "second"), "{on:?}");
+
+        assert!(!has(&said(&mut app, Kind::StripResult), button));
+        app.project.as_mut().unwrap().flights[0].report =
+            vec!["adjust_flights: 2".into(), format!("{JOINT_REPORT}x.pdf")];
+        let result = said(&mut app, Kind::StripResult);
+        let count = text::solved_together(Lang::default(), "2");
+        assert!(has(&result, button) && has(&result, &count), "{result:?}");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

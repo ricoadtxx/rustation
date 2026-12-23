@@ -150,6 +150,8 @@ Select the flight, then open **Strip adjustment**.
 
 When it has finished, the icon **Strip adjustment result: <name>** appears under the flight. The dialog shows the figures before and after, a table per line, and buttons to open or save the PDF report. A result made by an earlier version has an HTML report, which is still offered. The report has the same sections with and without GCPs: main measures, project summary, strip misadjustment (all and per strip, before and after), ground control points, and terms. It does not print the corrections.
 
+**Several flights.** When the project has two or more flights, the application solves their strip adjustment together by itself; there is nothing to choose. Running one of them processes all of them again, because their corrections change. The strip adjustment dialog lists them. A flight that overlaps no other, or lies in another UTM zone, is adjusted on its own and has only its own report. The combined report is written to the folder `<output>\<project name>_strip_adjustment` and can be opened from the result dialog. A flight that could not be adjusted is marked as failed with the reason; the others are finished. Adding or removing a flight marks the earlier results as out of date.
+
 ## 9. Colouring
 
 Open **Colouring**, choose the **Source of the point colour**, then click **Run**. The flight on screen (or the one chosen in **Settings for**) is processed again with colour and then shown in colour in 3D. Other flights use this choice the next time they are processed.
@@ -237,6 +239,15 @@ With two or more flights ticked, **Merge into one file** writes them as a single
 The report also has pages per satellite: the number of satellites tracked, used and fixed (all, then per constellation); for the rover and the base station the pseudorange, carrier phase, signal strength and Doppler of each satellite; elevation, azimuth and dilution of precision (DOP, computed with one receiver clock). RTKLIB records only satellites that pass its L1 check, so one used on L2 only (weak L1) is missing: used and fixed counts can be low and DOP high. A file that cannot be read, such as a RINEX 2 base file, only leaves its part out. Together with the base coordinates these graphs can reveal where you flew, so treat the report like flight data.
 
 Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <for example 48S>`, `--scan-angle <deg>`, `--remove-outliers` (leaves isolated points out; in the application this is on by default), `--lines <file>` (own survey lines, one `<start> <end>` per row in GPS seconds since 1980-01-06; only returns inside them are written; not with `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (with `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <file.tif>`, `--progress`. Options of `ppk` and `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` with `--geoid-n <metres>|sbg`, `--base-ant-h <metres>|header`, `--snr-mask <dB-Hz>|off`; `sbet` also `--progress`. Put quotes around paths that contain spaces.
+
+Strip adjustment over several overlapping flights takes four steps with one work folder. Use the same `--gcp` file and options for every flight, and name the files of a flight with the same `<name>`.
+
+1. For every flight: `rustation process <flight> --ties <work>\<name>.ties`.
+2. `rustation adjust <work>` writes `<work>\<name>_adjust.txt` for every flight it could adjust.
+3. For every such flight: `rustation process <flight> -o <out.laz> --apply-adjust <work>\<name>_adjust.txt --before <work>\<name>.ties --ties <work>\<name>.after.ties`.
+4. `rustation adjust-report <work> --name <project>` writes the combined report into the work folder.
+
+The `.ties` files are temporary and hold positions: do not share them.
 
 ## 13. Known limits
 

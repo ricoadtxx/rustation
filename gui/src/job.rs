@@ -2,11 +2,12 @@
 
 use crate::options::{self, Field, Values};
 use crate::project::{
-    CUT, Flight, OUTPUT, Project, State, UNFINISHED, check_flight, cut, view_name,
+    CUT, Flight, OUTPUT, Project, State, UNFINISHED, check_flight, cut, safe_name, view_name,
 };
 use crate::station::same_file;
+use crate::strip_report;
 use crate::yaml::FileError;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -28,6 +29,10 @@ const LINE_CHARS: usize = 500;
 pub const KEPT: &str = "kept_in: ";
 /// Report line of an unfinished run folder that could not be deleted; the path follows.
 pub const NOT_DELETED: &str = "not_deleted: ";
+/// Report line that names the combined strip report of the flights solved together.
+pub const JOINT_REPORT: &str = "joint_report: ";
+/// Report line that says why there is no combined report.
+pub const JOINT_FAILED: &str = "joint_report_failed: ";
 
 /// Called from worker threads whenever there is something new to show.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -50,23 +55,55 @@ pub struct Job {
     /// Set for a run that only makes an SBET: the file it gives. The flight's state, report and
     /// result are then left alone.
     sbet: Option<PathBuf>,
+    /// Set while the steps only collect for a joint adjustment: the step that follows it.
+    apply: Option<Vec<OsString>>,
 }
 
 /// `<folder>/_unfinished_<name>_<pid>-<n>` and the first free `<folder>/<stem>[_k]`.
 fn run_folders(folder: &Path, stem: &str, name: &str) -> (PathBuf, PathBuf) {
+    (unfinished(folder, name), free_name(folder, stem))
+}
+
+/// A folder name of this run alone.
+fn unfinished(folder: &Path, name: &str) -> PathBuf {
     static RUNS: AtomicU32 = AtomicU32::new(0);
-    let temp = folder.join(format!(
+    folder.join(format!(
         "{UNFINISHED}{name}_{}-{}",
         std::process::id(),
         RUNS.fetch_add(1, Ordering::Relaxed)
-    ));
-    let mut last = folder.join(stem);
+    ))
+}
+
+/// The first free `<folder>/<stem>[_k]`.
+fn free_name(folder: &Path, stem: &str) -> PathBuf {
+    let mut path = folder.join(stem);
     let mut k = 1;
-    while last.exists() {
+    while path.exists() {
         k += 1;
-        last = folder.join(format!("{stem}_{k}"));
+        path = folder.join(format!("{stem}_{k}"));
     }
-    (temp, last)
+    path
+}
+
+/// The name of each flight's files in the work folder: unique ignoring case, and never one that
+/// `adjust` would take for an "after" file.
+fn stems<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut taken = BTreeSet::new();
+    names
+        .map(|name| {
+            let mut base = name.to_owned();
+            if base.to_lowercase().ends_with(".after") {
+                base.push_str("_1");
+            }
+            let mut stem = base.clone();
+            let mut k = 1;
+            while !taken.insert(stem.to_lowercase()) {
+                k += 1;
+                stem = format!("{base}_{k}");
+            }
+            stem
+        })
+        .collect()
 }
 
 fn refuse(values: &Values) -> Result<(), String> {
@@ -84,33 +121,82 @@ fn command_line(verb: &str, flight: &Flight, out: OsString) -> Vec<OsString> {
 impl Job {
     /// `values` are the flight's effective options; an error if they do not pass the check.
     pub fn new(flight: &Flight, output: &Path, values: Values) -> Result<Self, String> {
+        Self::build(flight, output, values, None)
+    }
+
+    /// The steps of a member of a joint adjustment: they collect into `work`; [`Job::apply`]
+    /// holds the step that writes the cloud once `adjust` has run there.
+    fn member(
+        flight: &Flight,
+        output: &Path,
+        values: Values,
+        work: &Path,
+        stem: &str,
+    ) -> Result<Self, String> {
+        Self::build(flight, output, values, Some((work, stem)))
+    }
+
+    fn build(
+        flight: &Flight,
+        output: &Path,
+        values: Values,
+        joint: Option<(&Path, &str)>,
+    ) -> Result<Self, String> {
         refuse(&values)?;
         let name = &flight.name;
         let (temp, last) = run_folders(output, name, name);
         let file = |ext: &str| temp.join(format!("{name}{ext}")).into_os_string();
         let mut steps = Vec::new();
-        let mut process = command_line("process", flight, file(".laz"));
+        let mut options = Vec::new();
         if let Some(args) = options::sbet_args(&values) {
             let mut sbet = command_line("sbet", flight, file(".sbet"));
             sbet.extend(args);
             sbet.push("--progress".into());
             steps.push(sbet);
-            process.extend(["--trajectory".into(), file(".sbet")]);
+            options.extend(["--trajectory".into(), file(".sbet")]);
         }
-        process.extend(options::process_args(&values));
-        process.extend(["--view".into(), temp.join(view_name(name)).into()]);
+        options.extend(options::process_args(&values));
+        if joint.is_some() {
+            // the joint steps take the place of the flight's own adjustment
+            options.retain(|a| a != "--adjust");
+        }
+        let view: [OsString; 2] = ["--view".into(), temp.join(view_name(name)).into()];
+        let mut tail: Vec<OsString> = Vec::new();
         let lines = flight.lines.clone().map(|rows| {
             let path = temp.join(format!("{name}_lines.txt"));
-            process.extend(["--lines".into(), path.clone().into()]);
+            tail.extend(["--lines".into(), path.clone().into()]);
             (path, rows)
         });
         let overrides = options::override_yaml(&values).map(|yaml| {
             let path = temp.join(format!("{name}_overrides.yaml"));
-            process.extend(["--overrides".into(), path.clone().into()]);
+            tail.extend(["--overrides".into(), path.clone().into()]);
             (path, yaml)
         });
-        process.push("--progress".into());
-        steps.push(process);
+        tail.push("--progress".into());
+        let mut process = command_line("process", flight, file(".laz"));
+        let apply = match joint {
+            None => {
+                process.extend(options);
+                process.extend(view);
+                process.extend(tail);
+                steps.push(process);
+                None
+            }
+            Some((work, stem)) => {
+                let at = |end: &str| work.join(format!("{stem}{end}")).into_os_string();
+                let mut collect = vec!["process".into(), flight.folder.clone().into()];
+                collect.extend(["--ties".into(), at(".ties")]);
+                collect.extend(options.iter().chain(&tail).cloned());
+                steps.push(collect);
+                process.extend(["--apply-adjust".into(), at("_adjust.txt")]);
+                process.extend(["--before".into(), at(".ties")]);
+                process.extend(["--ties".into(), at(".after.ties")]);
+                process.extend(options);
+                process.extend(view);
+                process.extend(tail);
+                Some(process)
+            }
+        };
         Ok(Self {
             steps,
             temp,
@@ -120,6 +206,7 @@ impl Job {
             overrides,
             created: false,
             sbet: None,
+            apply,
         })
     }
 
@@ -146,6 +233,7 @@ impl Job {
             lines: None,
             overrides: None,
             created: false,
+            apply: None,
         })
     }
 
@@ -495,6 +583,82 @@ struct Current {
     ending: Option<(State, Vec<String>)>,
 }
 
+/// One thing a batch does, in order.
+#[derive(Debug, PartialEq)]
+enum Task {
+    /// A flight, or the whole joint run it belongs to.
+    Flight(usize),
+    Collect(usize),
+    Solve,
+    Apply(usize),
+    /// Ends a member that has collected without a result.
+    Drop(usize, State, Vec<String>),
+    Report,
+    /// Removes the work folder.
+    Clean,
+}
+
+/// Flights whose strips are adjusted together.
+struct Joint {
+    /// Holds the ties and adjust files, which hold positions: removed at the end.
+    work: PathBuf,
+    /// `--name` of the combined report, and the start of its folder name.
+    name: String,
+    /// Flights of the batch before these.
+    base: usize,
+    members: Vec<Member>,
+    /// The names `adjust` was given.
+    with: Vec<String>,
+    /// The stems of each group `adjust` made, comma separated.
+    /// shortcut: a line is cut at [`LINE_CHARS`], so past about 25 flights in one group some get no
+    /// link to the combined report; print one flight per line when projects grow that large.
+    groups: Vec<String>,
+    /// Members with a published result.
+    published: Vec<usize>,
+}
+
+struct Member {
+    flight: usize,
+    stem: String,
+    /// Set between collecting and applying.
+    parked: Option<Current>,
+}
+
+impl Joint {
+    fn member(&mut self, flight: usize) -> Option<&mut Member> {
+        self.members.iter_mut().find(|m| m.flight == flight)
+    }
+
+    /// The group `adjust` put the flight in, if it has other flights too: its number.
+    fn shared_group(&self, flight: usize) -> Option<usize> {
+        let member = self.members.iter().find(|m| m.flight == flight)?;
+        let stem = format!(", {}, ", member.stem);
+        let at = |g: &String| {
+            let g = format!(", {g}, ");
+            g.contains(&stem) && g.len() > stem.len()
+        };
+        self.groups.iter().position(at).map(|k| k + 1)
+    }
+}
+
+/// What the running child, or folder removal, belongs to.
+enum Active {
+    Flight(Box<Current>),
+    Solve,
+    Report,
+    Clean(PathBuf, Vec<usize>),
+}
+
+/// What a joint run is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Collect,
+    Adjust,
+    Write,
+    Report,
+    Clean,
+}
+
 /// How the SBET run of one flight ended: the file, or the error lines.
 pub type SbetOutcome = (String, Result<PathBuf, Vec<String>>);
 
@@ -514,8 +678,9 @@ pub type Spawner = Box<dyn Fn(&[OsString]) -> Command>;
 pub struct Batch {
     spawn: Spawner,
     wake: Wake,
-    queue: VecDeque<usize>,
-    active: Option<(Current, Runner)>,
+    queue: VecDeque<Task>,
+    active: Option<(Active, Runner)>,
+    joint: Option<Joint>,
     started: Instant,
     total: usize,
     current: usize,
@@ -530,7 +695,15 @@ impl Batch {
         for f in &mut project.flights {
             f.issues = check_flight(&f.folder);
         }
-        Self::of(Self::waiting(project).into(), spawn, wake)
+        let flights = Self::with_joint(project, &Self::waiting(project));
+        Self::of(flights, spawn, wake)
+    }
+
+    /// `wanted` and every flight that is adjusted together with one of them, in project order.
+    pub fn with_joint(project: &Project, wanted: &[usize]) -> Vec<usize> {
+        let mut all: BTreeSet<usize> = wanted.iter().copied().collect();
+        all.extend(wanted.iter().flat_map(|&i| project.joint(i)));
+        all.into_iter().collect()
     }
 
     /// The flights "process all" would run.
@@ -543,16 +716,15 @@ impl Batch {
             .collect()
     }
 
-    /// Flight `i` again, also when done: a new result beside the old one.
+    /// Flight `i` again, also when done: a new result beside the old one. The flights adjusted
+    /// together with it run again too, as their corrections change.
     pub fn again(project: &mut Project, i: usize, spawn: Spawner, wake: Wake) -> Self {
-        let mut queue = VecDeque::new();
-        if let Some(f) = project.flights.get_mut(i) {
+        for f in &mut project.flights {
             f.issues = check_flight(&f.folder);
-            if f.issues.is_empty() {
-                queue.push_back(i);
-            }
         }
-        Self::of(queue, spawn, wake)
+        let usable = project.flights.get(i).is_some_and(|f| f.issues.is_empty());
+        let wanted: &[usize] = if usable { &[i] } else { &[] };
+        Self::of(Self::with_joint(project, wanted), spawn, wake)
     }
 
     /// An SBET for each of `flights`, made from the base station `values` into its folder. On
@@ -563,7 +735,7 @@ impl Batch {
         spawn: Spawner,
         wake: Wake,
     ) -> Self {
-        let queue = flights.iter().map(|f| f.0).collect();
+        let queue: Vec<usize> = flights.iter().map(|f| f.0).collect();
         let mut batch = Self::of(queue, spawn, wake);
         batch.sbet = Some(SbetPlan {
             values,
@@ -593,18 +765,21 @@ impl Batch {
 
     /// Leaves `flights` out of the run, before it starts.
     pub fn without(mut self, flights: &[usize]) -> Self {
-        self.queue.retain(|i| !flights.contains(i));
+        self.queue
+            .retain(|t| !matches!(t, Task::Flight(i) if flights.contains(i)));
         self.total = self.queue.len();
         self
     }
 
-    fn of(queue: VecDeque<usize>, spawn: Spawner, wake: Wake) -> Self {
+    fn of(flights: Vec<usize>, spawn: Spawner, wake: Wake) -> Self {
+        let queue: VecDeque<Task> = flights.into_iter().map(Task::Flight).collect();
         Self {
             spawn,
             wake,
             total: queue.len(),
             queue,
             active: None,
+            joint: None,
             started: Instant::now(),
             current: 0,
             progress: None,
@@ -621,9 +796,22 @@ impl Batch {
 
     /// (number of the running step from 1, steps of this flight).
     pub fn step(&self) -> (usize, usize) {
-        self.active
-            .as_ref()
-            .map_or((0, 0), |(c, _)| (c.step + 1, c.job.steps.len()))
+        match &self.active {
+            Some((Active::Flight(c), _)) => (c.step + 1, c.job.steps.len()),
+            _ => (0, 0),
+        }
+    }
+
+    /// What a joint run is doing; `None` for a flight on its own.
+    pub fn phase(&self) -> Option<Phase> {
+        self.joint.as_ref()?;
+        Some(match &self.active.as_ref()?.0 {
+            Active::Flight(c) if c.job.apply.is_some() => Phase::Collect,
+            Active::Flight(_) => Phase::Write,
+            Active::Solve => Phase::Adjust,
+            Active::Report => Phase::Report,
+            Active::Clean(..) => Phase::Clean,
+        })
     }
 
     /// Cancel was asked for and the child is not gone yet.
@@ -632,7 +820,10 @@ impl Batch {
     }
 
     pub fn flight(&self) -> Option<usize> {
-        self.active.as_ref().map(|(c, _)| c.flight)
+        match &self.active {
+            Some((Active::Flight(c), _)) => Some(c.flight),
+            _ => None,
+        }
     }
 
     /// Percent of the running flight, if the pipeline reports it.
@@ -652,6 +843,12 @@ impl Batch {
     pub fn cancel(&mut self) {
         self.queue.clear();
         self.cancelling = true;
+        if let Some(joint) = &self.joint {
+            let parked = joint.members.iter().filter(|m| m.parked.is_some());
+            self.queue
+                .extend(parked.map(|m| Task::Drop(m.flight, State::Cancelled, Vec::new())));
+            self.queue.push_back(Task::Clean);
+        }
         if let Some((_, runner)) = &self.active {
             runner.cancel();
         }
@@ -672,49 +869,361 @@ impl Batch {
             }
         }
         if let Some(e) = exit
-            && let Some((mut c, _)) = self.active.take()
+            && let Some((active, _)) = self.active.take()
         {
-            saved = if let Some((state, error)) = c.ending.take() {
-                let left = (!e.success).then(|| format!("{NOT_DELETED}{}", c.job.temp.display()));
-                self.end(project, &c, state, error, left)
-            } else {
-                c.report.extend(e.report);
-                c.step += 1;
-                // a cancel can arrive just after a step ended by itself; the next one must not start
-                let stop = self.cancelling && c.step < c.job.steps.len();
-                if e.cancelled || (e.success && stop) {
-                    self.abandon(project, c, State::Cancelled, Vec::new())
-                } else if !e.success {
-                    self.abandon(project, c, State::Failed, e.error)
-                } else if c.step < c.job.steps.len() {
-                    self.start_step(project, c)
-                } else {
-                    match c.job.publish() {
-                        Ok(name) => {
-                            if c.job.sbet.is_none() {
-                                c.report.push(name);
-                                let f = &mut project.flights[c.flight];
-                                f.used = c.job.values.clone();
-                                f.used_lines = c.job.lines.as_ref().map(|l| l.1.clone());
-                            }
-                            self.end(project, &c, State::Done, Vec::new(), None)
-                        }
-                        // The result is complete: it stays under its temporary name.
-                        Err(e) => {
-                            let kept = format!("{KEPT}{}", c.job.temp.display());
-                            self.end(project, &c, State::Failed, vec![e], Some(kept))
-                        }
-                    }
+            saved = match active {
+                Active::Flight(c) => self.flight_exit(project, *c, e),
+                Active::Solve => {
+                    self.solved(&e);
+                    Ok(())
                 }
+                Active::Report => self.reported(project, e),
+                Active::Clean(work, flights) if !e.success => {
+                    let note = format!("{NOT_DELETED}{}", work.display());
+                    for i in flights {
+                        project.flights[i].report.push(note.clone());
+                    }
+                    project.save()
+                }
+                Active::Clean(..) => Ok(()),
             };
         }
         while self.active.is_none()
-            && let Some(i) = self.queue.pop_front()
+            && let Some(task) = self.queue.pop_front()
         {
-            self.current += 1;
-            saved = saved.and(self.start_flight(project, i));
+            saved = saved.and(self.start_task(project, task));
         }
         saved
+    }
+
+    fn flight_exit(
+        &mut self,
+        project: &mut Project,
+        mut c: Current,
+        e: Exit,
+    ) -> Result<(), FileError> {
+        if let Some((state, error)) = c.ending.take() {
+            let left = (!e.success).then(|| format!("{NOT_DELETED}{}", c.job.temp.display()));
+            return self.end(project, &c, state, error, left);
+        }
+        let collect = c.job.apply.is_some();
+        // the collecting step's lines are not part of the result's report
+        if !(collect && c.step + 1 == c.job.steps.len()) {
+            c.report.extend(e.report);
+        }
+        c.step += 1;
+        // a cancel can arrive just after a step ended by itself; the next one must not start
+        let stop = self.cancelling && (collect || c.step < c.job.steps.len());
+        if e.cancelled || (e.success && stop) {
+            self.abandon(project, c, State::Cancelled, Vec::new())
+        } else if !e.success {
+            self.abandon(project, c, State::Failed, e.error)
+        } else if c.step < c.job.steps.len() {
+            self.start_step(project, c)
+        } else if collect {
+            if let Some(m) = self.joint.as_mut().and_then(|j| j.member(c.flight)) {
+                m.parked = Some(c);
+            }
+            Ok(())
+        } else {
+            match c.job.publish() {
+                Ok(name) => {
+                    if c.job.sbet.is_none() {
+                        c.report.push(name);
+                        let f = &mut project.flights[c.flight];
+                        f.used = c.job.values.clone();
+                        f.used_lines = c.job.lines.as_ref().map(|l| l.1.clone());
+                        f.used_with = match &mut self.joint {
+                            Some(joint) => {
+                                joint.published.push(c.flight);
+                                if joint.with.len() > 1 {
+                                    joint.with.clone()
+                                } else {
+                                    Vec::new()
+                                }
+                            }
+                            None => Vec::new(),
+                        };
+                    }
+                    self.end(project, &c, State::Done, Vec::new(), None)
+                }
+                // The result is complete: it stays under its temporary name.
+                Err(e) => {
+                    let kept = format!("{KEPT}{}", c.job.temp.display());
+                    self.end(project, &c, State::Failed, vec![e], Some(kept))
+                }
+            }
+        }
+    }
+
+    fn start_task(&mut self, project: &mut Project, task: Task) -> Result<(), FileError> {
+        match task {
+            Task::Flight(i) => self.next_flight(project, i),
+            Task::Collect(i) => {
+                let Some(joint) = &self.joint else {
+                    return Ok(());
+                };
+                let Some(at) = joint.members.iter().position(|m| m.flight == i) else {
+                    return Ok(());
+                };
+                self.current = joint.base + at + 1;
+                let job = Job::member(
+                    &project.flights[i],
+                    &project.output,
+                    project.effective(i),
+                    &joint.work,
+                    &joint.members[at].stem,
+                );
+                self.start_job(project, i, job)
+            }
+            Task::Solve => {
+                self.solve(project);
+                Ok(())
+            }
+            Task::Apply(i) => {
+                let Some(joint) = &mut self.joint else {
+                    return Ok(());
+                };
+                let Some(at) = joint.members.iter().position(|m| m.flight == i) else {
+                    return Ok(());
+                };
+                let Some(mut c) = joint.members[at].parked.take() else {
+                    return Ok(());
+                };
+                self.current = joint.base + at + 1;
+                c.job.steps = c.job.apply.take().into_iter().collect();
+                c.step = 0;
+                self.start_step(project, c)
+            }
+            Task::Drop(i, state, error) => {
+                let parked = self.joint.as_mut().and_then(|j| j.member(i)?.parked.take());
+                match parked {
+                    Some(c) => self.abandon(project, c, state, error),
+                    None => Ok(()),
+                }
+            }
+            Task::Report => {
+                self.report(project);
+                Ok(())
+            }
+            Task::Clean => {
+                if let Some(joint) = self.joint.take() {
+                    // cancelled before the combined report, or too few members were published
+                    let said = |i: usize| {
+                        let mut lines = project.flights[i].report.iter();
+                        lines.any(|l| l.starts_with(JOINT_REPORT) || l.starts_with(JOINT_FAILED))
+                    };
+                    let silent = joint.published.iter().copied().filter(|&i| !said(i));
+                    let silent: Vec<usize> = silent.collect();
+                    no_report(project, &joint, &silent, "");
+                    let saved = project.save();
+                    self.current = joint.base + joint.members.len();
+                    self.progress = None;
+                    let flights = joint.members.iter().map(|m| m.flight).collect();
+                    let runner = Runner::remove(joint.work.clone(), self.wake.clone());
+                    self.active = Some((Active::Clean(joint.work, flights), runner));
+                    return saved;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Flight `i` on its own, or the joint run of those it is adjusted with that are still queued.
+    fn next_flight(&mut self, project: &mut Project, i: usize) -> Result<(), FileError> {
+        let mut flights = Vec::new();
+        if self.sbet.is_none() {
+            flights = project.joint(i);
+            flights.retain(|&j| j == i || self.queue.contains(&Task::Flight(j)));
+        }
+        if flights.len() < 2 {
+            self.current += 1;
+            return self.start_flight(project, i);
+        }
+        self.queue
+            .retain(|t| !matches!(t, Task::Flight(j) if flights.contains(j)));
+        let work = unfinished(&project.output, "adjust");
+        let made =
+            std::fs::create_dir_all(&project.output).and_then(|()| std::fs::create_dir(&work));
+        if let Err(e) = made {
+            self.current += flights.len();
+            let error = format!("{}: {e}", work.display());
+            for j in flights {
+                let f = &mut project.flights[j];
+                f.state = State::Failed;
+                f.error = vec![error.clone()];
+            }
+            return project.save();
+        }
+        let tasks: Vec<Task> = (flights.iter().map(|&j| Task::Collect(j)))
+            .chain([Task::Solve])
+            .chain(flights.iter().map(|&j| Task::Apply(j)))
+            .chain([Task::Report, Task::Clean])
+            .collect();
+        for task in tasks.into_iter().rev() {
+            self.queue.push_front(task);
+        }
+        let name = safe_name(&project.name);
+        let stems = stems(flights.iter().map(|&j| project.flights[j].name.as_str()));
+        self.joint = Some(Joint {
+            work,
+            name: if name.is_empty() {
+                "project".to_owned()
+            } else {
+                name
+            },
+            base: self.current,
+            members: (flights.into_iter().zip(stems))
+                .map(|(flight, stem)| Member {
+                    flight,
+                    stem,
+                    parked: None,
+                })
+                .collect(),
+            with: Vec::new(),
+            groups: Vec::new(),
+            published: Vec::new(),
+        });
+        Ok(())
+    }
+
+    fn solve(&mut self, project: &Project) {
+        let Some(joint) = &mut self.joint else {
+            return;
+        };
+        let parked = joint.members.iter().filter(|m| m.parked.is_some());
+        joint.with = parked
+            .map(|m| project.flights[m.flight].name.clone())
+            .collect();
+        if joint.with.is_empty() {
+            return;
+        }
+        let args = ["adjust".into(), joint.work.clone().into()];
+        self.progress = None;
+        match Runner::start((self.spawn)(&args), self.wake.clone()) {
+            Ok(runner) => self.active = Some((Active::Solve, runner)),
+            Err(e) => self.drop_members(vec![e.to_string()]),
+        }
+    }
+
+    /// Takes what `adjust` said: members it did not adjust end here.
+    fn solved(&mut self, e: &Exit) {
+        let Some(joint) = &mut self.joint else {
+            return;
+        };
+        if self.cancelling {
+            return;
+        }
+        let groups = e.report.iter().filter(|l| l.starts_with("group "));
+        joint.groups = groups
+            .filter_map(|l| Some(l.split_once(": ")?.1.to_owned()))
+            .collect();
+        let mut failed = Vec::new();
+        for m in &joint.members {
+            let key = format!("flight {}: not adjusted", m.stem);
+            match strip_report::value(&e.report, &key) {
+                Some(why) => failed.push((m.flight, vec![why.to_owned()])),
+                None if !e.success => failed.push((m.flight, e.error.clone())),
+                None => {}
+            }
+        }
+        for (flight, error) in failed {
+            self.queue
+                .push_front(Task::Drop(flight, State::Failed, error));
+        }
+    }
+
+    /// Ends every member that waits to be applied.
+    fn drop_members(&mut self, error: Vec<String>) {
+        for m in self.joint.iter().flat_map(|j| &j.members) {
+            self.queue
+                .push_front(Task::Drop(m.flight, State::Failed, error.clone()));
+        }
+    }
+
+    fn report(&mut self, project: &mut Project) {
+        let Some(joint) = &self.joint else {
+            return;
+        };
+        if joint.published.len() < 2 {
+            return;
+        }
+        let args = [
+            "adjust-report".into(),
+            joint.work.clone().into(),
+            "--name".into(),
+            joint.name.clone().into(),
+        ];
+        self.progress = None;
+        match Runner::start((self.spawn)(&args), self.wake.clone()) {
+            Ok(runner) => self.active = Some((Active::Report, runner)),
+            Err(e) => no_report(project, joint, &joint.published, &e.to_string()),
+        }
+    }
+
+    /// Moves the combined reports out of the work folder and names them in each member's report.
+    /// A failure is only noted: the flights are done.
+    fn reported(&mut self, project: &mut Project, e: Exit) -> Result<(), FileError> {
+        let Some(joint) = &self.joint else {
+            return Ok(());
+        };
+        if e.cancelled {
+            return Ok(());
+        }
+        if !e.success {
+            let why = e.error.join(" ");
+            no_report(project, joint, &joint.published, &why);
+            return project.save();
+        }
+        let made: Vec<&str> = e
+            .report
+            .iter()
+            .filter_map(|l| Path::new(l.strip_prefix("report: ")?).file_name()?.to_str())
+            .filter(|n| n.ends_with(".pdf"))
+            .collect();
+        let mut moved = BTreeMap::new();
+        let mut why = String::new();
+        if !made.is_empty() {
+            let folder = free_name(&project.output, &format!("{}_strip_adjustment", joint.name));
+            match std::fs::create_dir(&folder) {
+                Ok(()) => {
+                    for name in made {
+                        let to = folder.join(name);
+                        match std::fs::rename(joint.work.join(name), &to) {
+                            Ok(()) => {
+                                moved.insert(name.to_owned(), to);
+                            }
+                            Err(e) => why = format!("{}: {e}", to.display()),
+                        }
+                    }
+                }
+                Err(e) => why = format!("{}: {e}", folder.display()),
+            }
+        }
+        let mut missing = Vec::new();
+        for &i in &joint.published {
+            let Some(k) = joint.shared_group(i) else {
+                continue;
+            };
+            let name = &joint.name;
+            // the file without a number may be of another group, when this one has no report
+            let none = format!("group {k}: no report");
+            let file = if e.report.iter().any(|l| l.starts_with(&none)) {
+                None
+            } else {
+                moved
+                    .get(&format!("{name}_strip_report_{k}.pdf"))
+                    .or_else(|| moved.get(&format!("{name}_strip_report.pdf")))
+            };
+            match file {
+                Some(file) => project.flights[i]
+                    .report
+                    .push(format!("{JOINT_REPORT}{}", file.display())),
+                None => missing.push(i),
+            }
+        }
+        no_report(project, joint, &missing, &why);
+        project.save()
     }
 
     /// Records how a flight ended.
@@ -792,6 +1301,16 @@ impl Batch {
             return self.start_sbet(project, i);
         }
         let job = Job::new(&project.flights[i], &project.output, project.effective(i));
+        self.start_job(project, i, job)
+    }
+
+    /// Marks flight `i` as running and starts its job, or records why there is none.
+    fn start_job(
+        &mut self,
+        project: &mut Project,
+        i: usize,
+        job: Result<Job, String>,
+    ) -> Result<(), FileError> {
         let flight = &mut project.flights[i];
         flight.state = State::Running;
         // the report stays until the new result is published
@@ -822,7 +1341,7 @@ impl Batch {
         }
         c.ending = Some((state, error));
         let runner = Runner::remove(c.job.temp.clone(), self.wake.clone());
-        self.active = Some((c, runner));
+        self.active = Some((Active::Flight(Box::new(c)), runner));
         Ok(())
     }
 
@@ -830,10 +1349,21 @@ impl Batch {
         self.progress = None;
         match Runner::start((self.spawn)(&c.job.steps[c.step]), self.wake.clone()) {
             Ok(runner) => {
-                self.active = Some((c, runner));
+                self.active = Some((Active::Flight(Box::new(c)), runner));
                 Ok(())
             }
             Err(e) => self.abandon(project, c, State::Failed, vec![e.to_string()]),
+        }
+    }
+}
+
+/// Says in the report of each of `flights` that there is no combined report.
+fn no_report(project: &mut Project, joint: &Joint, flights: &[usize], why: &str) {
+    for &i in flights {
+        if joint.shared_group(i).is_some() {
+            project.flights[i]
+                .report
+                .push(format!("{JOINT_FAILED}{why}"));
         }
     }
 }
@@ -1030,6 +1560,91 @@ mod tests {
 
     const MODE: &str = "RUSTATION_FAKE";
     const OUT: &str = "RUSTATION_FAKE_OUT";
+    const ARGS: &str = "RUSTATION_FAKE_ARGS";
+
+    /// The fake pipeline of a joint run: each command writes and prints what the real one does.
+    fn fake_joint(mode: &str) -> ! {
+        let args = std::env::var(ARGS).unwrap();
+        let args: Vec<&str> = args.split('\n').collect();
+        let after = |flag: &str| {
+            let at = args.iter().position(|a| *a == flag);
+            at.map(|i| PathBuf::from(args[i + 1]))
+        };
+        let write = |path: PathBuf| std::fs::write(path, "x").unwrap();
+        let (mut o, mut e) = (std::io::stdout(), std::io::stderr());
+        writeln!(o).unwrap();
+        let second = args.get(1).is_some_and(|f| f.ends_with("f1"));
+        let mut hang = || {
+            writeln!(e, "progress: 12.5").unwrap();
+            std::thread::sleep(Duration::from_secs(60));
+        };
+        let fail = || -> ! {
+            eprintln!("error: broken");
+            std::process::exit(1);
+        };
+        match (args[0], after("-o")) {
+            ("sbet", Some(out)) => write(out),
+            ("process", None) => {
+                if second && mode == "joint-collect-fail" {
+                    fail();
+                }
+                if second && mode == "joint-collect-sleep" {
+                    hang();
+                }
+                write(after("--ties").unwrap());
+                writeln!(o, "collected: 1").unwrap();
+            }
+            ("process", Some(out)) => {
+                if second && mode == "joint-apply-sleep" {
+                    hang();
+                }
+                if second && mode == "joint-two-groups" {
+                    fail();
+                }
+                write(out);
+                if let Some(ties) = after("--ties") {
+                    write(ties);
+                }
+                writeln!(o, "adjust: solved\nadjust_flights: 3").unwrap();
+            }
+            ("adjust", _) => {
+                if mode == "joint-adjust-fail" {
+                    fail();
+                }
+                let work = Path::new(args[1]);
+                let mut stems: Vec<String> = files(work)
+                    .iter()
+                    .filter(|f| !f.ends_with(".after.ties"))
+                    .filter_map(|f| f.strip_suffix(".ties").map(str::to_owned))
+                    .collect();
+                if mode == "joint-unadjusted" {
+                    stems.retain(|s| s != "f1");
+                    writeln!(o, "group 2: f1\nflight f1: not adjusted: no overlap").unwrap();
+                }
+                if mode == "joint-two-groups" {
+                    writeln!(o, "group 1: f0, f1\ngroup 2: f2, f3").unwrap();
+                } else {
+                    writeln!(o, "group 1: {}", stems.join(", ")).unwrap();
+                }
+                for stem in stems {
+                    write(work.join(format!("{stem}_adjust.txt")));
+                }
+            }
+            ("adjust-report", _) => {
+                if mode == "joint-report-fail" {
+                    fail();
+                }
+                let file = format!("{}_strip_report.pdf", args[3]);
+                write(Path::new(args[1]).join(&file));
+                if mode == "joint-two-groups" {
+                    writeln!(o, "group 1: no report: files of f1 are missing").unwrap();
+                }
+                writeln!(o, "report: {file}").unwrap();
+            }
+            _ => fail(),
+        }
+        std::process::exit(0);
+    }
 
     /// Not a test: the fake pipeline, when the test binary is re-invoked with `MODE` set.
     #[test]
@@ -1037,6 +1652,9 @@ mod tests {
         let Ok(mode) = std::env::var(MODE) else {
             return;
         };
+        if mode.starts_with("joint") {
+            fake_joint(&mode);
+        }
         let out = PathBuf::from(std::env::var_os(OUT).unwrap());
         // "tree": a child that starts its own child and waits for it, as `sbet` does RTKLIB.
         if mode == "tree" {
@@ -1344,7 +1962,7 @@ mod tests {
         let mut p = setup("blocked", 2);
         let spawn: Spawner = Box::new(|_| unreachable!("nothing is run"));
         let batch = Batch::new(&mut p, spawn, Arc::new(|| {})).without(&[0]);
-        assert_eq!(batch.queue, [1]);
+        assert_eq!(batch.queue, [Task::Flight(1)]);
         assert_eq!(batch.total, 1);
         std::fs::remove_dir_all(&p.dir).unwrap();
     }
@@ -1847,5 +2465,241 @@ mod tests {
             assert_eq!(files(&root.join("out")), ["a.las.tmp-1"]);
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    type Calls = std::rc::Rc<std::cell::RefCell<Vec<Vec<String>>>>;
+
+    fn joint_spawner(mode: &'static str) -> (Spawner, Calls) {
+        let calls = Calls::default();
+        let seen = calls.clone();
+        let spawn: Spawner = Box::new(move |args| {
+            let args: Vec<String> = args
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            cmd.args(["job::tests::fake_child", "--exact", "--nocapture", "-q"])
+                .env(MODE, mode)
+                .env(OUT, "unused")
+                .env(ARGS, args.join("\n"));
+            seen.borrow_mut().push(args);
+            cmd
+        });
+        (spawn, calls)
+    }
+
+    fn joint_setup(tag: &str, flights: usize) -> Project {
+        let mut p = setup(tag, flights);
+        options::set_adjust(&mut p.options, true);
+        p
+    }
+
+    fn joint_run(p: &mut Project, mode: &'static str) -> Vec<Vec<String>> {
+        let (spawn, calls) = joint_spawner(mode);
+        let mut batch = Batch::new(p, spawn, Arc::new(|| {}));
+        until(&mut batch, p, Batch::is_finished);
+        calls.take()
+    }
+
+    fn after<'a>(call: &'a [String], flag: &str) -> Option<&'a str> {
+        let at = call.iter().position(|a| a == flag)?;
+        call.get(at + 1).map(String::as_str)
+    }
+
+    fn verbs(calls: &[Vec<String>]) -> Vec<&str> {
+        calls.iter().map(|c| c[0].as_str()).collect()
+    }
+
+    fn states(p: &Project) -> Vec<State> {
+        p.flights.iter().map(|f| f.state).collect()
+    }
+
+    #[test]
+    fn flights_with_strip_adjustment_are_solved_together() {
+        let mut p = joint_setup("joint", 3);
+        let calls = joint_run(&mut p, "joint");
+        let p3 = ["process"; 3];
+        let want = [&p3[..], &["adjust"], &p3, &["adjust-report"]].concat();
+        assert_eq!(verbs(&calls), want);
+        let work = PathBuf::from(&calls[3][1]);
+        let at = |name: &str| work.join(name).display().to_string();
+        for (k, call) in calls[..3].iter().enumerate() {
+            assert_eq!(
+                after(call, "--ties"),
+                Some(at(&format!("f{k}.ties")).as_str())
+            );
+            for flag in ["-o", "--view", "--adjust"] {
+                assert!(!call.iter().any(|a| a == flag), "{flag}");
+            }
+        }
+        for (k, call) in calls[4..7].iter().enumerate() {
+            let stem = |end: &str| at(&format!("f{k}{end}"));
+            assert_eq!(
+                after(call, "--apply-adjust"),
+                Some(stem("_adjust.txt").as_str())
+            );
+            assert_eq!(after(call, "--before"), Some(stem(".ties").as_str()));
+            assert_eq!(after(call, "--ties"), Some(stem(".after.ties").as_str()));
+            assert!(after(call, "-o").is_some() && after(call, "--view").is_some());
+            assert!(!call.iter().any(|a| a == "--adjust"));
+        }
+        assert_eq!(calls[7][2..], ["--name", "p"]);
+        assert_eq!(states(&p), [State::Done; 3]);
+        assert!(!work.exists());
+        assert_eq!(files(&p.output), ["f0", "f1", "f2", "p_strip_adjustment"]);
+        let pdf = p
+            .output
+            .join("p_strip_adjustment")
+            .join("p_strip_report.pdf");
+        assert!(pdf.is_file());
+        for (i, f) in p.flights.iter().enumerate() {
+            assert_eq!(f.used_with, ["f0", "f1", "f2"]);
+            assert!(
+                f.report
+                    .contains(&format!("{JOINT_REPORT}{}", pdf.display()))
+            );
+            assert!(f.report.contains(&format!("output: f{i}")));
+            assert!(!f.report.iter().any(|l| l.starts_with("collected")));
+            assert!(!p.outdated(i));
+        }
+        // again: every member, and the earlier combined report stays
+        let (spawn, calls) = joint_spawner("joint");
+        let mut batch = Batch::again(&mut p, 1, spawn, Arc::new(|| {}));
+        until(&mut batch, &mut p, Batch::is_finished);
+        assert_eq!(calls.borrow().len(), 8);
+        assert!(p.output.join("p_strip_adjustment_2").is_dir() && pdf.is_file());
+        std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    #[test]
+    fn a_joint_run_makes_only_the_missing_sbet() {
+        let mut p = joint_setup("joint-sbet", 2);
+        p.options.extend(base());
+        let sbet = p.dir.join("made.sbet");
+        std::fs::write(&sbet, "x").unwrap();
+        p.use_sbet(1, None, &sbet);
+        let calls = joint_run(&mut p, "joint");
+        assert_eq!(
+            verbs(&calls),
+            [
+                "sbet",
+                "process",
+                "process",
+                "adjust",
+                "process",
+                "process",
+                "adjust-report"
+            ]
+        );
+        let own = after(&calls[0], "-o").unwrap();
+        assert_eq!(after(&calls[1], "--trajectory"), Some(own));
+        assert_eq!(after(&calls[4], "--trajectory"), Some(own));
+        assert_eq!(after(&calls[2], "--trajectory"), sbet.to_str());
+        assert_eq!(states(&p), [State::Done; 2]);
+        std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    #[test]
+    fn a_member_that_drops_out_does_not_stop_the_others() {
+        use State::{Done, Failed};
+        for (mode, why) in [
+            ("joint-unadjusted", "no overlap"),
+            ("joint-collect-fail", "error: broken"),
+        ] {
+            let mut p = joint_setup(mode, 3);
+            joint_run(&mut p, mode);
+            assert_eq!(states(&p), [Done, Failed, Done], "{mode}");
+            assert_eq!(p.flights[1].error, [why]);
+            assert_eq!(files(&p.output), ["f0", "f2", "p_strip_adjustment"]);
+            // solved without the flight that never gave its data
+            assert_eq!(p.outdated(0), mode == "joint-collect-fail");
+            std::fs::remove_dir_all(&p.dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_failed_adjust_or_report_keeps_no_work_folder() {
+        let mut p = joint_setup("joint-adjust-fail", 2);
+        joint_run(&mut p, "joint-adjust-fail");
+        assert_eq!(states(&p), [State::Failed; 2]);
+        assert_eq!(p.flights[0].error, ["error: broken"]);
+        assert!(files(&p.output).is_empty());
+        std::fs::remove_dir_all(&p.dir).unwrap();
+
+        let mut p = joint_setup("joint-report-fail", 2);
+        joint_run(&mut p, "joint-report-fail");
+        assert_eq!(states(&p), [State::Done; 2]);
+        assert_eq!(files(&p.output), ["f0", "f1"]);
+        let note = format!("{JOINT_FAILED}error: broken");
+        assert!(p.flights.iter().all(|f| f.report.contains(&note)));
+        std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    #[test]
+    fn cancel_during_a_joint_run_leaves_only_what_was_published() {
+        use State::{Cancelled, Done, NotStarted};
+        for (mode, phase, want, left) in [
+            (
+                "joint-collect-sleep",
+                Phase::Collect,
+                [Cancelled, Cancelled, NotStarted],
+                &[][..],
+            ),
+            (
+                "joint-apply-sleep",
+                Phase::Write,
+                [Done, Cancelled, Cancelled],
+                &["f0"][..],
+            ),
+        ] {
+            let mut p = joint_setup(mode, 3);
+            let (spawn, calls) = joint_spawner(mode);
+            let mut batch = Batch::new(&mut p, spawn, Arc::new(|| {}));
+            until(&mut batch, &mut p, |b| b.progress() == Some(12.5));
+            assert_eq!(batch.phase(), Some(phase));
+            assert_eq!((batch.flight(), batch.position()), (Some(1), (2, 3)));
+            let made = calls.borrow().len();
+            batch.cancel();
+            until(&mut batch, &mut p, Batch::is_finished);
+            assert_eq!(calls.borrow().len(), made);
+            assert_eq!(states(&p), want);
+            assert_eq!(files(&p.output), left);
+            // done, but without the combined report
+            let noted = p.flights[0]
+                .report
+                .iter()
+                .any(|l| l.starts_with(JOINT_FAILED));
+            assert_eq!(noted, want[0] == Done);
+            std::fs::remove_dir_all(&p.dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_flight_is_never_given_the_report_of_another_group() {
+        use State::{Done, Failed};
+        let mut p = joint_setup("joint-groups", 4);
+        joint_run(&mut p, "joint-two-groups");
+        assert_eq!(states(&p), [Done, Failed, Done, Done]);
+        let has = |i: usize, start: &str| p.flights[i].report.iter().any(|l| l.starts_with(start));
+        assert!(has(0, JOINT_FAILED) && !has(0, JOINT_REPORT));
+        assert!([2, 3].iter().all(|&i| has(i, JOINT_REPORT)));
+        std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    #[test]
+    fn one_flight_alone_adjusts_itself() {
+        let mut p = joint_setup("joint-one", 1);
+        let job = Job::new(&p.flights[0], &p.output, p.effective(0)).unwrap();
+        assert!(job.steps[0].iter().any(|a| a == "--adjust"));
+        let calls = joint_run(&mut p, "joint");
+        assert_eq!(verbs(&calls), ["process"]);
+        assert!(p.flights[0].used_with.is_empty() && !p.outdated(0));
+        std::fs::remove_dir_all(&p.dir).unwrap();
+    }
+
+    #[test]
+    fn work_file_names_never_collide() {
+        let names = ["a", "A", "a_2", "x.after"];
+        assert_eq!(stems(names.into_iter()), ["a", "A_2", "a_2_2", "x.after_1"]);
     }
 }

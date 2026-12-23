@@ -134,33 +134,43 @@ impl GcpTally {
     }
 
     pub fn finish(self) -> Vec<GcpResidual> {
-        self.dz
-            .into_iter()
-            .enumerate()
-            .map(|(index, mut v)| {
-                // Sort by (line, dz): deterministic, and groups the lines.
-                v.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-                let dz_all = || {
-                    let mut all: Vec<f64> = v.iter().map(|p| p.1).collect();
-                    all.sort_by(f64::total_cmp);
-                    all
-                };
-                let mut per_line = Vec::new();
-                for g in v.chunk_by(|a, b| a.0 == b.0) {
-                    if g.len() >= GCP_MIN_POINTS {
-                        let d: Vec<f64> = g.iter().map(|p| p.1).collect();
-                        per_line.push((g[0].0, g.len(), median_sorted(&d)));
-                    }
-                }
-                GcpResidual {
-                    index,
-                    points: v.len(),
-                    dz_median_m: (v.len() >= GCP_MIN_POINTS).then(|| median_sorted(&dz_all())),
-                    per_line,
-                }
-            })
-            .collect()
+        gcp_residuals(self.dz)
     }
+
+    /// Per GCP the collected (line, dz), for a later `gcp_residuals`.
+    pub fn into_points(self) -> Vec<Vec<(u16, f64)>> {
+        self.dz
+    }
+}
+
+/// The residuals from the (line, dz) lists of each GCP (`GcpTally::into_points`); the lists of
+/// several flights may be joined first.
+pub fn gcp_residuals(dz: Vec<Vec<(u16, f64)>>) -> Vec<GcpResidual> {
+    dz.into_iter()
+        .enumerate()
+        .map(|(index, mut v)| {
+            // Sort by (line, dz): deterministic, and groups the lines.
+            v.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            let dz_all = || {
+                let mut all: Vec<f64> = v.iter().map(|p| p.1).collect();
+                all.sort_by(f64::total_cmp);
+                all
+            };
+            let mut per_line = Vec::new();
+            for g in v.chunk_by(|a, b| a.0 == b.0) {
+                if g.len() >= GCP_MIN_POINTS {
+                    let d: Vec<f64> = g.iter().map(|p| p.1).collect();
+                    per_line.push((g[0].0, g.len(), median_sorted(&d)));
+                }
+            }
+            GcpResidual {
+                index,
+                points: v.len(),
+                dz_median_m: (v.len() >= GCP_MIN_POINTS).then(|| median_sorted(&dz_all())),
+                per_line,
+            }
+        })
+        .collect()
 }
 
 /// Median of a sorted slice (mean of the two middle values); 0 for an empty one (callers check the count).
