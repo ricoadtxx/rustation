@@ -8,7 +8,7 @@ use eframe::egui::{self, Role, WidgetInfo};
 use rfd::FileDialog;
 use rustation_gui::calib_view::{Kind, mask_path, to_store};
 use rustation_gui::options::{self, Field, Group, Values};
-use rustation_gui::project::{Project, default_location};
+use rustation_gui::project::{EXTENSION, Project, default_location};
 use rustation_gui::strip_report;
 use rustation_gui::style;
 use rustation_gui::text::{self, Lang, Text};
@@ -153,8 +153,12 @@ impl App {
                 }
             }
             Pick::OpenProject => {
-                if let Some(dir) = dialog(frame, &default_location()).pick_folder() {
-                    self.show_project(Project::open(&dir));
+                // the old project file is a `.yaml`; other YAML files give the open error
+                let name = Text::FilterProject.get(self.settings.lang);
+                let dialog = dialog(frame, &default_location())
+                    .add_filter(name, &[EXTENSION, "RSTN", "yaml"]);
+                if let Some(file) = dialog.pick_file() {
+                    self.show_project(Project::open(&file));
                 }
             }
             Pick::Rtklib => {

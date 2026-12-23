@@ -65,6 +65,10 @@ Every path field has a **Browse...** button. You can also type or paste full pat
 7. Choose **Process** (bottom of the left panel; all flights that are not done). A progress window shows the step; **Cancel** stops the run. Flights already done are skipped next time.
 8. Click a finished flight to see its cloud in the 3D view. Its figures are under **Result <name>** (icon below the flight).
 
+### The project file (.rstn)
+
+Each project is saved as `<project name>.rstn` in its project folder. The file holds the settings and the list of flights, not the flight data. On Windows, double click a `.rstn` file to open it in RUSTATION; the application checks this registration every time it starts, for your user account only, and a double click follows the copy that ran last. So extract the zip to a permanent folder first; do not run the application from inside the zip. Set the environment variable `RUSTATION_NO_FILE_TYPE` if you do not want the application to register it. If another program opens it, right click, choose **Open with**, then RUSTATION. You can also drag the file onto the window while the home screen is shown. Projects from an older version (`rustation-project.yaml`) still open; once saved there is a `.rstn` file and the old file is left as it is. Older versions of RUSTATION cannot open a `.rstn` file. Do not open the same project in two windows: the last save overwrites the other. **Do not send this file to anyone**: it holds base coordinates and calibration values.
+
 ### The flight before processing
 
 As soon as a flight is selected, its trajectory is drawn in the 3D view, read from the `.sbg` file. No processing is needed.
@@ -235,7 +239,7 @@ Open an issue at https://github.com/ricoadtxx/rustation/issues. The issues are *
 
 Send: the version (`.\rustation.exe --version`), your Windows version, the steps you took, and the error text.
 
-Do **not** send: flight files, photos, orthomosaics, calibration files or their names, GCP files, the project file `rustation-project.yaml` (it holds base coordinates and calibration values), result folders (including `_ppk`, which holds the base position), `_adjust.txt`, `_overrides.yaml`, or screenshots that show a map, coordinates, client names or folder paths. Remove folder paths, client names, dates and the EPSG code from text you copy.
+Do **not** send: flight files, photos, orthomosaics, calibration files or their names, GCP files, the project file `.rstn` or `rustation-project.yaml` (it holds base coordinates and calibration values), result folders (including `_ppk`, which holds the base position), `_adjust.txt`, `_overrides.yaml`, or screenshots that show a map, coordinates, client names or folder paths. Remove folder paths, client names, dates and the EPSG code from text you copy.
 
 ## Licences
 

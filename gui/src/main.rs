@@ -5,10 +5,13 @@ mod view;
 
 use eframe::egui;
 use rustation_gui::edits;
+use rustation_gui::file_type;
 use rustation_gui::job::{self, Batch, Spawner, Wake};
 use rustation_gui::options::{self, Field, Problem};
 use rustation_gui::probe::{self, Card, Files, Found};
-use rustation_gui::project::{AddError, FILE_NAME, Project, State, dropped_folders, safe_name};
+use rustation_gui::project::{
+    self, AddError, Project, State, dropped_folders, is_project_file_name, safe_name, start_path,
+};
 use rustation_gui::settings::Settings;
 use rustation_gui::station::{self, Looks};
 use rustation_gui::style;
@@ -29,6 +32,8 @@ use view::past::Past;
 use view::pick::Pick;
 
 fn main() -> eframe::Result {
+    let start = start_path(std::env::args_os());
+    file_type::register();
     let options = eframe::NativeOptions {
         depth_buffer: 32,
         viewport: egui::ViewportBuilder::default()
@@ -48,6 +53,9 @@ fn main() -> eframe::Result {
                 .ok_or("wgpu backend required")?;
             let mut app = App::new(&cc.egui_ctx);
             app.viewer = Some(Viewer::new(rs));
+            if let Some(path) = start {
+                app.open_at_start(&path);
+            }
             Ok(Box::new(app))
         }),
     )
@@ -151,6 +159,13 @@ impl App {
         app
     }
 
+    fn open_at_start(&mut self, path: &Path) {
+        // a settings error must not be hidden by the project that opens
+        let settings_error = self.notice.take();
+        self.show_project(Project::open(path));
+        self.notice = self.notice.take().or(settings_error);
+    }
+
     fn read_recent(&mut self, ctx: &egui::Context) {
         self.cards.clear();
         self.past.cards_changed();
@@ -204,13 +219,33 @@ impl App {
     fn save_project(&mut self) -> bool {
         self.leaving = None;
         if self.before.is_none()
-            && let Some(Err(e)) = self.project.as_ref().map(Project::save)
+            && let Some(Err(e)) = self.project.as_mut().map(Project::save)
         {
             let detail = text::file_error(self.settings.lang, &e);
             self.notice = Some((Text::ProjectError, detail));
             return false;
         }
+        self.say_moved();
         true
+    }
+
+    /// Says where a save went when it could not use the project's file, and remembers that.
+    fn say_moved(&mut self) {
+        let Some(project) = &mut self.project else {
+            return;
+        };
+        let Some(file) = project.moved.take() else {
+            return;
+        };
+        let entry = project.recent_entry().to_string_lossy().into_owned();
+        let hint = Text::ProjectMovedHint.get(self.settings.lang);
+        self.notice = None;
+        self.settings.remember(&entry);
+        self.save_settings();
+        // a settings error stays
+        if self.notice.is_none() {
+            self.notice = Some((Text::ProjectMoved, format!("{hint}\n{}", file.display())));
+        }
     }
 
     /// Takes over the output folder field, if it holds a full path.
@@ -257,7 +292,7 @@ impl App {
             Ok(p) => {
                 // before saving the settings, which may set a notice of its own
                 self.notice = None;
-                self.settings.remember(&p.dir.to_string_lossy());
+                self.settings.remember(&p.recent_entry().to_string_lossy());
                 self.save_settings();
                 self.fields = Fields {
                     output: p.output.to_string_lossy().into_owned(),
@@ -309,11 +344,23 @@ impl App {
         if paths.is_empty() || self.busy() || self.before.is_some() {
             return;
         }
+        // a project file opens its project; it is never imported as a flight folder
+        let is_project = |p: &PathBuf| is_project_file_name(p) && p.is_file();
+        let project_file = paths.iter().find(|p| is_project(p)).cloned();
+        paths.retain(|p| !is_project(p));
         paths = dropped_folders(paths);
         if self.project.is_some() {
-            self.import(paths);
+            if !paths.is_empty() {
+                self.import(paths);
+            }
+            if project_file.is_some() {
+                let hint = Text::CloseProjectFirstHint.get(self.settings.lang);
+                self.notice = Some((Text::CloseProjectFirst, hint.to_owned()));
+            }
+        } else if let Some(file) = project_file {
+            self.show_project(Project::open(&file));
         } else if let Some(dir) = paths.first() {
-            if dir.join(FILE_NAME).is_file() {
+            if dir.is_dir() && !matches!(project::find(dir), Ok(None)) {
                 self.show_project(Project::open(dir));
             } else {
                 // the new project form, filled so that it gives this folder; a drive or a name
@@ -539,6 +586,7 @@ impl eframe::App for App {
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
         }
+        self.say_moved();
         self.tick_export(ctx);
         while let Some((dir, card)) = self.reading.as_ref().and_then(|r| r.try_recv().ok()) {
             self.cards.insert(dir, card);

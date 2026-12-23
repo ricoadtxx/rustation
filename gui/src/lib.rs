@@ -3,6 +3,7 @@
 
 pub mod calib_view;
 pub mod edits;
+pub mod file_type;
 pub mod flights;
 pub mod job;
 pub mod open;

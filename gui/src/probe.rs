@@ -3,7 +3,7 @@
 
 use crate::job::Wake;
 use crate::options::{self, Field, Problem, Values};
-use crate::project::{FILE_NAME, Project, leftovers, summary};
+use crate::project::{Project, leftovers, summary};
 use crate::station::{self, Looks};
 use crate::yaml::FileError;
 use std::collections::BTreeMap;
@@ -125,12 +125,10 @@ pub fn recent(dirs: &[String], wake: Wake) -> Receiver<(String, Card)> {
         let (send, wake, dir) = (send.clone(), wake.clone(), dir.clone());
         std::thread::spawn(move || {
             let path = Path::new(&dir);
-            let card = summary(path).map(|(name, flights)| Summary {
+            let card = summary(path).map(|(name, flights, file)| Summary {
                 name,
                 flights,
-                changed: std::fs::metadata(path.join(FILE_NAME))
-                    .and_then(|m| m.modified())
-                    .ok(),
+                changed: std::fs::metadata(file).and_then(|m| m.modified()).ok(),
             });
             let _ = send.send((dir, card));
             wake();

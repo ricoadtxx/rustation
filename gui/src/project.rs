@@ -1,14 +1,19 @@
-//! A project: a folder with `rustation-project.yaml`.
+//! A project: a folder with one project file, `<name>.rstn` (older: `rustation-project.yaml`).
 
 use crate::edits::{self, Edit};
 use crate::options::{self, Field, Group, Values};
 use crate::strip_report;
-use crate::yaml::{self, FileError, Reason};
+use crate::yaml::{self, Content, FileError, Reason};
 use std::path::{Path, PathBuf};
 use yaml_rust2::Yaml;
 use yaml_rust2::yaml::Hash;
 
-pub const FILE_NAME: &str = "rustation-project.yaml";
+/// The extension of a project file.
+pub const EXTENSION: &str = "rstn";
+/// The project file of earlier versions: still read, never written or removed.
+pub const OLD_FILE_NAME: &str = "rustation-project.yaml";
+/// Most `.rstn` files of one folder that are read to find the project.
+const MAX_CANDIDATES: usize = 32;
 /// Prefix of an output that is still being written.
 pub const UNFINISHED: &str = "_unfinished_";
 /// 2 added the processing options, colour included; 1 (without them) is still read.
@@ -134,6 +139,21 @@ pub fn path_key(path: &Path) -> PathBuf {
     }
 }
 
+/// The path given on the command line (a double click in Explorer), made absolute.
+pub fn start_path(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<PathBuf> {
+    let mut arg = args.nth(1).filter(|a| !a.is_empty())?;
+    // Windows reads `"C:\folder\"` as `C:\folder"`; no file name holds a quote there
+    if cfg!(windows)
+        && let Some(cut) = arg.to_str().and_then(|a| a.strip_suffix('"'))
+    {
+        arg = format!("{cut}\\").into();
+    }
+    let arg = PathBuf::from(arg);
+    let full = std::path::absolute(&arg).unwrap_or(arg);
+    // without a trailing separator, as the recent projects compare text
+    Some(full.components().collect())
+}
+
 /// A folder name made from a project name; empty if nothing is left of it.
 pub fn safe_name(name: &str) -> String {
     let replaced: String = name
@@ -256,12 +276,16 @@ pub enum AddError {
 #[derive(Debug, PartialEq)]
 pub struct Project {
     pub dir: PathBuf,
+    /// The `.rstn` file in `dir` that [`Project::save`] writes.
+    pub file: PathBuf,
     pub name: String,
     pub output: PathBuf,
     pub options: Values,
     pub flights: Vec<Flight>,
     /// Name of the flight last looked at; only for the view.
     pub selected: Option<String>,
+    /// Not saved: set by [`Project::save`] when it had to write another file than before.
+    pub moved: Option<PathBuf>,
 }
 
 fn valid_name(name: &str) -> bool {
@@ -278,10 +302,133 @@ fn is_unfinished(name: &str) -> bool {
         .is_some_and(|p| p.eq_ignore_ascii_case(UNFINISHED))
 }
 
-/// Name and flight folders of the project in `dir`, for its card and the past flights. It reads
-/// only the project file, not the flight folders. A flight without a folder gives an empty path.
-pub fn summary(dir: &Path) -> Result<(String, Vec<PathBuf>), FileError> {
-    let file = dir.join(FILE_NAME);
+fn has_extension(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
+}
+
+/// Whether `path` is by its name a project file, ours or not.
+pub fn is_project_file_name(path: &Path) -> bool {
+    has_extension(path) || path.file_name().is_some_and(|n| n == OLD_FILE_NAME)
+}
+
+/// The project name, if the document is a project of ours; the types are checked when opening.
+fn own_keys(doc: &Yaml) -> Option<String> {
+    let h = doc.as_hash()?;
+    ["version", "output", "flights"]
+        .iter()
+        .all(|k| yaml::get(h, k).is_some())
+        .then_some(())?;
+    let name = yaml::get(h, "name")?;
+    Some(name.as_str().unwrap_or_default().to_owned())
+}
+
+/// `Ok(None)` for a file of someone else; `Err` when that cannot be told.
+fn own_name(file: &Path) -> Result<Option<String>, FileError> {
+    match yaml::inspect(file)? {
+        Content::Doc(doc) => Ok(own_keys(&doc)),
+        Content::Foreign => Ok(None),
+        Content::Damaged(e) => Err(e),
+    }
+}
+
+/// The project file of the folder `dir`: of its `.rstn` files that are ours, the one named after
+/// the folder, else one named after its own project, else the first by name. Without any, the
+/// file of earlier versions; beside that file, only a `.rstn` of the same project name counts.
+///
+/// A file that cannot be read may be the project: it is an error when it is named after the
+/// folder, or when no file named after the folder or its project is found.
+pub fn find(dir: &Path) -> Result<Option<PathBuf>, FileError> {
+    let lower =
+        |s: Option<&std::ffi::OsStr>| s.unwrap_or_default().to_string_lossy().to_lowercase();
+    let folder = lower(dir.file_name());
+    let entries = std::fs::read_dir(dir).map_err(|e| yaml::error(dir, e))?;
+    let old = Some(dir.join(OLD_FILE_NAME)).filter(|f| f.is_file());
+    let (old_name, mut unreadable) = match old.as_deref().map(own_name) {
+        Some(Ok(name)) => (name, None),
+        Some(Err(e)) => (None, Some(e)),
+        None => (None, None),
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| has_extension(p) && !p.is_dir())
+        .collect();
+    files.sort_by_key(|p| {
+        (
+            lower(p.file_stem()) != folder,
+            lower(p.file_name()),
+            p.clone(),
+        )
+    });
+    let mut first = None;
+    for file in files.into_iter().take(MAX_CANDIDATES) {
+        let stem = lower(file.file_stem());
+        let name = match own_name(&file) {
+            Ok(Some(name)) => name,
+            Ok(None) => continue,
+            Err(e) if stem == folder => return Err(e),
+            Err(e) => {
+                unreadable.get_or_insert(e);
+                continue;
+            }
+        };
+        if old_name.as_ref().is_some_and(|old| *old != name) {
+            continue;
+        }
+        if stem == folder || stem == safe_name(&name).to_lowercase() {
+            return Ok(Some(file));
+        }
+        first.get_or_insert(file);
+    }
+    match unreadable {
+        Some(e) => Err(e),
+        None => Ok(first.or(old)),
+    }
+}
+
+/// A name for a new project file in `dir` that no file has yet.
+fn new_file(dir: &Path, name: &str) -> PathBuf {
+    let folder = dir.file_name().unwrap_or_default().to_string_lossy();
+    let stem = [safe_name(name), safe_name(&folder)]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or_else(|| "project".to_owned());
+    let mut file = dir.join(format!("{stem}.{EXTENSION}"));
+    let mut k = 1;
+    while file.exists() {
+        k += 1;
+        file = dir.join(format!("{stem}-{k}.{EXTENSION}"));
+    }
+    file
+}
+
+/// The project file that `path`, a project folder or a project file, stands for. The old file
+/// gives way to a `.rstn` of the same project.
+fn locate(path: &Path) -> Result<PathBuf, FileError> {
+    if !path.is_absolute() {
+        return Err(yaml::fail(path, Reason::NotFullPath));
+    }
+    let dir = if path.is_file() {
+        if !is_project_file_name(path) {
+            return Err(yaml::fail(path, Reason::NoProject));
+        }
+        if has_extension(path) {
+            return Ok(path.to_owned());
+        }
+        // an old file that cannot be read is not replaced by another
+        own_name(path)?;
+        path.parent().unwrap_or(path)
+    } else {
+        path
+    };
+    find(dir)?.ok_or_else(|| yaml::fail(dir, Reason::NoProject))
+}
+
+/// Name, flight folders and project file of the project at `path` (folder or file), for its card
+/// and the past flights. It reads no flight folder. A flight without a folder gives an empty path.
+pub fn summary(path: &Path) -> Result<(String, Vec<PathBuf>, PathBuf), FileError> {
+    let file = locate(path)?;
     let h = yaml::read(&file)?;
     let bad = |what: &str| yaml::fail(&file, Reason::BadKey(what.to_owned()));
     let name = yaml::get(&h, "name")
@@ -294,7 +441,8 @@ pub fn summary(dir: &Path) -> Result<(String, Vec<PathBuf>), FileError> {
         let folder = f.as_hash().and_then(|f| yaml::get(f, "folder"));
         PathBuf::from(folder.and_then(Yaml::as_str).unwrap_or_default())
     };
-    Ok((name.to_owned(), flights.iter().map(folder).collect()))
+    let folders = flights.iter().map(folder).collect();
+    Ok((name.to_owned(), folders, file))
 }
 
 /// Folders of runs that never finished, or could not be renamed, in the output folder. They are
@@ -347,18 +495,22 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 impl Project {
     /// A new project in `dir` (created if needed). Refuses a folder that already holds one.
     pub fn create(dir: &Path, name: &str) -> Result<Self, FileError> {
-        let file = dir.join(FILE_NAME);
         if !dir.is_absolute() {
             return Err(yaml::fail(dir, Reason::NotFullPath));
         }
         if dir.to_str().is_none() {
             return Err(yaml::fail(dir, Reason::NotUnicode));
         }
-        if file.exists() {
+        // a folder that does not exist yet holds nothing
+        if !matches!(dir.try_exists(), Ok(false))
+            && let Some(file) = find(dir)?
+        {
             return Err(yaml::fail(&file, Reason::ProjectExists));
         }
-        let project = Self {
+        let mut project = Self {
+            moved: None,
             dir: dir.to_owned(),
+            file: new_file(dir, name),
             name: name.to_owned(),
             output: dir.join("output"),
             options: Values::new(),
@@ -369,12 +521,11 @@ impl Project {
         Ok(project)
     }
 
-    /// Loads the project in `dir`; a flight left "running" becomes "interrupted".
-    pub fn open(dir: &Path) -> Result<Self, FileError> {
-        let file = dir.join(FILE_NAME);
-        if !dir.is_absolute() {
-            return Err(yaml::fail(dir, Reason::NotFullPath));
-        }
+    /// Loads the project at `path`, a project folder or file; a flight left "running" becomes
+    /// "interrupted".
+    pub fn open(path: &Path) -> Result<Self, FileError> {
+        let file = locate(path)?;
+        let dir = file.parent().unwrap_or(path);
         let h = yaml::read(&file)?;
         let bad = |what: &str| yaml::fail(&file, Reason::BadKey(what.to_owned()));
         if !matches!(
@@ -461,6 +612,12 @@ impl Project {
         }
         Ok(Self {
             dir: dir.to_owned(),
+            // an old file is left as it is: saving writes a `.rstn` beside it
+            file: if has_extension(&file) {
+                file.clone()
+            } else {
+                new_file(dir, &name)
+            },
             name,
             output,
             options: read_values(&h, "options")
@@ -468,12 +625,32 @@ impl Project {
                 .unwrap_or_default(),
             flights,
             selected: text(&h, "selected"),
+            moved: None,
         })
     }
 
-    /// Writes the project. Reports are cut as far as needed for the file to stay storable.
-    pub fn save(&self) -> Result<(), FileError> {
-        let file = self.dir.join(FILE_NAME);
+    /// What the recent projects keep: the folder, or the file when the folder stands for another.
+    pub fn recent_entry(&self) -> &Path {
+        match find(&self.dir) {
+            Ok(Some(f)) if path_key(&f) == path_key(&self.file) => &self.dir,
+            // an old project that is not saved yet has no file of its own
+            _ if self.file.exists() => &self.file,
+            _ => &self.dir,
+        }
+    }
+
+    /// Writes the project. Reports are cut as far as needed for the file to stay storable. A file
+    /// that is no longer a project of ours is kept: the project goes to a free name beside it,
+    /// which [`Project::moved`] then holds.
+    pub fn save(&mut self) -> Result<(), FileError> {
+        let exists = self.file.try_exists();
+        let elsewhere = exists.map_err(|e| yaml::error(&self.file, e))?
+            && !matches!(yaml::inspect(&self.file)?, Content::Doc(d) if own_keys(&d).is_some());
+        let file = if elsewhere {
+            new_file(&self.dir, &self.name)
+        } else {
+            self.file.clone()
+        };
         let mut budget = usize::MAX;
         loop {
             match yaml::write(&file, self.to_yaml(budget)) {
@@ -484,7 +661,14 @@ impl Project {
                         budget / 2
                     };
                 }
-                done => return done,
+                done => {
+                    done?;
+                    if elsewhere {
+                        self.moved = Some(file.clone());
+                        self.file = file;
+                    }
+                    return Ok(());
+                }
             }
         }
     }
@@ -682,6 +866,192 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn a_project_is_saved_as_rstn_named_after_it() {
+        let root = temp("rstn");
+        let p = Project::create(&root.join("a"), "Blok é: #1").unwrap();
+        assert_eq!(p.file, root.join("a").join("Blok é_ #1.rstn"));
+        assert_eq!(Project::open(&p.file).unwrap(), p);
+        assert_eq!(Project::open(&p.dir).unwrap(), p);
+        assert_eq!(p.recent_entry(), p.dir);
+        assert!(Project::create(&p.dir, "other").is_err());
+        let empty = Project::create(&root.join("b"), "..").unwrap();
+        assert_eq!(empty.file, root.join("b").join("b.rstn"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_old_file_opens_and_stays_as_it_was() {
+        let root = temp("oldfile");
+        let dir = root.join("Block A");
+        let written = Project::create(&dir, "Block A").unwrap();
+        let old = dir.join(OLD_FILE_NAME);
+        std::fs::rename(&written.file, &old).unwrap();
+        let bytes = std::fs::read(&old).unwrap();
+        assert!(Project::create(&dir, "again").is_err());
+        let mut p = Project::open(&dir).unwrap();
+        assert_eq!(Project::open(&old).unwrap(), p);
+        assert!(!p.file.exists(), "opening writes nothing");
+        assert_eq!(p.recent_entry(), dir);
+        p.selected = Some("changed".into());
+        p.save().unwrap();
+        p.save().unwrap();
+        assert_eq!(std::fs::read(&old).unwrap(), bytes);
+        // both present: the `.rstn` wins, also when the old file is picked
+        assert_eq!(Project::open(&dir).unwrap().selected, p.selected);
+        assert_eq!(Project::open(&old).unwrap().selected, p.selected);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_foreign_rstn_is_neither_a_project_nor_overwritten() {
+        let root = temp("foreign");
+        let dir = root.join("Block A");
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc = dir.join("Block A.rstn");
+        let text = "Title\n=====\n\nSomeone else's text: *not* YAML.\n";
+        std::fs::write(&doc, text).unwrap();
+        assert_eq!(find(&dir).unwrap(), None);
+        for path in [&dir, &doc] {
+            assert!(Project::open(path).is_err());
+        }
+        let p = Project::create(&dir, "Block A").unwrap();
+        assert_eq!(p.file, dir.join("Block A-2.rstn"));
+        assert_eq!(Project::open(&dir).unwrap(), p);
+        // the same when an old project moves to the new file
+        std::fs::rename(&p.file, dir.join(OLD_FILE_NAME)).unwrap();
+        let moved = Project::open(&dir).unwrap();
+        assert_eq!(moved.file, p.file);
+        // a file that took the name meanwhile
+        let mut moved = moved;
+        std::fs::write(&moved.file, text).unwrap();
+        moved.save().unwrap();
+        assert_eq!(moved.moved, Some(dir.join("Block A-3.rstn")));
+        assert_eq!(std::fs::read_to_string(&doc).unwrap(), text);
+        assert_eq!(std::fs::read_to_string(&p.file).unwrap(), text);
+        assert_eq!(Project::open(&dir).unwrap().file, moved.file);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_passed_over() {
+        let root = temp("unreadable");
+        let dir = root.join("Block A");
+        let p = Project::create(&dir, "Block A").unwrap();
+        let old = dir.join(OLD_FILE_NAME);
+        std::fs::copy(&p.file, &old).unwrap();
+        for bad in ["version: 2\nname: [", "", "\0\0\0"] {
+            std::fs::write(&p.file, bad).unwrap();
+            assert!(find(&dir).is_err(), "{bad:?}");
+            assert!(Project::open(&dir).is_err(), "{bad:?}");
+            assert!(Project::open(&old).is_err(), "{bad:?}");
+            let refused = Project::create(&dir, "new").unwrap_err().reason;
+            assert!(matches!(refused, Reason::Other(_)), "{refused:?}");
+        }
+        // without the old file it is no "no project" either
+        std::fs::remove_file(&old).unwrap();
+        assert!(matches!(
+            Project::open(&dir).unwrap_err().reason,
+            Reason::Other(_)
+        ));
+        // a damaged file under another name does not block the project of the folder
+        std::fs::remove_file(&p.file).unwrap();
+        let mut p = Project::create(&dir, "Block A").unwrap();
+        let other = dir.join("notes.rstn");
+        std::fs::write(&other, "version: [").unwrap();
+        assert_eq!(find(&dir).unwrap(), Some(p.file.clone()));
+        // the open project's own file got damaged: saved beside it
+        let first = p.file.clone();
+        std::fs::write(&first, "version: [").unwrap();
+        p.save().unwrap();
+        assert_eq!(p.moved.as_deref(), Some(p.file.as_path()));
+        assert_ne!(p.file, first);
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "version: [");
+        assert_eq!(p.recent_entry(), p.file);
+        assert_eq!(Project::open(&p.file).unwrap().name, "Block A");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_project_file_gives_the_system_error() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = temp("locked");
+        let mut p = Project::create(&root.join("a"), "a").unwrap();
+        std::fs::copy(&p.file, p.dir.join(OLD_FILE_NAME)).unwrap();
+        let mut options = std::fs::OpenOptions::new();
+        let held = options.read(true).share_mode(0).open(&p.file).unwrap();
+        assert!(Project::open(&p.dir).is_err());
+        assert!(matches!(p.save().unwrap_err().reason, Reason::Other(_)));
+        assert_eq!(p.moved, None);
+        drop(held);
+        p.save().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn another_project_does_not_hide_the_old_file() {
+        let root = temp("hidden");
+        let dir = root.join("Block A");
+        let other = Project::create(&dir, "Block A").unwrap();
+        let elsewhere = Project::create(&root.join("b"), "old one").unwrap();
+        let old = dir.join(OLD_FILE_NAME);
+        std::fs::copy(&elsewhere.file, &old).unwrap();
+        assert_eq!(find(&dir).unwrap(), Some(old.clone()));
+        for path in [&dir, &old] {
+            assert_eq!(Project::open(path).unwrap().name, "old one");
+        }
+        // the other one still opens by its file, and is remembered as that file
+        assert_eq!(
+            Project::open(&other.file).unwrap().recent_entry(),
+            other.file
+        );
+        let mut p = Project::open(&old).unwrap();
+        p.save().unwrap();
+        assert_eq!(p.file, dir.join("old one.rstn"));
+        assert_eq!(find(&dir).unwrap(), Some(p.file.clone()));
+        assert_eq!(Project::open(&dir).unwrap(), p);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn several_project_files_and_the_exact_one() {
+        let root = temp("several");
+        let dir = root.join("Block A");
+        let p = Project::create(&dir, "Block A").unwrap();
+        let other = dir.join("AAA copy.RSTN");
+        std::fs::copy(&p.file, &other).unwrap();
+        assert_eq!(find(&dir).unwrap(), Some(p.file.clone()));
+        let exact = Project::open(&other).unwrap();
+        assert_eq!(exact.file, other);
+        // the folder stands for another file, so the recent projects keep this one
+        assert_eq!(exact.recent_entry(), other);
+        assert_eq!(summary(&other).unwrap().2, other);
+        std::fs::remove_file(&p.file).unwrap();
+        assert_eq!(find(&dir).unwrap(), Some(other.clone()));
+        let yaml = dir.join("notes.yaml");
+        std::fs::copy(&other, &yaml).unwrap();
+        assert_eq!(Project::open(&yaml).unwrap_err().reason, Reason::NoProject);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_argument_at_start_is_made_absolute() {
+        let args = |a: &[&str]| start_path(a.iter().map(Into::into));
+        assert_eq!(args(&["gui.exe"]), None);
+        assert_eq!(args(&["gui.exe", ""]), None);
+        let here = std::env::current_dir().unwrap();
+        let name = "a folder é/Blok.rstn";
+        assert_eq!(args(&["gui.exe", name, "x"]), Some(here.join(name)));
+        let full = here.join(name);
+        assert_eq!(args(&["gui.exe", full.to_str().unwrap()]), Some(full));
+        // what Windows makes of a quoted folder that ends in a backslash
+        #[cfg(windows)]
+        for (typed, path) in [(r#"C:\a b\c""#, r"C:\a b\c"), (r#"C:""#, r"C:\")] {
+            assert_eq!(args(&["gui.exe", typed]), Some(path.into()));
+        }
+    }
+
     /// A folder that passes [`check_flight`].
     pub(crate) fn flight(parent: &Path, name: &str) -> PathBuf {
         let dir = parent.join(name);
@@ -730,7 +1100,7 @@ pub(crate) mod tests {
         let root = temp("options");
         let abs = root.to_string_lossy().replace('\\', "/");
         std::fs::write(
-            root.join(FILE_NAME),
+            root.join(OLD_FILE_NAME),
             format!("version: 1\nname: p\noutput: '{abs}'\nflights:\n- name: f\n  folder: '{abs}'\n  state: done\n"),
         )
         .unwrap();
@@ -763,11 +1133,11 @@ pub(crate) mod tests {
         assert_eq!(q.options, p.options);
         assert_eq!(q.flights, p.flights);
 
-        let text = std::fs::read_to_string(root.join(FILE_NAME)).unwrap();
+        let text = std::fs::read_to_string(&p.file).unwrap();
         for bad in ["\"nonsense\": \"x\"", "\"scan_angle_deg\": [1]"] {
             let changed = text.replacen("\"scan_angle_deg\": \"30\"", bad, 1);
             assert_ne!(changed, text);
-            std::fs::write(root.join(FILE_NAME), changed).unwrap();
+            std::fs::write(&p.file, changed).unwrap();
             assert!(Project::open(&root).is_err(), "{bad}");
         }
         std::fs::remove_dir_all(root).unwrap();
@@ -813,7 +1183,7 @@ pub(crate) mod tests {
         let abs = root.to_string_lossy().replace('\\', "/");
         // version 2 as first written: no flag means on
         std::fs::write(
-            root.join(FILE_NAME),
+            root.join(OLD_FILE_NAME),
             format!("version: 2\nname: p\noutput: '{abs}'\nflights:\n- name: f\n  folder: '{abs}'\n  state: done\n  calib: {{scan_angle_deg: '1', calib_folder: c}}\n"),
         )
         .unwrap();
@@ -893,7 +1263,7 @@ pub(crate) mod tests {
     #[test]
     fn malformed_files_are_errors() {
         let root = temp("malformed");
-        let file = root.join(FILE_NAME);
+        let file = root.join(OLD_FILE_NAME);
         let abs = root.to_string_lossy().replace('\\', "/");
         let head = format!("version: 1\nname: p\noutput: '{abs}'\n");
         let flight = |name: &str, state: &str| {
