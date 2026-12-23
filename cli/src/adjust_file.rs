@@ -28,14 +28,41 @@ pub fn format(adj: &Adjustment, inputs: &str) -> String {
     t
 }
 
+/// What a joint solve of several flights (`rustation adjust`) adds to the file of one flight.
+#[derive(Debug, PartialEq)]
+pub struct Joint {
+    pub group: usize,
+    /// Of the whole group, like `robust_sigma_m`, `iterations` and `gcp_used`.
+    pub observations: usize,
+    pub robust_sigma_m: f64,
+    pub iterations: usize,
+    pub gcp_used: usize,
+    /// Names of the other flights of the group.
+    pub with: Vec<String>,
+}
+
+/// The entries of `j`, appended to the text of `format`.
+pub fn format_joint(j: &Joint) -> String {
+    let mut t = format!(
+        "group {}\nsolve {} {} {:.4} {}\n",
+        j.group, j.iterations, j.observations, j.robust_sigma_m, j.gcp_used
+    );
+    for name in &j.with {
+        t.push_str(&format!("with {name}\n"));
+    }
+    t
+}
+
 /// Parse the text written by `format`. Only the corrections are restored; the solver statistics
-/// of the returned value are zero. `inputs` must equal the text given to `format`, and the line
-/// count must match (a cut file would leave steps between strips).
-pub fn parse(text: &str, inputs: &str) -> Result<Adjustment, String> {
+/// of the returned value are zero (those of a joint solve are in the second value). `inputs` must
+/// equal the text given to `format`, and the line count must match (a cut file would leave steps
+/// between strips).
+pub fn parse(text: &str, inputs: &str) -> Result<(Adjustment, Option<Joint>), String> {
     let num = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
     let (mut delta, mut offset, mut lines) = (None, None, Vec::<LineCorrection>::new());
     let mut other = None;
     let (mut solved_with, mut count) = (None, None);
+    let (mut group, mut solve, mut with) = (None, None, Vec::<String>::new());
     for (i, l) in text.lines().enumerate() {
         let bad = || format!("line {}: malformed or repeated entry", i + 1);
         let w: Vec<&str> = l.split_whitespace().collect();
@@ -66,6 +93,19 @@ pub fn parse(text: &str, inputs: &str) -> Result<Adjustment, String> {
                     },
                 );
             }
+            ["group", k] if group.is_none() => group = Some(k.parse().map_err(|_| bad())?),
+            ["solve", i, n, sigma, g] if solve.is_none() => {
+                let int = |s: &str| s.parse::<usize>().map_err(|_| bad());
+                solve = Some((int(i)?, int(n)?, num(sigma).ok_or_else(bad)?, int(g)?));
+            }
+            ["with", ..] => {
+                // the rest of the line is the name, spaces and all
+                let name = l.strip_prefix("with ").ok_or_else(bad)?;
+                if name.trim().is_empty() || with.iter().any(|w| w == name) {
+                    return Err(bad());
+                }
+                with.push(name.to_string());
+            }
             _ => return Err(bad()),
         }
     }
@@ -77,7 +117,19 @@ pub fn parse(text: &str, inputs: &str) -> Result<Adjustment, String> {
     if count.ok_or("no lines entry")? != lines.len() {
         return Err("line entries are missing".into());
     }
-    Ok(Adjustment {
+    let joint = match (group, solve) {
+        (None, None) if with.is_empty() => None,
+        (Some(group), Some((iterations, observations, robust_sigma_m, gcp_used))) => Some(Joint {
+            group,
+            observations,
+            robust_sigma_m,
+            iterations,
+            gcp_used,
+            with,
+        }),
+        _ => return Err("group and solve entries are missing".into()),
+    };
+    let adj = Adjustment {
         delta_rad: delta.ok_or("no delta_deg entry")?,
         offset_m: offset.ok_or("no offset_m entry")?,
         other_m: other.unwrap_or(0.0),
@@ -86,7 +138,8 @@ pub fn parse(text: &str, inputs: &str) -> Result<Adjustment, String> {
         observations: 0,
         robust_sigma_m: 0.0,
         iterations: 0,
-    })
+    };
+    Ok((adj, joint))
 }
 
 #[cfg(test)]
@@ -106,7 +159,9 @@ mod tests {
             robust_sigma_m: 0.03,
             iterations: 5,
         };
-        let back = parse(&format(&adj, "sbet user none"), "sbet user none").expect("parse");
+        let (back, joint) =
+            parse(&format(&adj, "sbet user none"), "sbet user none").expect("parse");
+        assert_eq!(joint, None);
         for (a, b) in adj.delta_rad.iter().zip(back.delta_rad) {
             assert!((a - b).to_degrees().abs() <= 1e-6);
         }
@@ -116,6 +171,38 @@ mod tests {
         for (a, b) in adj.lines.iter().zip(&back.lines) {
             assert_eq!(a.line, b.line);
             assert!((a.a_m - b.a_m).abs() <= 1e-4 && (a.b_m - b.b_m).abs() <= 1e-4);
+        }
+    }
+
+    #[test]
+    fn joint_entries_round_trip_and_are_strict() {
+        let head = "inputs x\nlines 0\ndelta_deg 0 0 0\noffset_m 0\n";
+        let joint = Joint {
+            group: 2,
+            observations: 1234,
+            robust_sigma_m: 0.0312,
+            iterations: 3,
+            gcp_used: 4,
+            with: vec!["flight b".into(), "c".into()],
+        };
+        let text = format!("{head}{}", format_joint(&joint));
+        assert_eq!(parse(&text, "x").expect("parse").1, Some(joint));
+        for bad in [
+            "group 9875",
+            "solve 1 2 0.1 9875",
+            "with flight b",
+            "with ",
+            "with",
+        ] {
+            let e = parse(&format!("{text}{bad}\n"), "x").expect_err(bad);
+            assert!(e.starts_with("line 9:") && !e.contains("9875"), "{e}");
+        }
+        for bad in ["group x", "solve 1 2 NaN 4", "solve 1 2 0.1"] {
+            let e = parse(&format!("{head}{bad}\n"), "x").expect_err(bad);
+            assert!(e.starts_with("line 5:"), "{e}");
+        }
+        for half in ["group 1\n", "solve 1 2 0.1 4\n", "with a\n"] {
+            assert!(parse(&format!("{head}{half}"), "x").is_err(), "{half}");
         }
     }
 

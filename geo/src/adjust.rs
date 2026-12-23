@@ -97,7 +97,7 @@ impl TieCollector {
     /// Fit the corrections.
     pub fn solve(self) -> Result<Adjustment, AdjustError> {
         let one = FlightTies {
-            ties: self,
+            ties: self.reduce(),
             boresight: 0,
         };
         solve_flights(vec![one])?
@@ -105,8 +105,16 @@ impl TieCollector {
             .ok_or(AdjustError::NoObservations)
     }
 
+    /// What the solver needs of the collected points.
+    pub fn reduce(self) -> Ties {
+        Ties {
+            means: self.means(),
+            gcp: self.gcp_pts,
+        }
+    }
+
     /// The valid (cell, line) means, sorted by (cell, line).
-    fn means(&self) -> Vec<Mean> {
+    fn means(&self) -> Vec<TieMean> {
         let mut valid = Vec::new();
         for (&(ix, iy, line), v) in &self.cells {
             let n = v.len();
@@ -121,7 +129,7 @@ impl TieCollector {
             }
             let mean = |f: &dyn Fn(&TiePoint) -> f64| v.iter().map(f).sum::<f64>() / nf;
             let j = [mean(&|p| p.j[0]), mean(&|p| p.j[1]), mean(&|p| p.j[2])];
-            valid.push(Mean {
+            valid.push(TieMean {
                 cell: (ix, iy),
                 line,
                 z,
@@ -133,18 +141,28 @@ impl TieCollector {
     }
 }
 
-/// Mean of the tie points of one (cell, line).
-struct Mean {
-    cell: (i64, i64),
-    line: u16,
-    z: f64,
-    j: [f64; 3],
-    tau: f64,
+/// Mean of the tie points of one (cell, line); a position, so there is no `Debug`.
+#[derive(Clone, Copy)]
+pub struct TieMean {
+    pub cell: (i64, i64),
+    pub line: u16,
+    pub z: f64,
+    pub j: [f64; 3],
+    pub tau: f64,
+}
+
+/// The reduced tie points of one flight (`TieCollector::reduce`), small enough to keep in a file.
+#[derive(Clone, Default)]
+pub struct Ties {
+    /// Sorted by (cell, line).
+    pub means: Vec<TieMean>,
+    /// Per GCP: (line, point with `z_m = z - gcp.h`).
+    pub gcp: Vec<Vec<(u16, TiePoint)>>,
 }
 
 /// The tie points of one flight for `solve_flights`.
 pub struct FlightTies {
-    pub ties: TieCollector,
+    pub ties: Ties,
     /// Boresight group: flights with the same value (same sensor and calibration) share one
     /// correction.
     pub boresight: usize,
@@ -153,15 +171,15 @@ pub struct FlightTies {
 /// Groups of flights that are connected by shared cells, directly or through other flights: each
 /// group ascending, groups ordered by their first index. `solve_flights` accepts one group.
 pub fn connected_flights(flights: &[FlightTies]) -> Vec<Vec<usize>> {
-    let means: Vec<_> = flights.iter().map(|f| f.ties.means()).collect();
+    let means: Vec<_> = flights.iter().map(|f| f.ties.means.as_slice()).collect();
     connected(&means)
 }
 
-fn connected(flights: &[Vec<Mean>]) -> Vec<Vec<usize>> {
+fn connected(flights: &[&[TieMean]]) -> Vec<Vec<usize>> {
     let n = flights.len();
     let mut cells: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
     for (f, means) in flights.iter().enumerate() {
-        for m in means {
+        for m in *means {
             let v = cells.entry(m.cell).or_default();
             if v.last() != Some(&f) {
                 v.push(f);
@@ -204,11 +222,11 @@ fn connected(flights: &[Vec<Mean>]) -> Vec<Vec<usize>> {
 /// Fit the corrections of all flights together; the results are in the order of `flights`. Every
 /// collector must have been made with the same GCP list, and the same UTM zone (not checkable here).
 pub fn solve_flights(flights: Vec<FlightTies>) -> Result<Vec<Adjustment>, AdjustError> {
-    let gcps = flights.first().map_or(0, |f| f.ties.gcps.len());
-    if let Some(flight) = flights.iter().position(|f| f.ties.gcps.len() != gcps) {
+    let gcps = flights.first().map_or(0, |f| f.ties.gcp.len());
+    if let Some(flight) = flights.iter().position(|f| f.ties.gcp.len() != gcps) {
         return Err(AdjustError::GcpMismatch { flight });
     }
-    let means: Vec<_> = flights.iter().map(|f| f.ties.means()).collect();
+    let means: Vec<_> = flights.iter().map(|f| f.ties.means.as_slice()).collect();
     let obs = observations(&means);
     if obs.is_empty() {
         return Err(AdjustError::NoObservations);
@@ -345,7 +363,7 @@ pub fn solve_flights(flights: Vec<FlightTies>) -> Result<Vec<Adjustment>, Adjust
                 .iter()
                 .zip(&adjs)
                 .flat_map(|(f, adj)| {
-                    f.ties.gcp_pts[g].iter().map(|(l, p)| {
+                    f.ties.gcp[g].iter().map(|(l, p)| {
                         let dj: f64 = p.j.iter().zip(adj.delta_rad).map(|(a, b)| a * b).sum();
                         p.z_m + dj + adj.height_m(*l, p.tau)
                     })
@@ -367,8 +385,8 @@ pub fn solve_flights(flights: Vec<FlightTies>) -> Result<Vec<Adjustment>, Adjust
 }
 
 /// One observation per pair of (flight, line) means in the same cell, sorted by (cell, flight, line).
-fn observations(flights: &[Vec<Mean>]) -> Vec<Obs> {
-    let mut all: Vec<(usize, &Mean)> = flights
+fn observations(flights: &[&[TieMean]]) -> Vec<Obs> {
+    let mut all: Vec<(usize, &TieMean)> = flights
         .iter()
         .enumerate()
         .flat_map(|(f, v)| v.iter().map(move |m| (f, m)))
@@ -705,7 +723,10 @@ mod tests {
         for &(e, n, line, p) in points {
             ties.add(e, n, line, true, p);
         }
-        FlightTies { ties, boresight }
+        FlightTies {
+            ties: ties.reduce(),
+            boresight,
+        }
     }
 
     const FLIGHT_AB: [[(f64, f64); 2]; 3] = [
@@ -942,7 +963,7 @@ mod tests {
         };
         let a = make().solve().unwrap();
         let joint = solve_flights(vec![FlightTies {
-            ties: make(),
+            ties: make().reduce(),
             boresight: 3,
         }]);
         assert_eq!(joint.unwrap(), std::slice::from_ref(&a));

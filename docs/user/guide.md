@@ -238,6 +238,15 @@ The report also has pages per satellite: the number of satellites tracked, used 
 
 Useful options of `process`: `--gcp <file>`, `--adjust`, `--strips`, `--zone <for example 48S>`, `--scan-angle <deg>`, `--remove-outliers` (leaves isolated points out; in the application this is on by default), `--lines <file>` (own survey lines, one `<start> <end>` per row in GPS seconds since 1980-01-06; only returns inside them are written; not with `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (with `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <file.tif>`, `--progress`. Options of `ppk` and `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` with `--geoid-n <metres>|sbg`, `--base-ant-h <metres>|header`, `--snr-mask <dB-Hz>|off`; `sbet` also `--progress`. Put quotes around paths that contain spaces.
 
+Strip adjustment over several overlapping flights takes four steps with one work folder. Use the same `--gcp` file and options for every flight, and name the files of a flight with the same `<name>`.
+
+1. For every flight: `rustation process <flight> --ties <work>\<name>.ties`.
+2. `rustation adjust <work>` writes `<work>\<name>_adjust.txt` for every flight it could adjust.
+3. For every such flight: `rustation process <flight> -o <out.laz> --apply-adjust <work>\<name>_adjust.txt --before <work>\<name>.ties --ties <work>\<name>.after.ties`.
+4. `rustation adjust-report <work> --name <project>` writes the combined report into the work folder.
+
+The `.ties` files are temporary and hold positions: do not share them.
+
 ## 13. Known limits
 
 - Windows only. Only the Qube 640 with the XT32M2X.

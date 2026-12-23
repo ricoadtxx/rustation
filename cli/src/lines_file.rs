@@ -98,13 +98,17 @@ pub fn parse(text: &str) -> Result<Vec<(usize, SurveyLine)>, LinesError> {
 /// FNV-1a over all times: tells other lines apart in a saved adjustment. Fixed here because the
 /// standard hashers may change between Rust releases.
 pub fn digest(lines: &[(usize, SurveyLine)]) -> u64 {
-    lines
+    fnv(lines
         .iter()
         .flat_map(|(_, l)| [l.t0, l.t1])
-        .flat_map(|t| t.as_ns().to_le_bytes())
-        .fold(0xcbf2_9ce4_8422_2325, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-        })
+        .flat_map(|t| t.as_ns().to_le_bytes()))
+}
+
+/// FNV-1a 64 of the bytes.
+pub fn fnv(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 #[cfg(test)]

@@ -17,8 +17,8 @@ use rustation_geo::tolerance::{GCP_RADIUS_M, OUTLIER_CELL_M, OUTLIER_MAX_OTHERS,
 use rustation_geo::wgs84::ecef_to_geodetic;
 use rustation_geo::{
     Adjustment, Ecef, GcpResidual, GcpTally, Georeferencer, LineDz, PointDensity, QUBE640_AXIS_MAP,
-    StripReport, StripTally, SurveyLine, TieCollector, TiePoint, Trajectory, Utm, UtmPoint, Vec3,
-    read_gcp, survey_lines, trajectory_from_sbg,
+    StripReport, StripTally, SurveyLine, TieCollector, TiePoint, Ties, Trajectory, Utm, UtmPoint,
+    Vec3, gcp_residuals, read_gcp, strip_report, survey_lines, trajectory_from_sbg,
 };
 use rustation_ins::read_sbet;
 use rustation_lasio::{Options, Point, SCALE_M, ViewSample, Writer};
@@ -30,6 +30,7 @@ use rustation_time::{GpsTime, UtcDateTime};
 use crate::info::{applied, fail, find_one, load_overrides, open, read_text, usage};
 use crate::report::write_report;
 use crate::sbet::check_replaceable;
+use crate::ties_file::{self, TiesFile};
 use crate::{CliError, adjust_file, lines_file};
 
 const NS_PER_S: f64 = 1e9;
@@ -86,6 +87,9 @@ struct Args<'a> {
     strips: bool,
     adjust: bool,
     apply_adjust: Option<&'a Path>,
+    before: Option<&'a Path>,
+    /// With an empty `out` only the collecting pass runs and writes this file.
+    ties: Option<&'a Path>,
     color: bool,
     photos: Option<&'a Path>,
     camera_calib: Option<&'a Path>,
@@ -146,6 +150,7 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
     let (mut zone, mut scan, mut from_s, mut to_s) = (None, None, None, None);
     let (mut trajectory, mut gcp, mut strips, mut adjust) = (None, None, false, false);
     let mut apply = None;
+    let (mut before, mut ties) = (None, None);
     let (mut color, mut progress, mut remove_outliers) = (false, false, false);
     let (mut photos, mut camera_calib, mut latency) = (None, None, None);
     let mut ortho = None;
@@ -203,6 +208,8 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
             "--trajectory" => trajectory.replace(Path::new(v)).is_some(),
             "--gcp" => gcp.replace(Path::new(v)).is_some(),
             "--apply-adjust" => apply.replace(Path::new(v)).is_some(),
+            "--before" => before.replace(Path::new(v)).is_some(),
+            "--ties" => ties.replace(Path::new(v)).is_some(),
             "--lines" => lines.replace(Path::new(v)).is_some(),
             "--ortho" => ortho.replace(Path::new(v)).is_some(),
             "--photos" => photos.replace(Path::new(v)).is_some(),
@@ -237,12 +244,32 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         ));
     }
     let flight = flight.ok_or_else(|| usage("process needs a flight folder"))?;
-    let out = out.ok_or_else(|| usage("process needs -o <out.laz|out.las>"))?;
+    // `--ties` alone collects the tie points and writes no cloud.
+    let collect = out.is_none() && ties.is_some();
+    if collect && (adjust || apply.is_some() || view.is_some() || before.is_some()) {
+        return Err(usage(
+            "--ties without -o cannot be combined with --adjust, --apply-adjust, --before or --view",
+        ));
+    }
+    if !collect && ties.is_some() && before.is_none() {
+        return Err(usage("--ties with -o needs --before"));
+    }
+    if before.is_some() && apply.is_none() {
+        return Err(usage("--before needs --apply-adjust"));
+    }
+    if before.zip(ties).is_some_and(|(b, t)| same_file_name(b, t)) {
+        return Err(usage("--before and --ties must be different files"));
+    }
+    let out = match out {
+        Some(out) => out,
+        None if collect => Path::new(""),
+        None => return Err(usage("process needs -o <out.laz|out.las>")),
+    };
     let is_cloud = |p: &Path| {
         let ext = p.extension().and_then(|e| e.to_str());
         ext.is_some_and(|e| e.eq_ignore_ascii_case("las") || e.eq_ignore_ascii_case("laz"))
     };
-    if !is_cloud(out) {
+    if !collect && !is_cloud(out) {
         return Err(usage("output extension must be .las or .laz"));
     }
     if let Some(view) = view {
@@ -274,9 +301,11 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, CliError> {
         lines,
         trajectory,
         gcp,
-        strips: strips || adjust,
+        strips: strips || adjust || collect || before.is_some(),
         adjust,
         apply_adjust: apply,
+        before,
+        ties,
         color,
         photos,
         camera_calib,
@@ -346,20 +375,32 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         ));
     }
     // Saved corrections are read first: a bad file fails before the long work.
-    let saved = a
-        .apply_adjust
-        .map(|p| {
-            adjust_file::parse(&read_text(p, "adjust")?, &inputs)
-                .map_err(|e| fail(format!("adjust file: {e}")))
-        })
-        .transpose()?;
+    let saved_text = a.apply_adjust.map(|p| read_text(p, "adjust")).transpose()?;
+    let mut saved = None;
+    let mut joint = None;
+    if let Some(text) = &saved_text {
+        let (adj, j) =
+            adjust_file::parse(text, &inputs).map_err(|e| fail(format!("adjust file: {e}")))?;
+        saved = Some(adj);
+        joint = j;
+    }
+    let collect = a.out.as_os_str().is_empty();
+    let before_file = a.before.map(ties_file::read).transpose()?;
+    if before_file.is_some() && joint.is_none() {
+        return Err(fail(
+            "adjust file: --before needs a file written by `adjust`",
+        ));
+    }
     // Before the long work: the old reports are removed later, and a viewer may hold one open.
-    let mut old_reports = vec![
-        beside(a.out, "strip_report.pdf"),
-        beside(a.out, "report.html"),
-    ];
+    let mut old_reports = Vec::new();
+    if !collect {
+        old_reports.push(beside(a.out, "strip_report.pdf"));
+        old_reports.push(beside(a.out, "report.html"));
+    }
     // an earlier view of this output would show the cloud that is about to be replaced
     old_reports.extend(a.view.map(Path::to_path_buf));
+    // and an earlier step file would pass for the one of this run
+    old_reports.extend(a.ties.map(Path::to_path_buf));
     for old in &old_reports {
         check_replaceable(old)?;
     }
@@ -404,8 +445,8 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         .gcp
         .map(|p| read_gcp(&read_text(p, "gcp")?).map_err(|e| fail(e.to_string())))
         .transpose()?;
-    let mut lidar = LidarCalibration::from_yaml(&read_text(&profile, "profile")?)
-        .map_err(|e| fail(e.to_string()))?;
+    let profile_text = read_text(&profile, "profile")?;
+    let mut lidar = LidarCalibration::from_yaml(&profile_text).map_err(|e| fail(e.to_string()))?;
     if let Some(o) = a.overrides {
         load_overrides(o)?
             .apply_lidar(&mut lidar)
@@ -414,7 +455,9 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     let g = Georeferencer::new(&traj, &lidar, QUBE640_AXIS_MAP)
         .ok_or_else(|| fail("calibration lacks a channel"))?;
 
-    let photos = a.color.then(|| colorizer(&a, &sbg, &traj)).transpose()?;
+    let photos = (a.color && !collect)
+        .then(|| colorizer(&a, &sbg, &traj))
+        .transpose()?;
     let (t0, t1) = traj.span();
     let mid = traj
         .pose(GpsTime::from_ns(t0.as_ns() + (t1.as_ns() - t0.as_ns()) / 2))
@@ -433,7 +476,7 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     );
 
     // Read whole and checked before the long work and before any output.
-    let mut color = match a.ortho {
+    let mut color = match a.ortho.filter(|_| !collect) {
         Some(p) => {
             // Reports a missing file the way the other inputs do.
             open(p, "orthomosaic")?;
@@ -471,6 +514,74 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         // processed window: the trajectory cut by --from/--to or by the manual lines
         span: [lo.max(t0.as_ns()), hi.min(t1.as_ns())],
     };
+    // the strips of the processed window, under their numbers in the whole flight
+    let strips: Vec<u16> = (1..=u16::MAX)
+        .zip(&lines)
+        .filter(|(_, l)| {
+            let (t0, t1) = (l.t0.as_ns(), l.t1.as_ns());
+            windows.iter().any(|w| t0 <= w.1 && w.0 <= t1)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    let camera_calibration = if a.camera_calib.is_some() {
+        "user"
+    } else {
+        "flight"
+    };
+    // the inputs in words, for the report's summary
+    let mut run = vec![
+        ("trajectory", trajectory),
+        ("calibration", calibration),
+        ("overrides", overrides),
+        (
+            "color",
+            match (a.color, a.ortho) {
+                (true, _) => "photos",
+                (false, Some(_)) => "orthomosaic",
+                (false, None) => "none",
+            },
+        ),
+    ];
+    if manual.is_some() {
+        run.push(("survey lines", lines_source));
+    }
+    if a.color {
+        run.push(("camera calibration", camera_calibration));
+    }
+    // What a step file carries of this run besides its points.
+    let step = if a.ties.is_some() || before_file.is_some() {
+        let overrides_text = a
+            .overrides
+            .map(|p| read_text(p, "overrides"))
+            .transpose()?
+            .unwrap_or_default();
+        Some(TiesFile {
+            epsg: utm.epsg(),
+            calibration: lines_file::fnv(
+                profile_text
+                    .bytes()
+                    .chain([0])
+                    .chain(overrides_text.bytes()),
+            ),
+            gcp: ties_file::gcp_digest(gcps.as_deref().unwrap_or(&[])),
+            inputs: inputs.clone(),
+            run: run
+                .iter()
+                .map(|&(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            strips: strips.clone(),
+            ..TiesFile::default()
+        })
+    } else {
+        None
+    };
+    if let (Some(b), Some(s)) = (&before_file, &step)
+        && !b.same_run(s)
+    {
+        return Err(fail(
+            "--before was collected from other inputs, another zone, calibration, GCP list or strips",
+        ));
+    }
     let passes = 1 + i64::from(a.adjust) + i64::from(a.remove_outliers);
     let mut progress = a.progress.then(|| Progress::new(passes));
     let new_sinks = |write: bool, ties: bool| Sinks {
@@ -484,6 +595,50 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         color: None,
         pending: Default::default(),
     };
+    let header = |adjust: &str, n: &Counts| {
+        format!(
+            "trajectory: {}\ncalibration: {calibration}\noverrides: {overrides}\nadjust: {adjust}\nlines: {}\nlines_source: {lines_source}\npackets: {}\npackets_bad_utc: {}\nreturns: {}\noutside_window: {}\nscan_angle_dropped: {}\noutside_trajectory: {}\n{}points_written: {}\ncrs: EPSG:{}\nseconds: {:.1}\n",
+            trajectory,
+            lines.len(),
+            n.packets,
+            n.packets_bad_utc,
+            n.returns,
+            n.outside_window,
+            n.scan_angle_dropped,
+            n.outside_trajectory,
+            if a.remove_outliers && !collect {
+                format!("outliers_removed: {}\n", n.outliers_removed)
+            } else {
+                String::new()
+            },
+            n.points_written,
+            utm.epsg(),
+            start.elapsed().as_secs_f64()
+        )
+    };
+    if collect && let (Some(path), Some(mut file)) = (a.ties, step.clone()) {
+        remove_old(&old_reports)?;
+        let mut k = new_sinks(false, true);
+        let mut progress = a.progress.then(|| Progress::new(1));
+        let n = scan_pass(&scan, &g, None, &mut k, progress.as_mut().map(|p| (p, 0)))?;
+        if n.points_written == 0 {
+            return Err(fail(
+                "no return lies inside the trajectory and the time window",
+            ));
+        }
+        file.ties = k.ties.take().ok_or_else(|| fail("no ties"))?.reduce();
+        file.cells = k.strip.take().ok_or_else(|| fail("no strips"))?.cells();
+        file.gcp_dz = k.gcp.take().map(GcpTally::into_points).unwrap_or_default();
+        ties_file::write(path, &file)?;
+        let out = header("none", &n) + "ties: written\n";
+        std::io::stdout()
+            .write_all(out.as_bytes())
+            .map_err(|e| fail(format!("cannot write output: {e}")))?;
+        if let Some(p) = &mut progress {
+            p.report(100);
+        }
+        return Ok(());
+    }
     // Pass 1 of the adjustment: no LAS, "before" report and the ties.
     let mut before = None;
     let mut adjustment = None;
@@ -491,25 +646,40 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         let mut k = new_sinks(false, true);
         scan_pass(&scan, &g, None, &mut k, progress.as_mut().map(|p| (p, 0)))?;
         let ties = k.ties.take().ok_or_else(|| fail("no ties"))?;
-        before = Some((k.strip.take(), k.gcp.take()));
+        before = Some((
+            k.strip.take().map(StripTally::finish),
+            k.gcp.take().map(GcpTally::finish),
+        ));
         let adj = ties.solve().map_err(|e| fail(e.to_string()))?;
         // Written now: a failure in pass 2 must not lose the solution.
         write_beside(a.out, "adjust.txt", adjust_file::format(&adj, &inputs))?;
         adjustment = Some(adj);
+    }
+    // With `--before` the saved corrections of the joint solve are this run's solution.
+    if let (Some(b), Some(j), Some(mut adj)) = (&before_file, &joint, saved.clone()) {
+        adj.iterations = j.iterations;
+        adj.observations = j.observations;
+        adj.robust_sigma_m = j.robust_sigma_m;
+        adj.gcp_used = j.gcp_used;
+        let target = beside(a.out, "adjust.txt");
+        if let (Some(p), Some(text)) = (a.apply_adjust, &saved_text)
+            && !same_file_name(p, &target)
+        {
+            write_beside(a.out, "adjust.txt", text)?;
+        }
+        before = Some((
+            Some(strip_report(&b.cells)),
+            a.gcp.map(|_| gcp_residuals(b.gcp_dz.clone())),
+        ));
+        adjustment = Some(adj);
+        saved = None;
     }
     let g = match adjustment.as_ref().or(saved.as_ref()) {
         Some(adj) => g.with_boresight_delta(adj.delta_rad),
         None => g,
     };
     // A report of an earlier run would describe the cloud that is about to be replaced.
-    for old in &old_reports {
-        match std::fs::remove_file(old) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(fail(format!("cannot replace the old report or view: {e}")));
-            }
-            _ => {}
-        }
-    }
+    remove_old(&old_reports)?;
     // Counted on the heights as they will be written, so after the corrections.
     let mut density = None;
     if a.remove_outliers {
@@ -569,42 +739,21 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
         ),
         _ => None,
     };
-    let gcp = sinks.gcp.take().map(GcpTally::finish);
-    let strip = sinks.strip.take().map(StripTally::finish);
+    let gcp_dz = sinks.gcp.take().map(GcpTally::into_points);
+    let gcp = gcp_dz.clone().map(gcp_residuals);
+    let cells = sinks.strip.take().map(StripTally::cells);
+    let strip = cells.as_deref().map(strip_report);
 
     let adjust = match (&adjustment, &saved) {
         (Some(_), _) => "solved",
         (None, Some(_)) => "applied",
         _ => "none",
     };
-    let mut out = format!(
-        "trajectory: {}\ncalibration: {calibration}\noverrides: {overrides}\nadjust: {adjust}\nlines: {}\nlines_source: {lines_source}\npackets: {}\npackets_bad_utc: {}\nreturns: {}\noutside_window: {}\nscan_angle_dropped: {}\noutside_trajectory: {}\n{}points_written: {}\ncrs: EPSG:{}\nseconds: {:.1}\n",
-        trajectory,
-        lines.len(),
-        n.packets,
-        n.packets_bad_utc,
-        n.returns,
-        n.outside_window,
-        n.scan_angle_dropped,
-        n.outside_trajectory,
-        if a.remove_outliers {
-            format!("outliers_removed: {}\n", n.outliers_removed)
-        } else {
-            String::new()
-        },
-        n.points_written,
-        utm.epsg(),
-        start.elapsed().as_secs_f64()
-    );
+    let mut out = header(adjust, &n);
     if let Some(Ok(points)) = &view {
         let at = out.find("crs: ").unwrap_or(out.len());
         out.insert_str(at, &format!("view_points: {points}\n"));
     }
-    let camera_calibration = if a.camera_calib.is_some() {
-        "user"
-    } else {
-        "flight"
-    };
     if let Some(ColorSource::Ortho {
         colored, uncolored, ..
     }) = &sinks.color
@@ -635,10 +784,16 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
             adj.gcp_used
         ));
     }
+    // the other flights of a joint solve that this run belongs to
+    let with: &[String] = match (&before_file, &joint) {
+        (Some(_), Some(j)) => &j.with,
+        _ => &[],
+    };
+    if before_file.is_some() {
+        out.push_str(&format!("adjust_flights: {}\n", with.len() + 1));
+    }
     let mut report = Ok(());
     if let Some((strip_before, gcp_before)) = before {
-        let strip_before = strip_before.map(StripTally::finish);
-        let gcp_before = gcp_before.map(GcpTally::finish);
         if let Some(r) = &strip_before {
             out.push_str(&strip_summary(r, "strip_before"));
         }
@@ -646,34 +801,6 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
             out.push_str(&format!("gcp_before_rmse_dz_m: {rmse:.3}\n"));
         }
         if let (Some(adj), Some(b), Some(after)) = (&adjustment, &strip_before, &strip) {
-            let mut run = vec![
-                ("trajectory", trajectory),
-                ("calibration", calibration),
-                ("overrides", overrides),
-                (
-                    "color",
-                    match (a.color, a.ortho) {
-                        (true, _) => "photos",
-                        (false, Some(_)) => "orthomosaic",
-                        (false, None) => "none",
-                    },
-                ),
-            ];
-            if manual.is_some() {
-                run.push(("survey lines", lines_source));
-            }
-            if a.color {
-                run.push(("camera calibration", camera_calibration));
-            }
-            // the strips of the processed window, under their numbers in the whole flight
-            let strips: Vec<u16> = (1..=u16::MAX)
-                .zip(&lines)
-                .filter(|(_, l)| {
-                    let (t0, t1) = (l.t0.as_ns(), l.t1.as_ns());
-                    windows.iter().any(|w| t0 <= w.1 && w.0 <= t1)
-                })
-                .map(|(id, _)| id)
-                .collect();
             let pdf = write_report(
                 &a.out.file_stem().unwrap_or_default().to_string_lossy(),
                 &run,
@@ -682,9 +809,19 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
                 after,
                 gcp_before.as_deref().zip(gcp.as_deref()),
                 adj,
+                with,
             );
             report = write_beside(a.out, "strip_report.pdf", pdf);
         }
+    }
+    if let (Some(path), Some(mut file)) = (a.ties, step) {
+        file.cells = cells.unwrap_or_default();
+        file.gcp_dz = gcp_dz.unwrap_or_default();
+        file.ties = Ties {
+            means: Vec::new(),
+            gcp: vec![Vec::new(); file.gcp_dz.len()],
+        };
+        report = report.and(ties_file::write(path, &file));
     }
     if let Some(r) = &gcp {
         out.push_str(&gcp_summary(r));
@@ -700,6 +837,18 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
     view.transpose()?;
     if let Some(p) = &mut progress {
         p.report(100);
+    }
+    Ok(())
+}
+
+fn remove_old(files: &[PathBuf]) -> Result<(), CliError> {
+    for old in files {
+        match std::fs::remove_file(old) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(fail(format!("cannot replace the old report or view: {e}")));
+            }
+            _ => {}
+        }
     }
     Ok(())
 }

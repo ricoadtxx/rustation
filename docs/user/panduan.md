@@ -238,6 +238,15 @@ Laporan juga punya halaman per satelit: jumlah satelit yang terlacak, dipakai, d
 
 Opsi `process` yang berguna: `--gcp <berkas>`, `--adjust`, `--strips`, `--zone <misalnya 48S>`, `--scan-angle <derajat>`, `--remove-outliers` (tidak menulis titik terpencil; di aplikasi ini menyala secara bawaan), `--lines <berkas>` (jalur terbang sendiri, satu `<awal> <akhir>` per baris dalam detik GPS sejak 1980-01-06; hanya return di dalamnya yang ditulis; tidak bisa bersama `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (dengan `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <berkas.tif>`, `--progress`. Opsi `ppk` dan `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` dengan `--geoid-n <meter>|sbg`, `--base-ant-h <meter>|header`, `--snr-mask <dB-Hz>|off`; `sbet` juga `--progress`. Beri tanda kutip pada jalur yang memuat spasi.
 
+Strip adjustment atas beberapa penerbangan yang bertampalan memakai empat langkah dengan satu folder kerja. Pakai berkas `--gcp` dan opsi yang sama untuk semua penerbangan, dan beri berkas satu penerbangan `<nama>` yang sama.
+
+1. Untuk tiap penerbangan: `rustation process <penerbangan> --ties <kerja>\<nama>.ties`.
+2. `rustation adjust <kerja>` menulis `<kerja>\<nama>_adjust.txt` untuk tiap penerbangan yang dapat disesuaikan.
+3. Untuk tiap penerbangan itu: `rustation process <penerbangan> -o <keluaran.laz> --apply-adjust <kerja>\<nama>_adjust.txt --before <kerja>\<nama>.ties --ties <kerja>\<nama>.after.ties`.
+4. `rustation adjust-report <kerja> --name <proyek>` menulis laporan gabungan di folder kerja.
+
+Berkas `.ties` bersifat sementara dan memuat posisi: jangan dibagikan.
+
 ## 13. Batasan yang diketahui
 
 - Hanya Windows. Hanya Qube 640 dengan XT32M2X.

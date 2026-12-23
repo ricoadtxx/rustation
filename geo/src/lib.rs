@@ -17,12 +17,12 @@ mod utm;
 pub mod wgs84;
 
 pub use adjust::{
-    AdjustError, Adjustment, FlightTies, LineCorrection, TieCollector, TiePoint, connected_flights,
-    solve_flights,
+    AdjustError, Adjustment, FlightTies, LineCorrection, TieCollector, TieMean, TiePoint, Ties,
+    connected_flights, solve_flights,
 };
 pub use axis_map::{AxisMap, GeoError};
 pub use frame::{Body, Ecef, Ned, Rot, Sensor, Vec3};
-pub use gcp::{Gcp, GcpError, GcpResidual, GcpTally, read_gcp};
+pub use gcp::{Gcp, GcpError, GcpResidual, GcpTally, gcp_residuals, read_gcp};
 pub use georef::{Georeferencer, LidarMount, LocalNed, QUBE640_AXIS_MAP, georeference};
 pub use lines::{FlightSegment, SegmentKind, SurveyLine, flight_segments, survey_lines};
 pub use outliers::PointDensity;
