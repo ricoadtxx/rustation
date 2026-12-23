@@ -92,11 +92,25 @@ fn flight(sample: &str, sbg: &str, vendor: bool) {
 
     let pdf = fs::read(tmp.join("traj_sbet_report.pdf")).expect("report");
     assert!(pdf.starts_with(b"%PDF-") && pdf.ends_with(b"%%EOF"));
-    assert!(pdf.len() < 5_000_000, "report size");
+    assert!(pdf.len() < 8_000_000, "report size");
     println!("{sample}: report_bytes={}", pdf.len());
     let report = String::from_utf8_lossy(&pdf);
     assert!(report.contains("(This report contains the base station coordinates. With them, the graphs can reveal where the flight took place.) Tj"));
     assert!(report.contains("(BM_TEST) Tj"));
+    // the satellite pages were made from the run's own files
+    for title in [
+        "Number of satellites, GPS",
+        "Rover GNSS quality",
+        "GPS 1C",
+        "Elevation \\(\\260\\)",
+        "Azimuth \\(\\260\\)",
+        "Dilution of precision",
+        "Base GNSS quality",
+    ] {
+        let want = format!("({title}) Tj");
+        assert!(report.contains(&want), "report lacks {title}");
+    }
+    assert!(!report.contains("(No data"), "a satellite part is empty");
     // the report holds the base (booleans only: nothing of it may reach the output)
     let part: Vec<f64> = llh
         .split(',')

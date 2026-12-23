@@ -8,6 +8,7 @@ mod pdf;
 mod ppk;
 mod process;
 mod report;
+mod satellite_report;
 mod sbet;
 mod sbet_report;
 

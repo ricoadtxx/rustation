@@ -1,5 +1,6 @@
 //! `<stem>_sbet_report.pdf` of `sbet`: overview, imported data, settings, datum, base station, IMU
-//! status, solution, graphs, track pictures and exported files.
+//! status, solution, graphs, track pictures and exported files. The per satellite pages are in
+//! `satellite_report`.
 //!
 //! Sensitive data: the base station section holds the base station coordinates (owner decision; the report says
 //! so). Nothing else is absolute: track and height are relative to the start. No lever arm,
@@ -17,6 +18,7 @@ use crate::pdf::{
     Chart, Curve, GOOD, GREY, MARGIN, PAGE_W, PILL_GOOD, PILL_WARN, Pdf, Rgb, TEAL, TEXT_W, Table,
     Track, WARN, legend_width, width,
 };
+use crate::satellite_report::{SatData, gnss_quality, satellite_counts};
 
 const NS_PER_S: f64 = 1e9;
 /// Standard gravity, m/s^2: the unit of the accelerometer bias (1 mg = g / 1000).
@@ -28,15 +30,15 @@ const TRACK_POINTS: usize = 4000;
 /// A step between samples longer than this many typical steps (and [`MIN_GAP_S`]) breaks a line.
 const GAP_STEPS: f64 = 5.0;
 const MIN_GAP_S: f64 = 1.0;
-const CHART_H: f64 = 215.0;
+pub(crate) const CHART_H: f64 = 215.0;
 
 /// Curve colours in order; their grey levels differ too.
-const BLUE: Rgb = [0.05, 0.27, 0.55];
-const ORANGE: Rgb = [0.93, 0.56, 0.08];
-const GREEN: Rgb = [0.18, 0.64, 0.38];
-const DARK: Rgb = [0.12, 0.12, 0.12];
-const RED: Rgb = [0.76, 0.16, 0.16];
-const PURPLE: Rgb = [0.45, 0.25, 0.6];
+pub(crate) const BLUE: Rgb = [0.05, 0.27, 0.55];
+pub(crate) const ORANGE: Rgb = [0.93, 0.56, 0.08];
+pub(crate) const GREEN: Rgb = [0.18, 0.64, 0.38];
+pub(crate) const DARK: Rgb = [0.12, 0.12, 0.12];
+pub(crate) const RED: Rgb = [0.76, 0.16, 0.16];
+pub(crate) const PURPLE: Rgb = [0.45, 0.25, 0.6];
 /// The track outside survey lines.
 const FAINT: Rgb = [0.6, 0.63, 0.66];
 /// Colour ramp of the sigma picture, small to large.
@@ -192,6 +194,7 @@ pub struct SbetReport<'a> {
     pub updates: [usize; 3],
     pub mean_nis: f64,
     pub files: &'a [Exported],
+    pub sats: &'a SatData,
 }
 
 fn num(v: f64, decimals: usize) -> String {
@@ -258,7 +261,11 @@ fn step_s(t: impl Iterator<Item = f64>) -> f64 {
 /// `points` (x increasing) as the segments of one line: broken at time gaps and, with `jump`, where
 /// y steps by more than it (heading through north). Each bucket of the x range keeps its smallest
 /// and largest value, so peaks stay.
-fn trace(points: &[(f64, f64)], jump: Option<f64>) -> Vec<Vec<(f64, f64)>> {
+pub(crate) fn trace(
+    points: &[(f64, f64)],
+    jump: Option<f64>,
+    buckets: f64,
+) -> Vec<Vec<(f64, f64)>> {
     let p: Vec<(f64, f64)> = points
         .iter()
         .copied()
@@ -267,9 +274,9 @@ fn trace(points: &[(f64, f64)], jump: Option<f64>) -> Vec<Vec<(f64, f64)>> {
     let (Some(first), Some(last)) = (p.first(), p.last()) else {
         return Vec::new();
     };
-    let width = ((last.0 - first.0) / BUCKETS).max(f64::MIN_POSITIVE);
+    let width = ((last.0 - first.0) / buckets).max(f64::MIN_POSITIVE);
     let gap = (GAP_STEPS * step_s(p.iter().map(|p| p.0))).max(MIN_GAP_S);
-    let bucket = |x: f64| ((x - first.0) / width).floor().min(BUCKETS - 1.0);
+    let bucket = |x: f64| ((x - first.0) / width).floor().min(buckets - 1.0);
     let breaks = |a: &(f64, f64), b: &(f64, f64)| {
         b.0 - a.0 > gap || jump.is_some_and(|j| (b.1 - a.1).abs() > j)
     };
@@ -296,14 +303,14 @@ fn trace(points: &[(f64, f64)], jump: Option<f64>) -> Vec<Vec<(f64, f64)>> {
 /// Name, colour and values of one curve over time.
 type Named = (&'static str, Rgb, Vec<(GpsTime, f64)>);
 
-struct Graphs<'a> {
-    pdf: &'a mut Pdf,
-    start: GpsTime,
+pub(crate) struct Graphs<'a> {
+    pub(crate) pdf: &'a mut Pdf,
+    pub(crate) start: GpsTime,
 }
 
 impl Graphs<'_> {
     /// `dash` draws the second curve dashed: for smooth curves, readable without colour.
-    fn over_time(
+    pub(crate) fn over_time(
         &mut self,
         title: &str,
         y_label: &str,
@@ -324,7 +331,7 @@ impl Graphs<'_> {
                     name,
                     color,
                     dashed: dash && k == 1,
-                    segments: trace(&points, jump),
+                    segments: trace(&points, jump, BUCKETS),
                 }
             })
             .collect();
@@ -333,6 +340,7 @@ impl Graphs<'_> {
             y_label,
             curves,
             height: CHART_H,
+            legend_below: false,
         });
     }
 }
@@ -580,7 +588,7 @@ fn ramp(share: f64) -> Rgb {
 }
 
 /// Index of the entry of increasing times nearest to `t`.
-fn nearest<T>(items: &[T], time: impl Fn(&T) -> GpsTime, t: GpsTime) -> Option<&T> {
+pub(crate) fn nearest<T>(items: &[T], time: impl Fn(&T) -> GpsTime, t: GpsTime) -> Option<&T> {
     let k = items.partition_point(|i| time(i) < t);
     items[k.saturating_sub(1)..(k + 1).min(items.len())]
         .iter()
@@ -1228,14 +1236,16 @@ pub fn write_report(r: &SbetReport<'_>) -> Vec<u8> {
             None,
             false,
         );
-        let satellites = r.epochs.iter().map(|e| (e.t, f64::from(e.ns))).collect();
-        g.over_time(
-            "Number of satellites",
-            "satellites",
-            vec![("used", BLUE, satellites)],
-            None,
-            false,
-        );
+        if !satellite_counts(&mut g, r.sats, r.epochs) {
+            let satellites = r.epochs.iter().map(|e| (e.t, f64::from(e.ns))).collect();
+            g.over_time(
+                "Number of satellites",
+                "satellites",
+                vec![("used", BLUE, satellites)],
+                None,
+                false,
+            );
+        }
         if !r.lines.is_empty() {
             let rows = r
                 .lines
@@ -1261,6 +1271,7 @@ pub fn write_report(r: &SbetReport<'_>) -> Vec<u8> {
         attitude_velocity_position(&mut g, r);
         trajectory(g.pdf, r);
         ins_quality(&mut g, r);
+        gnss_quality(&mut g, r.sats);
     }
 
     pdf.section(
@@ -1353,14 +1364,14 @@ mod tests {
             (0.3, 1.0),
             (9.0, 2.0),
         ];
-        assert_eq!(trace(&points, Some(180.0)).len(), 3);
-        assert_eq!(trace(&points, None).len(), 2);
-        assert!(trace(&[(0.0, f64::NAN)], None).is_empty());
+        assert_eq!(trace(&points, Some(180.0), BUCKETS).len(), 3);
+        assert_eq!(trace(&points, None, BUCKETS).len(), 2);
+        assert!(trace(&[(0.0, f64::NAN)], None, BUCKETS).is_empty());
         // at most two points per bucket, and the peak stays
         let many: Vec<(f64, f64)> = (0..100_000)
             .map(|i| (f64::from(i) * 0.005, if i == 4321 { 9.0 } else { 0.0 }))
             .collect();
-        let out = trace(&many, None);
+        let out = trace(&many, None, BUCKETS);
         assert_eq!(out.len(), 1);
         assert!(out[0].len() <= 2000 && out[0].iter().any(|p| p.1 == 9.0));
         assert!(out[0].windows(2).all(|w| w[0].0 < w[1].0));
@@ -1429,6 +1440,10 @@ mod tests {
     /// A made-up flight of 30 minutes (take-off, eight survey lines with turns, return): nothing
     /// of it is a real place.
     fn synthetic(orthometric: bool, empty: bool) -> Vec<u8> {
+        synthetic_with(orthometric, empty, |_| {})
+    }
+
+    fn synthetic_with(orthometric: bool, empty: bool, edit: fn(&mut SatData)) -> Vec<u8> {
         const END: f64 = 1800.0;
         let n: u32 = if empty { 0 } else { 18_001 };
         // repeatable noise in -1..1
@@ -1579,6 +1594,12 @@ mod tests {
             first: t(0.0),
             last: t(END),
         };
+        let mut sats = if empty {
+            SatData::default()
+        } else {
+            crate::satellite_report::tests::synthetic(t(0.0))
+        };
+        edit(&mut sats);
         write_report(&SbetReport {
             name: "synthetic (test)",
             leap_s: 18,
@@ -1636,6 +1657,7 @@ mod tests {
                     format: "smrmsg, 10 little-endian 64-bit floats per smoother epoch.",
                 },
             ],
+            sats: &sats,
         })
     }
 
@@ -1670,7 +1692,7 @@ mod tests {
     fn a_synthetic_run_has_every_section_in_order() {
         let bytes = synthetic(true, false);
         assert!(bytes == synthetic(true, false));
-        assert!(bytes.len() < 3_000_000, "{} bytes", bytes.len());
+        assert!(bytes.len() < 8_000_000, "{} bytes", bytes.len());
         if let Some(path) = std::env::var_os("RUSTATION_SAMPLE_PDF") {
             std::fs::write(path, &bytes).expect("write sample");
         }
@@ -1691,6 +1713,9 @@ mod tests {
             "Separations \\(smoothed minus forward\\)",
             "Distance from the base",
             "Number of satellites",
+            "Number of satellites, GPS",
+            "Number of satellites, GLONASS",
+            "Number of satellites, Galileo",
             "Attitude",
             "Roll and pitch",
             "Heading and course over ground \\(course above 1 m/s only\\)",
@@ -1714,6 +1739,20 @@ mod tests {
             "Attitude separation, smoothed minus forward",
             "Velocity separation, smoothed minus forward",
             "Position separation, smoothed minus forward",
+            "Rover GNSS quality",
+            "Pseudorange \\(m\\)",
+            "GPS 1C",
+            "GLONASS 2C",
+            "Galileo 7X",
+            "Carrier phase \\(cycles\\)",
+            "Carrier to noise \\(dB-Hz\\)",
+            "Doppler \\(Hz\\)",
+            "Elevation \\(\\260\\)",
+            "Azimuth \\(\\260\\)",
+            "Dilution of precision",
+            "Base GNSS quality",
+            "Pseudorange \\(m\\)",
+            "Doppler \\(Hz\\)",
             "Exported files",
         ] {
             // headings and chart titles are bold text
@@ -1758,6 +1797,28 @@ mod tests {
         let lat = section("1.234567891");
         assert!(section("(Base stations and GNSS data)") < lat && lat < section("(IMU) Tj"));
         assert!(!text.contains("NaN") && !text.contains("(inf)"));
+    }
+
+    #[test]
+    fn a_missing_status_file_leaves_its_pages_out() {
+        let bytes = synthetic_with(true, false, |s| s.status = None);
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("(Number of satellites) Tj") && text.contains("(GPS 1C) Tj"));
+        assert!(text.contains("(Satellite status file not read:"));
+        for gone in [
+            "Number of satellites, GPS",
+            "Dilution of precision",
+            "(tracked)",
+        ] {
+            assert!(!text.contains(gone), "{gone}");
+        }
+        let bytes = synthetic_with(true, false, |s| *s = SatData::default());
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("(No data: the rover observation file was not read.) Tj"));
+        assert!(text.contains(
+            "(No data: the base observation file was not read \\(RINEX 3 is needed\\).) Tj"
+        ));
+        assert!(!text.contains("(GPS 1C) Tj") && !text.contains("NaN"));
     }
 
     #[test]

@@ -119,8 +119,8 @@ pub fn wrap(s: &str, size: f64, bold: bool, max: f64) -> Vec<String> {
 }
 
 /// One curve of a chart; a line is broken between segments.
-pub struct Curve {
-    pub name: &'static str,
+pub struct Curve<'a> {
+    pub name: &'a str,
     pub color: Rgb,
     pub dashed: bool,
     pub segments: Vec<Vec<(f64, f64)>>,
@@ -129,8 +129,11 @@ pub struct Curve {
 pub struct Chart<'a> {
     pub title: &'a str,
     pub y_label: &'a str,
-    pub curves: Vec<Curve>,
+    pub curves: Vec<Curve<'a>>,
+    /// The whole height, a legend below the graph included.
     pub height: f64,
+    /// The legend wraps below the graph, with line swatches, instead of sitting beside the title.
+    pub legend_below: bool,
 }
 
 /// One line of a track picture, in metres (east, north).
@@ -236,6 +239,31 @@ pub fn ticks(lo: f64, hi: f64, n: f64) -> (Vec<f64>, usize) {
 pub fn legend_width(items: &[(Rgb, &str)]) -> f64 {
     let sum: f64 = items.iter().map(|i| 9.0 + width(i.1, SIZE, false)).sum();
     sum + 12.0 * items.len().saturating_sub(1) as f64
+}
+
+/// Swatch and name of a legend entry below a graph.
+fn entry_width(name: &str) -> f64 {
+    12.0 + width(name, SIZE, false)
+}
+
+/// The names onto lines no wider than `max`: how many go on each line.
+pub fn legend_lines(names: &[&str], max: f64) -> Vec<usize> {
+    let mut lines: Vec<usize> = Vec::new();
+    let mut used = 0.0;
+    for name in names {
+        let w = entry_width(name);
+        match lines.last_mut() {
+            Some(n) if used + 10.0 + w <= max => {
+                *n += 1;
+                used += 10.0 + w;
+            }
+            _ => {
+                lines.push(1);
+                used = w;
+            }
+        }
+    }
+    lines
 }
 
 pub struct Pdf {
@@ -645,15 +673,29 @@ impl Pdf {
         self.y += c.height;
         self.text(MARGIN, top + 9.0, 9.0, true, BLACK, c.title);
         let (left, right) = (MARGIN + 48.0, PAGE_W - MARGIN);
-        let (y0, y1) = (top + 16.0, top + c.height - 34.0);
+        let named: Vec<&Curve<'_>> = c.curves.iter().filter(|c| !c.name.is_empty()).collect();
+        let lines = if c.legend_below {
+            let names: Vec<&str> = named.iter().map(|c| c.name).collect();
+            legend_lines(&names, right - left)
+        } else {
+            let items: Vec<(Rgb, &str)> = named.iter().map(|c| (c.color, c.name)).collect();
+            self.legend(right - legend_width(&items), top + 9.0, &items);
+            Vec::new()
+        };
+        let below = lines.len() as f64 * LEADING;
+        let (y0, y1) = (top + 16.0, top + c.height - 34.0 - below);
         let (pw, ph) = (right - left, y1 - y0);
-        let items: Vec<(Rgb, &str)> = c
-            .curves
-            .iter()
-            .filter(|c| !c.name.is_empty())
-            .map(|c| (c.color, c.name))
-            .collect();
-        self.legend(right - legend_width(&items), top + 9.0, &items);
+        let mut rest = named.iter();
+        for (k, &n) in lines.iter().enumerate() {
+            let y = y1 + 33.0 + k as f64 * LEADING;
+            let mut x = left;
+            for curve in rest.by_ref().take(n) {
+                let swatch = [(x, y - 3.0), (x + 9.0, y - 3.0)];
+                self.polyline(&swatch, curve.color, 1.6, curve.dashed);
+                self.text(x + 12.0, y, SIZE, false, BLACK, curve.name);
+                x += entry_width(curve.name) + 10.0;
+            }
+        }
         let all = c.curves.iter().flat_map(|c| c.segments.iter().flatten());
         let inf = f64::INFINITY;
         let (mut lx, mut hx, mut ly, mut hy) = (inf, -inf, inf, -inf);
@@ -891,6 +933,7 @@ mod tests {
                 segments: vec![vec![(0.0, f64::NAN), (1.0, f64::INFINITY)]],
             }],
             height: 200.0,
+            legend_below: false,
         });
         p.finish()
     }
@@ -927,6 +970,20 @@ mod tests {
         assert!(text.contains(&format!("(page {pages} of {pages})")));
         assert!(text.contains("(No data) Tj") && !text.contains("NaN") && !text.contains("inf "));
         assert!(text.contains("/Title (t \\(1\\))") && !text.contains("/CreationDate"));
+    }
+
+    #[test]
+    fn a_long_legend_wraps_below_the_graph() {
+        let names: Vec<String> = (1..=30).map(|i| format!("G{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let lines = legend_lines(&refs, 200.0);
+        assert_eq!(lines.iter().sum::<usize>(), 30);
+        assert!(lines.len() > 1);
+        let per_line = |n: usize| n as f64 * (entry_width("G01") + 10.0) - 10.0;
+        assert!(lines.iter().all(|&n| per_line(n) <= 200.0));
+        assert!(per_line(lines[0] + 1) > 200.0);
+        assert!(legend_lines(&[], 200.0).is_empty());
+        assert_eq!(legend_lines(&["wider than the line"], 1.0), [1]);
     }
 
     #[test]
