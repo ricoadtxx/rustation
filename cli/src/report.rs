@@ -8,31 +8,25 @@ use rustation_geo::{Adjustment, GcpResidual, StripReport};
 
 use crate::process::gcp_stats;
 
-/// Document head, style and heading, shared with the `sbet` report.
-pub(crate) fn page(title: &str) -> String {
+/// Document head, style and heading.
+fn page(title: &str) -> String {
     format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{title}</title>\n<style>\nbody{{font-family:sans-serif;margin:2em;color:#000}}\ntable{{border-collapse:collapse;margin-bottom:1.5em}}\nth,td{{border:1px solid #888;padding:.25em .8em;text-align:right}}\ntr{{break-inside:avoid}}\nsvg{{break-inside:avoid}}\n</style>\n</head>\n<body>\n<h1>{title}</h1>\n"
     )
 }
 
-pub(crate) fn end_page(s: &mut String) {
+fn end_page(s: &mut String) {
     s.push_str(&format!(
         "<footer>rustation {}</footer>\n</body>\n</html>\n",
         env!("CARGO_PKG_VERSION")
     ));
 }
 
-pub(crate) fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
 fn m(v: Option<f64>) -> String {
     v.map_or_else(|| "-".to_string(), |v| format!("{v:.3}"))
 }
 
-pub(crate) fn table(s: &mut String, title: &str, head: &[&str], rows: &[Vec<String>]) {
+fn table(s: &mut String, title: &str, head: &[&str], rows: &[Vec<String>]) {
     s.push_str(&format!(
         "<h2>{title}</h2>\n<table>\n<tr><th>{}</th></tr>\n",
         head.join("</th><th>")

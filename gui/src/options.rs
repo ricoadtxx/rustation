@@ -621,6 +621,16 @@ pub fn sbet_args(v: &Values) -> Option<Vec<OsString>> {
     );
     let mut args: Vec<OsString> = vec!["--base-llh".into(), llh.into()];
     let mut add = |name: &str, value: &str| args.extend([name.into(), value.into()]);
+    // information for the report, cut to what `sbet` accepts
+    let name: String = get(v, BaseName)
+        .chars()
+        .filter(|c| !c.is_control())
+        .skip_while(|c| *c == '-')
+        .take(64)
+        .collect();
+    if !name.is_empty() {
+        add("--base-name", &name);
+    }
     if get(v, HeightType) == "orthometric" {
         add("--base-height", "orthometric");
         let typed = relevant(v, GeoidN);
@@ -1257,7 +1267,13 @@ mod tests {
         with.insert(BaseName, "BM_01".into());
         assert_eq!(canonical(&with), canonical(&v));
         assert_eq!(check(&with), check(&v));
-        assert_eq!(sbet_args(&with), sbet_args(&v));
+        // the name goes to the report of `sbet`, and nothing else changes
+        let mut args = sbet_args(&v).unwrap();
+        args.splice(2..2, ["--base-name".into(), "BM_01".into()]);
+        assert_eq!(sbet_args(&with).unwrap(), args);
+        with.insert(BaseName, format!("--a\n{}", "b".repeat(80)));
+        let long = sbet_args(&with).unwrap();
+        assert_eq!(long[3], OsString::from(format!("a{}", "b".repeat(63))));
         assert_eq!(process_args(&with), process_args(&v));
     }
 }

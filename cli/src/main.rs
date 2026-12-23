@@ -4,6 +4,7 @@ mod adjust_file;
 mod convert;
 mod info;
 mod lines_file;
+mod pdf;
 mod ppk;
 mod process;
 mod report;
@@ -15,7 +16,7 @@ use std::process::ExitCode;
 // shortcut: plain English literals until the UI-language ADR (AGENTS.md §4) picks a text mechanism.
 const USAGE: &str = "usage: rustation [--version | --help]\n       rustation info <file|folder> [--overrides <yaml>]\n       rustation process <flight_dir> -o <out.laz|out.las> [--calib <lidar_dir|file.profile>] [--zone <1..60><N|S>]\n                         [--overrides <yaml>] [--scan-angle <deg>] [--from <s> --to <s> | --lines <file>]\n                         [--trajectory <file.sbet>] [--gcp <file>] [--strips] [--adjust | --apply-adjust <file>]\n                         [--color [--photos <dir>] [--camera-calib <dir|file.camera>] [--photo-latency <s>] | --ortho <file.tif>]\n                         [--progress]\n       rustation ppk <flight_dir> -o <out.pos> --base-llh <lat,lon,h_ellipsoid>\n                     [--base-obs <file>] [--snr-mask <dB-Hz>|off]\n                     [--base-ant-h <metres>|header] [--base-height ellipsoid|orthometric --geoid-n <metres>|sbg]
        rustation sbet <flight_dir> -o <out.sbet> --base-llh <lat,lon,h_ellipsoid>
-                      [same base and PPK options as ppk] [--progress]\n       rustation convert <in.las|in.laz> -o <out.las|out.laz> [--overwrite] [--progress]";
+                      [same base and PPK options as ppk] [--base-name <text>] [--progress]\n       rustation convert <in.las|in.laz> -o <out.las|out.laz> [--overwrite] [--progress]";
 
 /// Why a command failed; decides the exit code.
 pub enum CliError {

@@ -324,8 +324,8 @@ texts! {
     LabelSnr => ("SNR mask", "SNR mask"),
     LabelReport => ("Laporan", "Report"),
     ReportAlways => (
-        "Laporan HTML selalu ditulis di folder keluaran.",
-        "An HTML report is always written into the output folder."
+        "Laporan PDF selalu ditulis di folder keluaran.",
+        "A PDF report is always written into the output folder."
     ),
     LabelRtklib => ("Alat PPK (RTKLIB)", "PPK tools (RTKLIB)"),
     NoteSbetOutput => (

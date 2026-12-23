@@ -105,7 +105,7 @@ Di samping daftar, halaman **LiDAR** dan **Kamera** menampilkan isi berkas terpi
 Nilai yang salah di sini menggeser seluruh hasil. Periksa setiap kolom.
 
 - **Lintang** dan **Bujur** (WGS84): derajat desimal, atau derajat, menit, detik. Lintang selatan dan bujur barat bernilai negatif, atau diakhiri huruf S atau B (huruf yang diterima: N/S/E/W atau U/S/T/B). Desimal memakai titik.
-- **Nama BM**: boleh dikosongkan, untuk catatan Anda; disimpan di proyek. Selama kosong, kolom menampilkan nama berkas base.
+- **Nama BM**: boleh dikosongkan, untuk catatan Anda; disimpan di proyek dan tampil di laporan SBET. Selama kosong, kolom menampilkan nama berkas base.
 - **Tinggi (meter)** dan jenisnya (pilih dari daftar):
   - **Tinggi elipsoid**: tinggi dari GNSS.
   - **Tinggi ortometrik**: tinggi dari muka laut rata-rata. Anda juga perlu geoid N: **Ambil geoid N dari berkas .sbg**, atau **Ketik geoid N** (tinggi elipsoid dikurangi tinggi ortometrik).
@@ -162,7 +162,7 @@ Batasan:
 
 ## 10. Membaca hasil
 
-Tiap proses membuat folder baru `<keluaran>\<nama penerbangan>\` (lalu `<nama>_2`, dan seterusnya); hasil lama tidak pernah ditimpa. Isinya `<nama>.laz`. Dengan trajektori sendiri juga `<nama>.sbet`, laporannya `<nama>_sbet_report.html`, berkas akurasi `<nama>_smrmsg.out`, dan folder kerja `<nama>_ppk` (memuat posisi base). Dengan nilai kalibrasi yang diketik juga `<nama>_overrides.yaml` (nilai kalibrasi). Dengan strip adjustment juga `<nama>_adjust.txt` (koreksi, yang merupakan nilai kalibrasi) dan `<nama>_report.html` (buka di peramban; cetak ke PDF bila perlu). Jangan bagikan `<nama>_ppk`, `<nama>_overrides.yaml`, atau `<nama>_adjust.txt`.
+Tiap proses membuat folder baru `<keluaran>\<nama penerbangan>\` (lalu `<nama>_2`, dan seterusnya); hasil lama tidak pernah ditimpa. Isinya `<nama>.laz`. Dengan trajektori sendiri juga `<nama>.sbet`, laporannya `<nama>_sbet_report.pdf` (memuat koordinat base station), berkas akurasi `<nama>_smrmsg.out`, dan folder kerja `<nama>_ppk` (memuat posisi base). Dengan nilai kalibrasi yang diketik juga `<nama>_overrides.yaml` (nilai kalibrasi). Dengan strip adjustment juga `<nama>_adjust.txt` (koreksi, yang merupakan nilai kalibrasi) dan `<nama>_report.html` (buka di peramban; cetak ke PDF bila perlu). Jangan bagikan `<nama>_ppk`, `<nama>_overrides.yaml`, atau `<nama>_adjust.txt`.
 
 Sistem koordinat point cloud: **UTM WGS84**, zona dipilih dari penerbangan, tinggi adalah tinggi **elipsoid**. Bila proyek Anda memakai tinggi ortometrik atau datum lain, konversikan di perangkat lunak GIS atau CAD.
 
@@ -220,7 +220,7 @@ Di tampilan 3D, ikon di atas adalah **Tampak atas**, **Perspektif**, **Paskan**,
 
 `convert` menulis ulang point cloud buatan RUSTATION sebagai LAS atau LAZ (dipilih ekstensi `-o`) tanpa mengubah titik atau sistem koordinatnya. Berkas yang sudah ada tidak ditimpa kecuali dengan `--overwrite`; `--progress` menampilkan persentase. Berkas LAS beberapa kali lebih besar daripada LAZ, jadi periksa ruang disk.
 
-`sbet` juga menulis `out_sbet_report.html` di samping `out.sbet`: pengaturan proses, persentase fix PPK, angka filter, dan grafik ketidakpastian taksiran, tanpa posisi atau nama berkas (teks laporan berbahasa Inggris). Angkanya adalah perkiraan filter sendiri, bukan akurasi terukur.
+`sbet` juga menulis `out_sbet_report.pdf` di samping `out.sbet`: data yang diimpor, pengaturan proses, datum, base station, status IMU, statistik solusi, grafik, dan berkas yang diekspor (teks laporan berbahasa Inggris). **Laporan memuat koordinat base station**, jadi periksa sebelum dibagikan. Laporan tidak memuat posisi penerbangan (lintasan dan tinggi relatif terhadap awal), lever arm, atau nama berkas masukan. Angka akurasinya adalah perkiraan filter sendiri, bukan akurasi terukur. `--base-name <teks>` menulis nama BM di laporan.
 
 Opsi `process` yang berguna: `--gcp <berkas>`, `--adjust`, `--strips`, `--zone <misalnya 48S>`, `--scan-angle <derajat>`, `--lines <berkas>` (jalur terbang sendiri, satu `<awal> <akhir>` per baris dalam detik GPS sejak 1980-01-06; hanya return di dalamnya yang ditulis; tidak bisa bersama `--from`/`--to`), `--calib <folder|.profile>`, `--overrides <yaml>`, `--color` (dengan `--photos`, `--camera-calib <folder|.camera>`, `--photo-latency`), `--ortho <berkas.tif>`, `--progress`. Opsi `ppk` dan `sbet`: `--base-obs`, `--base-height ellipsoid|orthometric` dengan `--geoid-n <meter>|sbg`, `--base-ant-h <meter>|header`, `--snr-mask <dB-Hz>|off`; `sbet` juga `--progress`. Beri tanda kutip pada jalur yang memuat spasi.
 

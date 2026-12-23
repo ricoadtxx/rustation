@@ -9,3 +9,5 @@
 # Project files of the desktop app may hold base coordinates and calibration values
 *.rstn
 rustation-project.yaml
+# SBET reports hold the base station coordinates
+*_sbet_report.pdf

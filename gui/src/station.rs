@@ -176,11 +176,20 @@ fn cached<T: Clone, S: PartialEq>(
     (now, value)
 }
 
-/// The report `sbet` writes beside its file.
+/// The report `sbet` writes beside its file: the PDF, or the HTML of an earlier version when only
+/// that one is there.
 pub fn report_of(sbet: &Path) -> PathBuf {
-    let mut name = sbet.file_stem().unwrap_or_default().to_os_string();
-    name.push("_sbet_report.html");
-    sbet.with_file_name(name)
+    let beside = |end: &str| {
+        let mut name = sbet.file_stem().unwrap_or_default().to_os_string();
+        name.push(end);
+        sbet.with_file_name(name)
+    };
+    let (pdf, html) = (beside("_sbet_report.pdf"), beside("_sbet_report.html"));
+    if !pdf.is_file() && html.is_file() {
+        html
+    } else {
+        pdf
+    }
 }
 
 /// How much of the flight its SBET file in use covers, when that is below [`LOW_COVERAGE`].
@@ -799,9 +808,12 @@ pub(crate) mod tests {
         assert!(first.cloud == Some((cloud.clone(), 3)) && first.report.is_none());
         assert_eq!(looks.outputs.len(), 2);
         assert!(looks.outputs[&root.join("none.laz")].cloud.is_none());
-        std::fs::write(root.join("f_sbet_report.html"), "").unwrap();
-        let looks = look(&[], &results, "", &looks);
-        assert!(looks.outputs[&cloud].report.is_some());
+        // an older HTML report is still offered; the PDF goes before it
+        for name in ["f_sbet_report.html", "f_sbet_report.pdf"] {
+            std::fs::write(root.join(name), "").unwrap();
+            let looks = look(&[], &results, "", &looks);
+            assert_eq!(looks.outputs[&cloud].report, Some(root.join(name)));
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 }
