@@ -26,9 +26,9 @@ pub struct Edit {
     pub end: Option<GpsTime>,
     /// Left out of strip adjustment runs.
     pub skip: bool,
-    /// `start` and `end` are only as much of the automatic range as the neighbour lines
-    /// leave: the user did not change the range.
-    pub fitted: bool,
+    /// The user changed the range. Without it `start` and `end` are only as much of the
+    /// automatic range as the neighbour lines leave, or come from an older project.
+    pub ranged: bool,
 }
 
 impl Edit {
@@ -60,7 +60,7 @@ pub fn apply(track: &Track, edits: &[Edit]) -> Track {
         s.edited = e.kind.is_some() || e.start.is_some() || e.end.is_some();
         s.skip = e.skip && s.kind == SegmentKind::Survey;
         s.ranged =
-            s.kind == SegmentKind::Survey && !e.fitted && (e.start.is_some() || e.end.is_some());
+            s.kind == SegmentKind::Survey && e.ranged && (e.start.is_some() || e.end.is_some());
         if s.kind == SegmentKind::Survey {
             s.t0 = e.start.unwrap_or(s.t0);
             s.t1 = e.end.unwrap_or(s.t1);
@@ -131,7 +131,7 @@ fn change(edits: &mut Vec<Edit>, auto: &[TrackSegment], i: usize, with: impl FnO
             start: None,
             end: None,
             skip: false,
-            fitted: false,
+            ranged: false,
         });
         edits.len() - 1
     });
@@ -169,26 +169,45 @@ pub fn can_revert(shown: &Track, i: usize) -> bool {
     s.is_some_and(|s| s.kind != SegmentKind::Survey) || can_reset(shown, i)
 }
 
-/// Sets the range of segment `i`. `None` gives it the automatic one back, as far as the other
-/// lines leave room; the automatic range itself is no edit.
+/// Sets the range of segment `i`, as the user's own; the one it shows is no change. `None`
+/// gives it the automatic one back, as far as the other lines leave room. The automatic range
+/// itself is no edit.
 pub fn set_range(edits: &mut Vec<Edit>, shown: &Track, i: usize, range: Option<Span>) {
-    let Some(auto) = shown.auto.get(i).map(|s| (s.t0, s.t1)) else {
+    let (Some(auto), Some(now)) = (shown.auto.get(i), shown.segments.get(i)) else {
         return;
     };
-    let range = match range {
-        Some(range) => range,
+    let auto = (auto.t0, auto.t1);
+    let (range, ranged) = match range {
+        Some(range) if range == (now.t0, now.t1) => return,
+        Some(range) => (range, true),
         None => match fit(shown, i, auto) {
-            Some(range) => range,
+            Some(range) => (range, false),
             None => return,
         },
     };
-    let fitted = fit(shown, i, auto) == Some(range);
     let range = (range != auto).then_some(range);
     change(edits, &shown.auto, i, |e| {
         e.start = range.map(|r| r.0);
         e.end = range.map(|r| r.1);
-        e.fitted = fitted && range.is_some();
+        e.ranged = ranged && range.is_some();
     });
+}
+
+/// One step of a change of a range that began with the entries `before`: back at the range
+/// segment `i` had then, they are `before` again.
+pub fn step_range(
+    edits: &mut Vec<Edit>,
+    before: &[Edit],
+    shown: &Track,
+    i: usize,
+    range: Option<Span>,
+) {
+    let was = apply(shown, before).segments.get(i).map(|s| (s.t0, s.t1));
+    if range.is_some() && range == was {
+        *edits = before.to_vec();
+    } else {
+        set_range(edits, shown, i, range);
+    }
 }
 
 pub fn set_skip(edits: &mut Vec<Edit>, shown: &Track, i: usize, skip: bool) {
@@ -204,14 +223,9 @@ pub fn set_survey(edits: &mut Vec<Edit>, shown: &Track, i: usize, survey: bool) 
     };
     let was = auto.kind == SegmentKind::Survey;
     let (kind, range) = if survey {
-        let whole = (auto.t0, auto.t1);
-        let range = if fit(shown, i, whole) == Some(whole) {
-            whole
-        } else {
-            match fit(shown, i, (now.t0, now.t1)) {
-                Some(range) => range,
-                None => return,
-            }
+        let whole = fit(shown, i, (auto.t0, auto.t1));
+        let Some(range) = whole.or_else(|| fit(shown, i, (now.t0, now.t1))) else {
+            return;
         };
         let range = (range != (auto.t0, auto.t1)).then_some(range);
         ((!was).then_some(SegmentKind::Survey), range)
@@ -223,7 +237,7 @@ pub fn set_survey(edits: &mut Vec<Edit>, shown: &Track, i: usize, survey: bool) 
         e.kind = kind;
         e.start = range.map(|r| r.0);
         e.end = range.map(|r| r.1);
-        e.fitted = range.is_some();
+        e.ranged = false;
         e.skip = false;
     });
 }
@@ -250,7 +264,6 @@ pub fn revert(edits: &mut Vec<Edit>, shown: &Track, i: usize) {
     if let Some(range) = range.filter(|&r| r != want) {
         change(edits, &shown.auto, i, |e| {
             (e.start, e.end) = (Some(range.0), Some(range.1));
-            e.fitted = true;
         });
     }
 }
@@ -423,7 +436,7 @@ pub(crate) fn to_yaml(edits: &[Edit]) -> Yaml {
                 yaml::put(&mut h, key, Yaml::Integer(t.as_ns()));
             }
         }
-        for (key, on) in [("skip", e.skip), ("fitted", e.fitted)] {
+        for (key, on) in [("skip", e.skip), ("ranged", e.ranged)] {
             if on {
                 yaml::put(&mut h, key, Yaml::Boolean(true));
             }
@@ -457,7 +470,7 @@ pub(crate) fn from_yaml(list: &Yaml) -> Option<Vec<Edit>> {
             start: time("start")?,
             end: time("end")?,
             skip: flag("skip")?,
-            fitted: flag("fitted")?,
+            ranged: flag("ranged")?,
         })
     };
     list.as_vec()?.iter().map(entry).collect()
@@ -531,7 +544,8 @@ mod tests {
         assert!(edits.is_empty());
         // dragged back to where it was: not an edit
         set_range(&mut edits, &t, i, Some(range));
-        set_range(&mut edits, &t, i, Some((auto.t0, auto.t1)));
+        let shown = apply(&t, &edits);
+        set_range(&mut edits, &shown, i, Some((auto.t0, auto.t1)));
         assert!(edits.is_empty());
     }
 
@@ -574,7 +588,7 @@ mod tests {
             start: None,
             end: None,
             skip: true,
-            fitted: false,
+            ranged: false,
         };
         assert_eq!(apply(&t, &[lost]).segments, *t.auto);
     }
@@ -722,8 +736,83 @@ mod tests {
         assert_eq!(chosen, [b]);
         // nor does touching it without moving it
         let range = (back.segments[a].t0, back.segments[a].t1);
+        let kept = edits.clone();
         set_range(&mut edits, &back, a, Some(range));
-        assert!(!apply(&t, &edits).segments[a].ranged);
+        assert_eq!(edits, kept);
+        // an arrow at the limit
+        let limit = limits(&back, a);
+        let pushed = drag(Grip::End, range, MIN_LINE_NS, &[], 0, limit);
+        set_range(&mut edits, &back, a, Some(pushed));
+        assert_eq!(edits, kept);
+    }
+
+    #[test]
+    fn a_change_that_ends_where_it_began_leaves_the_entries_as_they_were() {
+        let t = track();
+        let [a, b, _] = lines(&t)[..] else {
+            panic!("three lines");
+        };
+        let mut edits = Vec::new();
+        let end = t.segments[a].t1;
+        let cut = (t.segments[a].t0, secs(end, -30.0));
+        set_range(&mut edits, &t, a, Some(cut));
+        let take = (secs(end, -20.0), t.segments[b].t1);
+        let shown = apply(&t, &edits);
+        set_range(&mut edits, &shown, b, Some(take));
+        let shown = apply(&t, &edits);
+        set_range(&mut edits, &shown, a, None);
+        // a is trimmed by b and not changed, b is changed
+        for (i, ranged) in [(a, false), (b, true)] {
+            let before = edits.clone();
+            let shown = apply(&t, &before);
+            let was = (shown.segments[i].t0, shown.segments[i].t1);
+            let mut now = before.clone();
+            let moved = (secs(was.0, 3.0), was.1);
+            step_range(&mut now, &before, &shown, i, Some(moved));
+            assert!(apply(&t, &now).segments[i].ranged);
+            // dragged back, or Escape
+            let shown = apply(&t, &now);
+            step_range(&mut now, &before, &shown, i, Some(was));
+            assert_eq!(now, before);
+            assert_eq!(apply(&t, &now).segments[i].ranged, ranged);
+        }
+    }
+
+    #[test]
+    fn a_turn_made_a_line_next_to_a_shortened_line_takes_its_own_range() {
+        let t = track();
+        let a = lines(&t)[0];
+        let turn = a + 1;
+        let auto = t.segments[a];
+        let mut edits = Vec::new();
+        set_range(&mut edits, &t, a, Some((auto.t0, secs(auto.t1, -10.0))));
+        let shown = apply(&t, &edits);
+        // the turn is shown from where the line ends now
+        assert!(shown.segments[turn].t0 < t.segments[turn].t0);
+        set_survey(&mut edits, &shown, turn, true);
+        let made = apply(&t, &edits);
+        let (now, own) = (made.segments[turn], t.segments[turn]);
+        // 1 ns stays free before the next line
+        assert_eq!((now.t0, now.t1), (own.t0, plus(own.t1, -1)));
+        assert!(!now.ranged);
+        let chosen: Vec<_> = processed(&made, false).iter().map(|l| l.0).collect();
+        assert_eq!(chosen, [a]);
+    }
+
+    #[test]
+    fn an_entry_of_an_older_project_narrows_no_run() {
+        let t = track();
+        let auto = t.segments[lines(&t)[1]];
+        let text = format!(
+            "[{{at: {}, kind: survey, start: {}, end: {}}}]",
+            (auto.t0.as_ns() + auto.t1.as_ns()) / 2,
+            secs(auto.t0, 5.0).as_ns(),
+            auto.t1.as_ns()
+        );
+        let docs = yaml_rust2::YamlLoader::load_from_str(&text).unwrap();
+        let edits = from_yaml(&docs[0]).unwrap();
+        let shown = apply(&t, &edits);
+        assert_eq!(processed(&shown, false).len(), 3);
     }
 
     #[test]
@@ -776,7 +865,7 @@ mod tests {
             start: Some(GpsTime::from_ns(1_450_000_000_000_000_001)),
             end: None,
             skip: true,
-            fitted: true,
+            ranged: true,
         }];
         assert_eq!(from_yaml(&to_yaml(&edits)), Some(edits));
         assert_eq!(from_yaml(&Yaml::Array(vec![Yaml::Integer(1)])), None);

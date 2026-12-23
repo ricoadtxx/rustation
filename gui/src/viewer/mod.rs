@@ -198,6 +198,11 @@ impl Viewer {
         self.request.take()
     }
 
+    /// Whether a handle or the range on the timeline is being dragged.
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
     /// The isolated segment of the track.
     pub fn active(&self) -> Option<usize> {
         self.track.as_ref().and(self.selected)

@@ -712,7 +712,7 @@ pub(crate) mod tests {
             start: None,
             end: None,
             skip: true,
-            fitted: false,
+            ranged: false,
         }];
         p.flights[0].used_lines = Some(vec!["1.000000001 2.000000000".into()]);
         p.save().unwrap();

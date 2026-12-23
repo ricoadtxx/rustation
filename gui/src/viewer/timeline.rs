@@ -113,7 +113,8 @@ impl Viewer {
                     track_contents(ui, lang, t, &mut selected, &mut playhead, range);
                 }
             });
-        self.drag = drag;
+        // a release nothing saw (the window was locked) must not leave a drag behind
+        self.drag = drag.filter(|_| ui.input(|i| i.pointer.any_down()));
         if request.is_some() {
             self.request = request;
         }
@@ -254,6 +255,7 @@ impl Range<'_> {
                 response.id,
                 egui::EventFilter {
                     horizontal_arrows: true,
+                    escape: true,
                     ..Default::default()
                 },
             );
@@ -694,20 +696,8 @@ fn line_range(
     {
         *playhead = lo + f64::from((p.x - bar.left()) / bar.width().max(1.0)) * span;
     }
-    if body.has_focus() {
-        ui.memory_mut(|m| {
-            m.set_focus_lock_filter(
-                body.id,
-                egui::EventFilter {
-                    horizontal_arrows: true,
-                    escape: true,
-                    ..Default::default()
-                },
-            );
-        });
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
-            *selected = None;
-        }
+    if body.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+        *selected = None;
     }
     let fill = color.gamma_multiply(style::RANGE_FILL);
     ui.painter().rect_filled(region, 0.0, fill);
@@ -746,6 +736,9 @@ fn line_range(
         let response = ui.interact(rect, id.with(key), Sense::click_and_drag());
         range.pointer(ui, &response, grip, px_ns);
         range.keys(ui, &response, grip);
+        if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            *selected = None;
+        }
         // the edge and its mark, which points into the range
         ui.painter()
             .vline(x, bar.y_range(), Stroke::new(style::FOCUS_WIDTH, color));
@@ -1053,6 +1046,59 @@ mod tests {
         assert_eq!(request, Some(asked));
         // the line stays chosen
         assert_eq!(selected, Some(0));
+    }
+
+    #[test]
+    fn escape_on_a_focused_handle_shows_all() {
+        let traj = crate::track::tests::flight(&[(60.0, 0.0, 5.0), (60.0, 180.0, 5.0)]);
+        let track = Track::from_trajectory(&traj).unwrap();
+        let ctx = egui::Context::default();
+        style::apply(&ctx);
+        ctx.enable_accesskit();
+        let name = text::track_name(TrackKind::Survey, 1);
+        let label = text::line_start(Lang::En, &name);
+        let (mut selected, mut snap, mut drag, mut request) = (Some(0), true, None, None);
+        let mut handle = None;
+        for step in 0..4 {
+            let events = match (step, handle) {
+                (1, Some(node)) => vec![egui::Event::AccessKitActionRequest(
+                    egui::accesskit::ActionRequest {
+                        action: egui::accesskit::Action::Focus,
+                        target_tree: egui::accesskit::TreeId::ROOT,
+                        target_node: node,
+                        data: None,
+                    },
+                )],
+                (3, _) => vec![egui::Event::Key {
+                    key: Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                _ => Vec::new(),
+            };
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let range = Range {
+                    track: &track,
+                    segment: 0,
+                    snap: &mut snap,
+                    drag: &mut drag,
+                    request: &mut request,
+                };
+                track_contents(ui, Lang::En, &track, &mut selected, &mut 0.0, Some(range));
+            });
+            out.textures_delta.clear();
+            if let Some(update) = out.platform_output.accesskit_update {
+                let found = update.nodes.iter().find(|n| n.1.label() == Some(&label));
+                handle = found.map(|n| n.0).or(handle);
+            }
+        }
+        assert_eq!(selected, None);
     }
 
     #[test]

@@ -687,10 +687,18 @@ pub fn line_header(s: &TrackSegment) -> String {
     )
 }
 
-/// What a run without strip adjustment, or with it, takes of the `all` survey lines.
-pub fn processed_lines(lang: Lang, names: &[String], all: usize, adjust: bool) -> String {
+/// What a run without strip adjustment, or with it, takes of the `all` survey lines of
+/// `flight`. A `done` flight is only run again on request.
+pub fn processed_lines(
+    lang: Lang,
+    flight: &str,
+    names: &[String],
+    all: usize,
+    adjust: bool,
+    done: bool,
+) -> String {
     let list = names.join(", ");
-    match (adjust, names.len() < all, lang) {
+    let taken = match (adjust, names.len() < all, lang) {
         (true, _, Lang::Id) => format!(
             "Strip adjustment: jalur yang dicentang di dialognya diproses ({} dari {all})",
             names.len()
@@ -705,21 +713,51 @@ pub fn processed_lines(lang: Lang, names: &[String], all: usize, adjust: bool) -
         (false, true, Lang::En) => format!("Only lines with a changed range are processed: {list}"),
         (false, false, Lang::Id) => format!("Semua jalur survei diproses ({all})"),
         (false, false, Lang::En) => format!("All survey lines are processed ({all})"),
-    }
+    };
+    let again = if done {
+        lang.pick(
+            "\nSudah selesai: perlu \"Proses lagi\".",
+            "\nAlready done: it needs \"Process again\".",
+        )
+    } else {
+        ""
+    };
+    format!("{flight}: {taken}{again}")
 }
 
-/// Said after the range of a line was changed (`seconds`), or set back (`None`).
-pub fn range_said(lang: Lang, name: &str, seconds: Option<f64>, adjust: bool) -> String {
-    let Some(s) = seconds else {
-        return format!(
-            "{name}: {}",
-            lang.pick(
+/// What became of the range of a line.
+#[derive(Clone, Copy)]
+pub enum RangeChange {
+    /// The user's own range, of so many seconds.
+    Saved(f64),
+    /// The detected range again.
+    Back,
+    /// As much of the detected range as the neighbouring lines leave.
+    BackPartly,
+}
+
+/// Said after the range of a line was changed or set back.
+pub fn range_said(lang: Lang, name: &str, change: RangeChange, adjust: bool, done: bool) -> String {
+    let s = match change {
+        RangeChange::Saved(s) => s,
+        RangeChange::Back => {
+            let back = lang.pick(
                 "rentang kembali ke batas deteksi",
-                "range back to the detected one"
-            )
-        );
+                "range back to the detected one",
+            );
+            return format!("{name}: {back}");
+        }
+        RangeChange::BackPartly => {
+            let back = lang.pick(
+                "rentang kembali sejauh yang diizinkan jalur tetangga",
+                "range back as far as the neighbouring lines allow",
+            );
+            return format!("{name}: {back}");
+        }
     };
-    let then = if adjust {
+    let then = if done {
+        lang.pick("perlu \"Proses lagi\"", "needs \"Process again\"")
+    } else if adjust {
         lang.pick(
             "diproses bila dicentang di strip adjustment",
             "processed if checked in strip adjustment",
@@ -1889,8 +1927,18 @@ mod tests {
         assert_eq!(grouped(Lang::En, 1234), "1,234");
         assert_eq!(grouped(Lang::En, 999), "999");
         assert_eq!(
-            processed_lines(Lang::En, &["J05".into()], 16, false),
-            "Only lines with a changed range are processed: J05"
+            processed_lines(Lang::En, "f1", &["J05".into()], 16, false, false),
+            "f1: Only lines with a changed range are processed: J05"
+        );
+        assert!(
+            processed_lines(Lang::En, "f1", &[], 16, false, true).ends_with("\"Process again\".")
+        );
+        let said = |done| range_said(Lang::En, "J05", RangeChange::Saved(40.0), false, done);
+        assert!(said(false).contains("will be processed"));
+        assert!(said(true).ends_with("(needs \"Process again\")"));
+        assert_eq!(
+            range_said(Lang::En, "J05", RangeChange::BackPartly, false, true),
+            "J05: range back as far as the neighbouring lines allow"
         );
     }
 

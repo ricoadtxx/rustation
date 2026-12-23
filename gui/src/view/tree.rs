@@ -146,9 +146,54 @@ pub fn show(ui: &mut Ui, row: Row<'_>, menu: Option<Menu<'_>>) -> Response {
     name
 }
 
+/// Whether Escape was pressed on the focused `row` while `active`, something to leave with it.
+/// Without the filter egui takes the focus away before the row sees the key.
+pub fn escaped(ui: &Ui, row: &Response, active: bool) -> bool {
+    if !active || !row.has_focus() {
+        return false;
+    }
+    ui.memory_mut(|m| {
+        let filter = egui::EventFilter {
+            escape: true,
+            ..Default::default()
+        };
+        m.set_focus_lock_filter(row.id, filter);
+    });
+    ui.input(|i| i.key_pressed(egui::Key::Escape))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escape_reaches_a_focused_row() {
+        let ctx = egui::Context::default();
+        style::apply(&ctx);
+        let escape = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut left = false;
+        for (frame, events) in [vec![], vec![], vec![escape]].into_iter().enumerate() {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let row = show(ui, Row::new(0, "J01", RichText::new("J01")), None);
+                if frame == 0 {
+                    row.request_focus();
+                }
+                left |= escaped(ui, &row, true);
+            });
+            out.textures_delta.clear();
+        }
+        assert!(left);
+    }
 
     #[test]
     fn a_long_name_does_not_widen_a_row_and_its_icons_are_named() {

@@ -5,6 +5,7 @@
 - Selesai: timeline ys2las. Tanpa balok, klik jalur memperbesar, rentang diseret, snap dan reset ikon.
 - Keputusan pemilik: tanpa kotak centang di pohon. Ada rentang diubah: hanya jalur itu diproses. Tidak ada: semua. Centang hanya di dialog strip adjustment.
 - Keputusan pemilik: tema hitam menggantikan "jangan terlalu gelap".
-- Berkas proyek: kunci baru opsional `fitted` di suntingan jalur (rentang terpotong tetangga, bukan ubahan pengguna). Versi lama mengabaikannya.
+- Berkas proyek: kunci baru opsional `ranged: true` di suntingan jalur (pengguna mengubah rentang). Tanpa kunci: tidak menyempitkan proses.
+- Review silang: Opus effort low (kuota Gemini 0%). 7 temuan, semua diperbaiki; dua di antaranya salah memilih jalur.
 - Uji: jendela asli 1400x850 dan 900x700, penerbangan sample2.
 - Belum diuji: pembaca layar, seret gagang dengan mouse, skala layar selain 100%.

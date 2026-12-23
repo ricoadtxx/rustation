@@ -56,6 +56,10 @@ impl App {
     /// `from` gets the focus back when the card closes.
     pub(crate) fn open_card(&mut self, sheet: Sheet, from: egui::Id) {
         self.card = Some(Card { sheet, fresh: true });
+        // only "Save" takes the field over: each card starts with what is stored
+        if let Some(project) = &self.project {
+            self.fields.output = project.output.to_string_lossy().into_owned();
+        }
         self.return_focus = Some(from);
         // a run must not start with a half-typed value
         self.pending = None;
@@ -224,8 +228,8 @@ mod tests {
             project: Some(project),
             ..Default::default()
         };
-        app.fields.output = "typed".into();
         app.open_card(Sheet::Output, egui::Id::NULL);
+        app.fields.output = "typed".into();
         let escape = egui::Event::Key {
             key: egui::Key::Escape,
             physical_key: None,

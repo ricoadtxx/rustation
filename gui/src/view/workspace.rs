@@ -108,7 +108,7 @@ fn lines(ui: &mut egui::Ui, lang: Lang, track: &Track, active: Option<usize>) ->
             if response.clicked() {
                 *out = Some(Action::Show(i));
             }
-            if response.has_focus() && ui.input(|k| k.key_pressed(egui::Key::Escape)) {
+            if tree::escaped(ui, &response, active.is_some()) {
                 *out = Some(Action::ShowAll);
             }
         });
@@ -131,7 +131,11 @@ fn lines(ui: &mut egui::Ui, lang: Lang, track: &Track, active: Option<usize>) ->
             let name = text::transit_group(lang, others);
             let mut group = Row::new(2, &name, RichText::new(&name).color(style::MUTED));
             group.chevron = Some(open);
-            if tree::show(ui, group, None).clicked() {
+            let response = tree::show(ui, group, None);
+            if tree::escaped(ui, &response, active.is_some()) {
+                out = Some(Action::ShowAll);
+            }
+            if response.clicked() {
                 open = !open;
                 ui.data_mut(|d| d.insert_temp(id, open));
                 ui.ctx().request_repaint();
@@ -216,10 +220,12 @@ impl App {
         viewer.set_info(rows);
     }
 
-    /// What a run takes of the selected flight's lines, in words.
+    /// What a run takes of the selected flight's lines, in words, with the flight's name.
     fn lines_note(&mut self) -> Option<String> {
         let i = self.selected?;
-        let adjust = self.project.as_ref()?.adjusts(i);
+        let project = self.project.as_ref()?;
+        let (adjust, flight) = (project.adjusts(i), project.flights.get(i)?);
+        let (name, done) = (flight.name.clone(), flight.state == State::Done);
         let track = self.edited_track(i)?;
         let all = track
             .segments
@@ -230,7 +236,8 @@ impl App {
             .into_iter()
             .map(|(_, s)| text::track_name(s.kind, s.number))
             .collect();
-        (all > 0).then(|| text::processed_lines(self.settings.lang, &names, all, adjust))
+        let lang = self.settings.lang;
+        (all > 0).then(|| text::processed_lines(lang, &name, &names, all, adjust, done))
     }
 
     /// Shows `dir` in the file manager of the system.
@@ -295,6 +302,8 @@ impl App {
         };
         ui.spacing_mut().item_spacing.y = style::TREE_GAP;
         let mut ask = None;
+        let mut action = None;
+        let active = self.viewer.as_ref().and_then(Viewer::active);
         ui.push_id("project", |ui| {
             let from = ui.scope_id().with("more");
             let dir = project.dir.display().to_string();
@@ -318,7 +327,10 @@ impl App {
             let mut row = Row::new(0, &project.name, name);
             row.icon = Some((Icon::Folder, style::ACCENT_TEXT));
             row.tip = &dir;
-            tree::show(ui, row, Some((&menu, &mut entries)));
+            let row = tree::show(ui, row, Some((&menu, &mut entries)));
+            if tree::escaped(ui, &row, active.is_some()) {
+                action = Some(Action::ShowAll);
+            }
         });
         if project.flights.is_empty() {
             ui.vertical_centered(|ui| {
@@ -352,9 +364,7 @@ impl App {
                 f.state == State::Done && track.as_ref().is_some_and(stale)
             })
             .collect();
-        let mut action = None;
         let mut picked = None;
-        let active = self.viewer.as_ref().and_then(Viewer::active);
         for (i, f) in project.flights.iter().enumerate() {
             ui.push_id(("flight", i), |ui| {
                 let selected = self.selected == Some(i);
@@ -384,7 +394,11 @@ impl App {
                 row.tip = &folder;
                 row.selected = selected;
                 row.status = Some((icon, color, &state));
-                if tree::show(ui, row, Some((&menu, &mut entries))).clicked() {
+                let row = tree::show(ui, row, Some((&menu, &mut entries)));
+                if tree::escaped(ui, &row, active.is_some()) {
+                    action = Some(Action::ShowAll);
+                }
+                if row.clicked() {
                     picked = Some(i);
                 }
                 let report = !f.report.is_empty() || !f.error.is_empty();
@@ -467,7 +481,10 @@ impl App {
                 }
                 if selected {
                     match (&tracks[i], self.tracks.get(&f.folder)) {
-                        (Some(t), _) => action = action.or(lines(ui, lang, t, active)),
+                        (Some(t), _) => {
+                            let asked = lines(ui, lang, t, active);
+                            action = action.or(asked);
+                        }
                         (None, Some(Load::Failed(_))) => {}
                         _ => below(ui, 2, |ui| {
                             ui.label(RichText::new(Text::LoadingTrack.get(lang)).small());
